@@ -24,6 +24,7 @@ import UsersRoles from './UsersRoles';
 import Warehouses from './Warehouses';
 import Currencies from './Currencies';
 import YearEnd from './YearEnd';
+import AccountReview from './AccountReview';
 import ComingSoon from './ComingSoon';
 
 export type ModuleComp = (props: { params?: any }) => React.ReactNode;
@@ -31,28 +32,29 @@ export type ModuleComp = (props: { params?: any }) => React.ReactNode;
 export const MODULES: Record<string, ModuleComp> = {
   dashboard: () => <Dashboard />,
   accounts: () => <ChartOfAccounts />,
-  sanad: (p) => <SanadModule params={p} />,
-  treasury: (p) => <Treasury params={p} />,
-  checks: (p) => <Checks params={p} />,
-  petty: (p) => <PettyCash params={p} />,
+  sanad: (p) => <SanadModule params={p?.params} />,
+  treasury: (p) => <Treasury params={p?.params} />,
+  checks: (p) => <Checks params={p?.params} />,
+  petty: (p) => <PettyCash params={p?.params} />,
   items: () => <Items />,
   partners: () => <Partners />,
-  invoice: (p) => <Invoices params={p} />,
-  proforma: (p) => <Proforma params={p} />,
+  invoice: (p) => <Invoices params={p?.params} />,
+  proforma: (p) => <Proforma params={p?.params} />,
   payroll: () => <Payroll />,
   moadian: () => <Moadian />,
   invcount: () => <InventoryCount />,
   reminders: () => <Reminders />,
   sms: () => <Sms />,
   woo: () => <Woo />,
-  reports: (p) => <Reports params={p} />,
+  reports: (p) => <Reports params={p?.params} />,
+  accreview: (p) => <AccountReview params={p?.params} />,
   verifiers: () => <Verifiers />,
   users: () => <UsersRoles />,
   warehouses: () => <Warehouses />,
   currencies: () => <Currencies />,
   yearend: () => <YearEnd />,
   settings: () => <Settings />,
-  soon: (p) => <ComingSoon params={p} />,
+  soon: (p) => <ComingSoon params={p?.params} />,
 };
 
 export type MenuItem = { label: string; module: string; title: string; icon: string; params?: any; soon?: boolean };
@@ -70,6 +72,7 @@ export const MENU: MenuGroup[] = [
     label: 'حسابداری', icon: 'doc',
     items: [
       { label: 'کدینگ حساب‌ها', module: 'accounts', title: 'کدینگ حساب‌ها', icon: 'tree' },
+      { label: 'مرور حساب‌ها', module: 'accreview', title: 'مرور حساب‌ها', icon: 'search' },
       { label: 'سند دستی', module: 'sanad', title: 'سند دستی', icon: 'doc' },
       { label: 'دفتر روزنامه', module: 'reports', title: 'دفتر روزنامه', icon: 'journal', params: { tab: 'journal' } },
       { label: 'تراز آزمایشی', module: 'reports', title: 'تراز آزمایشی', icon: 'scale', params: { tab: 'trial' } },

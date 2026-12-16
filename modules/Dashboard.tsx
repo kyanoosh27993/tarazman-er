@@ -14,6 +14,10 @@ export default function Dashboard() {
   const am = accMap(data.accounts);
   const { jy, jm } = todayJ();
 
+  /* کلیک‌پذیری کارت‌ها (بند ۳ — الگوی یونیک): هر کارت پنجره جزئیات خودش را باز می‌کند */
+  const byCode = (code: string) => data.accounts.find(a => a.code === code)?.id;
+  const reviewAcc = (code: string) => openModule('accreview', 'مرور حساب‌ها', { accId: byCode(code) });
+
   const cashBal = am.cash ? accountBalance(data.sanads, am.cash) : 0;
   const bankBal = am.bank ? accountBalance(data.sanads, am.bank) : 0;
   const arBal = am.ar ? -accountBalance(data.sanads, am.ar) : 0;
@@ -43,22 +47,22 @@ export default function Dashboard() {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
       <div className="grid-4" style={{ gridTemplateColumns: 'repeat(6, 1fr)' }}>
-        <StatCard2 icon="wallet" label="مانده صندوق" value={cashBal} hint="ریال" />
-        <StatCard2 icon="bank" label="مانده بانک" value={bankBal} hint="ریال" />
-        <StatCard2 icon="receive" label="حساب‌های دریافتنی" value={arBal} hint="مانده بدهکار" />
-        <StatCard2 icon="pay" label="حساب‌های پرداختنی" value={apBal} hint="مانده بستانکار" />
-        <StatCard2 icon="cart" label="فروش این ماه" value={monthSell} hint={MONTHS[jm - 1] + ' ' + jy} />
-        <StatCard2 icon="box" label="خرید این ماه" value={monthBuy} hint={MONTHS[jm - 1] + ' ' + jy} />
+        <StatCard2 icon="wallet" label="مانده صندوق" value={cashBal} hint="ریال" onClick={() => reviewAcc('110101')} />
+        <StatCard2 icon="bank" label="مانده بانک" value={bankBal} hint="ریال" onClick={() => reviewAcc('110201')} />
+        <StatCard2 icon="receive" label="حساب‌های دریافتنی" value={arBal} hint="مانده بدهکار" onClick={() => reviewAcc('110401')} />
+        <StatCard2 icon="pay" label="حساب‌های پرداختنی" value={apBal} hint="مانده بستانکار" onClick={() => reviewAcc('210101')} />
+        <StatCard2 icon="cart" label="فروش این ماه" value={monthSell} hint={MONTHS[jm - 1] + ' ' + jy} onClick={() => openModule('reports', 'گردش حساب', { tab: 'ledger' })} />
+        <StatCard2 icon="box" label="خرید این ماه" value={monthBuy} hint={MONTHS[jm - 1] + ' ' + jy} onClick={() => openModule('reports', 'گردش حساب', { tab: 'ledger' })} />
       </div>
 
       <div className="grid-2">
         <Panel icon="chart" title="فروش و خرید ۶ ماه اخیر (مبلغ خالص)">
           <div className="bars">
             {series.map(s => (
-              <div key={s.label} className="bar-col">
+              <div key={s.label} className="bar-col" style={{ cursor: 'pointer' }} onClick={() => openModule('reports', 'گردش حساب', { tab: 'ledger' })}>
                 <span className="bar-val">{faNum(s.sell / 1_000_000)}</span>
-                <div className="bar" style={{ height: `${Math.max(3, (s.sell / maxV) * 100)}%` }} title={`فروش: ${faNum(s.sell)}`} />
-                <div className="bar alt" style={{ height: `${Math.max(3, (s.buy / maxV) * 80)}%` }} title={`خرید: ${faNum(s.buy)}`} />
+                <div className="bar" style={{ height: `${Math.max(3, (s.sell / maxV) * 100)}%` }} title={`فروش: ${faNum(s.sell)} — کلیک: گردش حساب`} />
+                <div className="bar alt" style={{ height: `${Math.max(3, (s.buy / maxV) * 80)}%` }} title={`خرید: ${faNum(s.buy)} — کلیک: گردش حساب`} />
                 <span className="bar-label">{s.label}</span>
               </div>
             ))}
@@ -87,14 +91,14 @@ export default function Dashboard() {
         </Panel>
       </div>
 
-      <Panel icon="journal" title="آخرین اسناد حسابداری">
+      <Panel icon="journal" title="آخرین اسناد حسابداری — کلیک هر ردیف = باز شدن سند (بند ۳)">
         <table className="table">
           <thead>
             <tr><th>شماره</th><th>عطف</th><th>تاریخ</th><th>شرح</th><th style={{ textAlign: 'left' }}>جمع بدهکار</th><th>وضعیت</th></tr>
           </thead>
           <tbody>
             {recent.map(s => (
-              <tr key={s.id}>
+              <tr key={s.id} style={{ cursor: 'pointer' }} title="باز کردن سند" onClick={() => openModule('sanad', `سند شماره ${s.no}`, { viewSanadId: s.id })}>
                 <td className="mono">{s.no}</td>
                 <td className="mono muted">{s.aatf}</td>
                 <td className="mono">{s.date}</td>

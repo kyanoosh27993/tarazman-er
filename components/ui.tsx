@@ -207,9 +207,12 @@ export function Panel({ icon, title, children, actions }: { icon?: string; title
 }
 
 /* ---------------- stat card ---------------- */
-export function StatCard2({ icon, label, value, hint }: { icon: string; label: string; value: number; hint?: string }) {
+/* onClick: کلیک‌پذیری داشبورد (بند ۳) — کلیک کارت → پنجره جزئیات با openMode کاربر */
+export function StatCard2({ icon, label, value, hint, onClick, title }: { icon: string; label: string; value: number; hint?: string; onClick?: () => void; title?: string }) {
   return (
-    <div className="stat-card glass">
+    <div className="stat-card glass" onClick={onClick}
+      style={onClick ? { cursor: 'pointer' } : undefined}
+      title={title || (onClick ? 'برای جزئیات کلیک کنید' : undefined)}>
       <span className="stat-label">{icon && <Icon name={icon} size={13} />} {label}</span>
       <span className="stat-value">{faNum(value)}</span>
       {hint && <span className="stat-hint">{hint}</span>}
