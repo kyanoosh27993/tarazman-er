@@ -13,9 +13,11 @@ const BGS = [
   { id: 'emerald', src: '/bg/emerald.png', label: 'زمرد فلزی' },
 ];
 const THEMES = [
-  { id: 'dark', css: 'linear-gradient(180deg,#0b1226,#1b2b52)' },
-  { id: 'light', css: 'linear-gradient(180deg,#e8eefc,#c6d5f2)' },
-  { id: 'emerald', css: 'linear-gradient(180deg,#032018,#0a4a37)' },
+  { id: 'dark', css: 'linear-gradient(180deg,#0b1226,#1b2b52)', label: 'شبانه' },
+  { id: 'light', css: 'linear-gradient(180deg,#e8eefc,#c6d5f2)', label: 'روشن' },
+  { id: 'emerald', css: 'linear-gradient(180deg,#032018,#0a4a37)', label: 'زمرد' },
+  { id: 'violet', css: 'linear-gradient(180deg,#1b0f2e,#4a1d7a)', label: 'بنفش شاهانه' },
+  { id: 'sunset', css: 'linear-gradient(180deg,#2d1206,#8a3b12)', label: 'غروب مسی' },
 ];
 const ACCENTS = [
   { value: '', label: 'پیش‌فرض (فیروزه‌ای)' },
@@ -170,7 +172,7 @@ export default function Settings() {
             {THEMES.map(t => (
               <button key={t.id} className={`theme-chip${settings.theme === t.id ? ' sel' : ''}`} style={{ background: t.css }} onClick={() => setSetting({ theme: t.id as any })} />
             ))}
-            <span className="muted">شبانه / روشن / زمرد</span>
+            <span className="muted">{THEMES.map(t => t.label).join(" / ")}</span>
           </div>
           <div className="toolbar">
             <span className="muted">رنگ اکسنت:</span>

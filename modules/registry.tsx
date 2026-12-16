@@ -23,6 +23,7 @@ import Verifiers from './Verifiers';
 import UsersRoles from './UsersRoles';
 import Warehouses from './Warehouses';
 import Currencies from './Currencies';
+import YearEnd from './YearEnd';
 import ComingSoon from './ComingSoon';
 
 export type ModuleComp = (props: { params?: any }) => React.ReactNode;
@@ -49,6 +50,7 @@ export const MODULES: Record<string, ModuleComp> = {
   users: () => <UsersRoles />,
   warehouses: () => <Warehouses />,
   currencies: () => <Currencies />,
+  yearend: () => <YearEnd />,
   settings: () => <Settings />,
   soon: (p) => <ComingSoon params={p} />,
 };
@@ -71,6 +73,7 @@ export const MENU: MenuGroup[] = [
       { label: 'سند دستی', module: 'sanad', title: 'سند دستی', icon: 'doc' },
       { label: 'دفتر روزنامه', module: 'reports', title: 'دفتر روزنامه', icon: 'journal', params: { tab: 'journal' } },
       { label: 'تراز آزمایشی', module: 'reports', title: 'تراز آزمایشی', icon: 'scale', params: { tab: 'trial' } },
+      { label: 'بستن سال مالی', module: 'yearend', title: 'بستن سال مالی', icon: 'exchange' },
     ],
   },
   {

@@ -3,8 +3,9 @@
 import React, { useMemo, useState } from 'react';
 import { useStore } from '@/lib/store';
 import { trialBalance } from '@/lib/rules';
+import { downloadCsv, printTablePdf } from '@/lib/export';
 import { faNum } from '@/lib/format';
-import { parseJ, fmtJDate, cmpDate } from '@/lib/jalali';
+import { parseJ, fmtJDate, cmpDate, todayJ } from '@/lib/jalali';
 import { MetalButton, Panel, Select, Badge } from '@/components/ui';
 import Icon from '@/components/Icon';
 
@@ -16,7 +17,7 @@ const TABS = [
 ];
 
 export default function Reports({ params }: { params?: any }) {
-  const { data, settings } = useStore();
+  const { data, showToast } = useStore();
   const [tab, setTab] = useState(params?.tab || 'trial');
   const [level, setLevel] = useState<'3' | '4' | '5'>('4');
   const [onlyFinal, setOnlyFinal] = useState(false);
@@ -62,6 +63,31 @@ export default function Reports({ params }: { params?: any }) {
     return rows;
   }, [ledgerAcc, sortedSanads]);
 
+  /* ---------- خروجی Excel/PDF هر تب ---------- */
+  const todayFa = `${todayJ().jy}/${String(todayJ().jm).padStart(2, '0')}/${String(todayJ().jd).padStart(2, '0')}`;
+
+  const trialRowsX = () => tb.map(r => [r.code, r.title, r.bed, r.bes, r.balBed, r.balBes]);
+  const journalRowsX = () => sortedSanads.flatMap(s2 => s2.rows.map(r => {
+    const a = accById.get(r.accountId);
+    return [s2.date, s2.no, a ? `${a.code} — ${a.title}` : '؟', r.desc, r.bed || '', r.bes || ''];
+  }));
+  const ledgerRowsX = () => ledgerRows.map(r => [r.date, r.no, r.desc, r.bed, r.bes, r.bal]);
+  const floatRowsX = () => floatRows.map(r => [r.label, r.bed, r.bes, r.bed - r.bes]);
+
+  const expExcel = () => {
+    if (tab === 'trial') downloadCsv(`تراز-آزمایشی-${todayFa}`, ['کد', 'عنوان حساب', 'گردش بدهکار', 'گردش بستانکار', 'مانده بدهکار', 'مانده بستانکار'], trialRowsX());
+    else if (tab === 'journal') downloadCsv(`دفتر-روزنامه-${todayFa}`, ['تاریخ', 'سند', 'حساب', 'شرح', 'بدهکار', 'بستانکار'], journalRowsX());
+    else if (tab === 'ledger') downloadCsv(`گردش-حساب-${todayFa}`, ['تاریخ', 'سند', 'شرح', 'بدهکار', 'بستانکار', 'مانده'], ledgerRowsX());
+    else downloadCsv(`تراز-تفصیلی-دوگانه-${todayFa}`, ['بعد شناور', 'گردش بدهکار', 'گردش بستانکار', 'مانده'], floatRowsX());
+    showToast('فایل Excel (CSV) دانلود شد');
+  };
+  const expPdf = () => {
+    if (tab === 'trial') printTablePdf('تراز آزمایشی', `تاریخ گزارش: ${todayFa} — واحد: ریال`, ['کد', 'عنوان حساب', 'گردش بدهکار', 'گردش بستانکار', 'مانده بدهکار', 'مانده بستانکار'], trialRowsX(), [{ label: 'جمع کل', value: faNum(tbTotals.bed) }]);
+    else if (tab === 'journal') printTablePdf('دفتر روزنامه', `تاریخ گزارش: ${todayFa} — واحد: ریال`, ['تاریخ', 'سند', 'حساب', 'شرح', 'بدهکار', 'بستانکار'], journalRowsX());
+    else if (tab === 'ledger') printTablePdf('گردش حساب', `تاریخ گزارش: ${todayFa} — واحد: ریال`, ['تاریخ', 'سند', 'شرح', 'بدهکار', 'بستانکار', 'مانده'], ledgerRowsX());
+    else printTablePdf('تراز تفصیلی دوگانه', `تاریخ گزارش: ${todayFa} — واحد: ریال`, ['بعد شناور', 'گردش بدهکار', 'گردش بستانکار', 'مانده'], floatRowsX());
+  };
+
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
       <div className="tabbar">
@@ -70,6 +96,9 @@ export default function Reports({ params }: { params?: any }) {
             <Icon name={t.icon} size={13} /> {t.label}
           </button>
         ))}
+        <div className="spacer" />
+        <MetalButton size="sm" icon="download" variant="green" onClick={expExcel}>خروجی Excel</MetalButton>
+        <MetalButton size="sm" icon="print" onClick={expPdf}>چاپ PDF</MetalButton>
       </div>
 
       {tab === 'trial' && (

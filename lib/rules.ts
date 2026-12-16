@@ -854,3 +854,73 @@ export function moadianSimResponse(doc: MoadianDoc): { status: MoadianStatus; ta
   }
   return { status: 'rejected', note: 'خریدار صورتحساب را رد کرده است — نسبت به اصلاحی/ابطالی اقدام کنید' };
 }
+
+/* ============================================================
+   فاز ۵ — نسخه ۳.۱: بستن سال مالی (مأخذ سبحان close.financialYear)
+   - حساب سود و زیان انباشته: کد 3102 (زیرمجموعه سرمایه)
+   - بستن حساب‌های موقت: درآمد/هزینه → سود و زیان انباشته
+   - سند افتتاحیه سال جدید: مانده حساب‌های ترازنامه پس از بستن
+   ============================================================ */
+
+/** سود (مثبت) یا زیان (منفی) تا پایان دوره از اسناد قطعی */
+export function netProfit(sanads: Sanad[], accounts: Account[]): number {
+  const byId = new Map(accounts.map(a => [a.id, a]));
+  let income = 0, expense = 0;
+  for (const s of sanads) {
+    if (s.status !== 'final' && s.status !== 'locked') continue;
+    for (const r of s.rows) {
+      const a = byId.get(r.accountId);
+      if (!a) continue;
+      if (a.group === 'income') income += r.bes - r.bed;
+      if (a.group === 'expense') expense += r.bed - r.bes;
+    }
+  }
+  return income - expense;
+}
+
+/** سند بستن حساب‌های موقت: بستن درآمدها (بدهکار) و هزینه‌ها (بستانکار) در برابر 3102 */
+export function sanadRowsCloseYear(sanads: Sanad[], accounts: Account[], closeAccId: string): RowDraft[] {
+  const byId = new Map(accounts.map(a => [a.id, a]));
+  const bal = new Map<string, number>();
+  for (const s of sanads) {
+    if (s.status !== 'final' && s.status !== 'locked') continue;
+    for (const r of s.rows) {
+      const a = byId.get(r.accountId);
+      if (!a || (a.group !== 'income' && a.group !== 'expense')) continue;
+      bal.set(r.accountId, (bal.get(r.accountId) || 0) + r.bed - r.bes);
+    }
+  }
+  const rows: RowDraft[] = [];
+  let net = 0;
+  for (const [accId, b] of bal) {
+    const a = byId.get(accId)!;
+    if (a.group === 'income' && b < 0) rows.push({ accountId: accId, desc: `بستن حساب درآمد — ${a.title}`, bed: -b });
+    if (a.group === 'expense' && b > 0) rows.push({ accountId: accId, desc: `بستن حساب هزینه — ${a.title}`, bes: b });
+    net += -b; // مثبت = سود: سهم سود هر حساب = بستانکار − بدهکار = −(bed−bes)
+  }
+  if (!rows.length) return rows;
+  if (net >= 0) rows.push({ accountId: closeAccId, desc: 'سود دوره مالی — انتقال به سود و زیان انباشته', bes: net });
+  else rows.push({ accountId: closeAccId, desc: 'زیان دوره مالی — انتقال به سود و زیان انباشته', bed: -net });
+  return rows;
+}
+
+/** سند افتتاحیه سال جدید: مانده حساب‌های ترازنامه (دارایی/بدهی/سرمایه — بدون حساب‌های موقت) */
+export function sanadRowsOpening(sanads: Sanad[], accounts: Account[]): RowDraft[] {
+  const byId = new Map(accounts.map(a => [a.id, a]));
+  const bal = new Map<string, number>();
+  for (const s of sanads) {
+    if (s.status !== 'final' && s.status !== 'locked') continue;
+    for (const r of s.rows) {
+      const a = byId.get(r.accountId);
+      if (!a || a.group === 'income' || a.group === 'expense') continue;
+      bal.set(r.accountId, (bal.get(r.accountId) || 0) + r.bed - r.bes);
+    }
+  }
+  const rows: RowDraft[] = [];
+  for (const [accId, b] of bal) {
+    const a = byId.get(accId)!;
+    if (b > 0) rows.push({ accountId: accId, desc: `مانده بدهکار ${a.title}`, bed: b });
+    else if (b < 0) rows.push({ accountId: accId, desc: `مانده بستانکار ${a.title}`, bes: -b });
+  }
+  return rows;
+}

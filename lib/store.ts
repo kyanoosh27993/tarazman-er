@@ -13,7 +13,7 @@ import { todayStr, todayJ, fmtJ } from './jalali';
 
 export type Settings = {
   openMode: 'mdi' | 'single';
-  theme: 'dark' | 'light' | 'emerald';
+  theme: 'dark' | 'light' | 'emerald' | 'violet' | 'sunset';
   bgId: string;
   customBg: string;
   blur: number;
@@ -133,6 +133,7 @@ export function seedAccounts(): Account[] {
   const m2105 = m('m2105', '2105', 'مالیات حقوق پرداختنی', 'k21', 'liability', 'creditor');
   const m2106 = m('m2106', '2106', 'بیمه پرداختنی', 'k21', 'liability', 'creditor');
   const m3101 = m('m3101', '3101', 'سرمایه', 'k31', 'equity', 'creditor');
+  const m3102 = m('m3102', '3102', 'سود و زیان انباشته', 'k31', 'equity', 'creditor');
   const m4101 = m('m4101', '4101', 'فروش کالا و خدمات', 'k41', 'income', 'creditor');
   const m5101 = m('m5101', '5101', 'خرید کالا', 'k51', 'expense', 'debtor');
   const m5102 = m('m5102', '5102', 'بهای تمام شده کالای فروش رفته', 'k51', 'expense', 'debtor');
@@ -156,6 +157,7 @@ export function seedAccounts(): Account[] {
     leaf('l2105', '210501', 'مالیات حقوق پرداختنی', 'm2105', 'liability', 'creditor'),
     leaf('l2106', '210601', 'بیمه پرداختنی', 'm2106', 'liability', 'creditor'),
     leaf('l3101', '310101', 'سرمایه ثبت شده', 'm3101', 'equity', 'creditor'),
+    leaf('l3102', '310201', 'سود و زیان انباشته', 'm3102', 'equity', 'creditor'),
     leaf('l4101', '410101', 'فروش کالا', 'm4101', 'income', 'creditor'),
     leaf('l5101', '510101', 'خرید کالا', 'm5101', 'expense', 'debtor'),
     leaf('l5102', '510201', 'بهای تمام شده کالای فروش رفته و خدمات ارائه شده', 'm5102', 'expense', 'debtor'),
@@ -164,7 +166,7 @@ export function seedAccounts(): Account[] {
     leaf('l5203', '520301', 'هزینه‌های اداری', 'm5203', 'expense', 'debtor'),
   ];
   return [g1, g2, g3, g4, g5, k11, k12, k21, k31, k41, k51,
-    m1101, m1102, m1103, m1104, m1105, m1201, m2101, m2102, m2103, m2104, m2105, m2106, m3101, m4101, m5101, m5102, m5201, m5202, m5203, ...L];
+    m1101, m1102, m1103, m1104, m1105, m1201, m2101, m2102, m2103, m2104, m2105, m2106, m3101, m3102, m4101, m5101, m5102, m5201, m5202, m5203, ...L];
 }
 
 export function seedData(): Data {
@@ -291,6 +293,15 @@ function ensureDefaultAccounts(accounts: Account[]): Account[] {
       out.push(
         { id: 'm5102', code: '5102', title: 'بهای تمام شده کالای فروش رفته', level: 3, parentId: k51.id, group: 'expense', kind: 'debtor', isLeaf: false },
         { id: 'l5102', code: '510201', title: 'بهای تمام شده کالای فروش رفته و خدمات ارائه شده', level: 4, parentId: 'm5102', group: 'expense', kind: 'debtor', isLeaf: true },
+      );
+    }
+  }
+  if (!has('3102')) {
+    const k31 = out.find(a => a.code === '31');
+    if (k31) {
+      out.push(
+        { id: 'm3102', code: '3102', title: 'سود و زیان انباشته', level: 3, parentId: k31.id, group: 'equity', kind: 'creditor', isLeaf: false },
+        { id: 'l3102', code: '310201', title: 'سود و زیان انباشته', level: 4, parentId: 'm3102', group: 'equity', kind: 'creditor', isLeaf: true },
       );
     }
   }

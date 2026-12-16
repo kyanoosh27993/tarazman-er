@@ -94,3 +94,19 @@
 
 **فایل‌های جدید:** `modules/Warehouses.tsx` · `modules/Currencies.tsx`
 **فایل‌های تغییر یافته:** `lib/rules.ts` · `lib/store.ts` (v4) · `Treasury.tsx` · `Moadian.tsx` · `Sms.tsx` · `Items.tsx` · `Payroll.tsx` · `registry.tsx`
+
+---
+
+## نسخه ۳.۱ — فاز ۵: صیقل نهایی (۱۴۰۵/۱۰/۰۴) — نسخه پایانی نقشه راه
+
+| # | قابلیت | شرح |
+|---|---|---|
+| ۵-۱ | صادرات Excel/PDF گزارش‌ها | lib/export.ts — CSV با BOM برای Excel فارسی + چاپ A4؛ در هر ۴ تب گزارش‌ها + سود و زیان |
+| ۵-۲ | بستن سال مالی | سود و زیان دوره + سند بستن حساب‌های موقت → 3102 + سند افتتاحیه سال جدید؛ حساب «سود و زیان انباشته» به کدینگ + مهاجرت |
+| ۵-۳ | پس‌انداز/بازیابی JSON | از نسخه ۱ موجود — تأیید نهایی |
+| ۵-۴ | تم‌های بیشتر | +بنفش شاهانه، +غروب مسی (۵ تم) + اکسنت دلخواه |
+
+**باگ رفع‌شده:** علامت سود در سند بستن سال (سهم سود = −(bed−bes) برای هر دو گروه) — تست مرورگر: 310201 بستانکار ۳۰۰,۰۰۰ ✓
+
+**فایل‌های جدید:** `modules/YearEnd.tsx` · `lib/export.ts`
+**فایل‌های تغییر یافته:** `lib/rules.ts` (netProfit/sanadRowsCloseYear/sanadRowsOpening) · `lib/store.ts` (3102 + تم‌ها) · `modules/Reports.tsx` (دکمه‌های خروجی) · `modules/Settings.tsx` (تم‌ها) · `app/globals.css` (CSS تم‌ها) · `registry.tsx` (بستن سال مالی)
