@@ -26,7 +26,7 @@ export default function Reports({ params }: { params?: any }) {
   const accById = useMemo(() => new Map(data.accounts.map(a => [a.id, a])), [data.accounts]);
   const floatById = useMemo(() => new Map(data.floats.map(f => [f.id, f])), [data.floats]);
 
-  /* تراز تفصیلی دوگانه — تحلیل گردش به تفکیک دو بعد شناور (سطوح ۶ تا ۸ سبحان) */
+  /* تراز تفصیلی دوگانه — تحلیل گردش به تفکیک دو بعد شناور (سطوح ۶ تا ۸ — تفصیلی دوگانه) */
   const floatRows = useMemo(() => {
     const agg = new Map<string, { label: string; bed: number; bes: number }>();
     const add = (key: string, label: string, bed: number, bes: number) => {

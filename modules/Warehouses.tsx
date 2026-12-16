@@ -1,8 +1,8 @@
 'use client';
 
-/* انبارهای متعدد + حواله انبار — مأخذ سبحان docs/19:
+/* انبارهای متعدد + حواله انبار — مأخذ docs/19:
    رسید انبار (in) / حواله مصرفی (consume) / انتقال بین انبارها (transfer)
-   انتقال بین انبارها سند حسابداری ندارد (فقط جابجایی انباری) — مثل سبحان */
+   انتقال بین انبارها سند حسابداری ندارد (فقط جابجایی انباری) — مطابق رویه مرجع */
 
 import React, { useMemo, useState } from 'react';
 import { useStore, accMap, addSanadAuto, currentPerms } from '@/lib/store';

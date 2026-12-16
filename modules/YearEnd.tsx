@@ -1,6 +1,6 @@
 'use client';
 
-/* بستن سال مالی و سند افتتاحیه — مأخذ سبحان close.financialYear (docs/15 §4):
+/* بستن سال مالی و سند افتتاحیه — عملیات close.financialYear مدل مرجع (docs/15 §4):
    ۱) گزارش سود و زیان دوره (درآمدها − هزینه‌ها از اسناد قطعی)
    ۲) سند بستن حساب‌های موقت → سود و زیان انباشته (3102)
    ۳) سند افتتاحیه سال مالی جدید از مانده حساب‌های ترازنامه
@@ -87,7 +87,7 @@ export default function YearEnd() {
         </div>
       </Panel>
 
-      <Panel icon="lock" title="بستن سال مالی (close.financialYear سبحان)">
+      <Panel icon="lock" title="بستن سال مالی">
         <div className="form-row">
           <Field label="تاریخ بستن (پایانه سال مالی)"><DateInput value={closeDate} onChange={setCloseDate} /></Field>
           <div style={{ display: 'flex', alignItems: 'flex-end' }}>

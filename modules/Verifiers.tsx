@@ -1,6 +1,6 @@
 'use client';
 
-/* تأییدکنندگان خروجی — افزونه FORM_VERIFIERS بسته ۴ سبحان
+/* تأییدکنندگان خروجی — افزونه FORM_VERIFIERS (بسته قدرتمند)
    صفحه /panel/exportVerifiers: جدول «فرم | نام | سمت»
    تعریف می‌کند خروجی چاپی هر فرم باید توسط چه سمت/نامی تایید شود.
    مأخذ: docs/15-access-control.md §8 + docs/17-forms-accounting.md */
@@ -41,7 +41,7 @@ export default function Verifiers() {
     <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
       <Panel icon="stamp" title="تأییدکنندگان خروجی — افزونه FORM_VERIFIERS (بسته قدرتمند)">
         <div className="hint-box">
-          مثل صفحه «تایید کنندگان خروجی» سبحان (<span className="mono">/panel/exportVerifiers</span>):
+          مثل صفحه «تایید کنندگان خروجی» برنامه‌های مالی مرجع (<span className="mono">/panel/exportVerifiers</span>):
           مشخص کنید خروجی چاپی هر فرم باید توسط چه نام/سمتی تایید شود — این اطلاعات به‌صورت
           «مهر دیجیتال» پایین خروجی رسمی فاکتورها، اسناد و لیست حقوق چاپ می‌شود.
         </div>

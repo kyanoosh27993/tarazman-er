@@ -1,5 +1,5 @@
 /**
- * ترازمان_ER — نسخه دسکتاپ ویندوز (Electron)
+ * ترازمان_ERP — نسخه دسکتاپ ویندوز (Electron)
  * اجرای کاملاً مستقل و آفلاین: محتوای export ایستا (پوشه out/) از طریق
  * پروتکل داخلی app:// سرو می‌شود تا localStorage و مسیرهای مطلق Next کار کنند.
  */
@@ -25,7 +25,7 @@ function createWindow() {
     minHeight: 640,
     backgroundColor: '#0b1020',
     autoHideMenuBar: true,
-    title: 'ترازمان_ER',
+    title: 'ترازمان_ERP',
     webPreferences: {
       contextIsolation: true,
       nodeIntegration: false,

@@ -44,7 +44,7 @@ export default function PettyCash({ params }: { params?: any }) {
       <Panel icon="wallet" title="تنخواه‌گردان">
         <div className="hint-box">
           مانده تنخواه‌گردان فعلی: <b style={{ color: 'var(--accent)' }}>{faNum(bal)}</b> ریال (بدهکار یعنی در اختیار تنخواه‌دار).
-          <br />روال سبحان: تخصیص از صندوق → هزینه از تنخواه → تسویه/برگشت مابقی به صندوق.
+          <br />روال استاندارد تنخواه: تخصیص از صندوق → هزینه از تنخواه → تسویه/برگشت مابقی به صندوق.
         </div>
         <div className="form-row">
           <Field label="نوع عملیات">

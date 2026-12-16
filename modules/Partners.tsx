@@ -4,9 +4,24 @@ import React, { useState } from 'react';
 import { useStore } from '@/lib/store';
 import { Partner, uid } from '@/lib/rules';
 import { faNumOpt } from '@/lib/format';
-import { MetalButton, Panel, Field, TextInput, Select, Badge, Modal } from '@/components/ui';
+import { MetalButton, Panel, Field, TextInput, Badge, Modal } from '@/components/ui';
+import DataList, { DataCol } from '@/components/DataList';
+import SearchableSelect from '@/components/SearchableSelect';
 
 const TYPE_LABEL: Record<string, string> = { customer: 'مشتری', supplier: 'تأمین‌کننده', both: 'مشتری و تأمین‌کننده' };
+
+/* ستون‌های استاندارد قانون لیست‌ها (بند ۱۰) */
+const COLS: DataCol<Partner>[] = [
+  { key: 'code', label: 'کد', width: 90, render: p => <span className="mono">{p.code}</span> },
+  { key: 'title', label: 'عنوان' },
+  {
+    key: 'type', label: 'نوع', width: 150,
+    render: p => <Badge kind={p.type === 'customer' ? 'info' : p.type === 'supplier' ? 'warn' : 'ok'}>{TYPE_LABEL[p.type]}</Badge>,
+    val: p => TYPE_LABEL[p.type],
+  },
+  { key: 'phone', label: 'تلفن', width: 130, render: p => (p.phone ? <span className="mono">{faNumOpt(p.phone)}</span> : ''), val: p => p.phone },
+  { key: 'nationalId', label: 'شناسه ملی / کد ملی', width: 150, render: p => (p.nationalId ? <span className="mono">{faNumOpt(p.nationalId)}</span> : ''), val: p => p.nationalId },
+];
 
 export default function Partners() {
   const { data, setData, showToast } = useStore();
@@ -49,30 +64,20 @@ export default function Partners() {
         title="طرف حساب‌ها (مشتریان و تأمین‌کنندگان)"
         actions={<MetalButton icon="plus" variant="gold" onClick={startNew}>طرف حساب جدید</MetalButton>}
       >
-        <table className="table">
-          <thead>
-            <tr><th>کد</th><th>عنوان</th><th>نوع</th><th>تلفن</th><th>شناسه ملی / کد ملی</th><th style={{ width: 100 }}>عملیات</th></tr>
-          </thead>
-          <tbody>
-            {data.partners.map(p => (
-              <tr key={p.id}>
-                <td className="mono">{p.code}</td>
-                <td>{p.title}</td>
-                <td><Badge kind={p.type === 'customer' ? 'info' : p.type === 'supplier' ? 'warn' : 'ok'}>{TYPE_LABEL[p.type]}</Badge></td>
-                <td className="mono">{p.phone && faNumOpt(p.phone)}</td>
-                <td className="mono">{p.nationalId && faNumOpt(p.nationalId)}</td>
-                <td>
-                  <div className="toolbar" style={{ gap: 5 }}>
-                    <MetalButton size="icon" icon="edit" onClick={() => startEdit(p)} />
-                    <MetalButton size="icon" icon="trash" variant="danger" onClick={() => del(p)} />
-                  </div>
-                </td>
-              </tr>
-            ))}
-            {!data.partners.length && <tr><td colSpan={6} className="muted">طرف حسابی ثبت نشده است</td></tr>}
-          </tbody>
-        </table>
-        <div className="hint-box">این اطلاعات همان فیلدهای صورتحساب نوع اول سامانه مودیان است (شناسه ملی، کد ملی/کد پستی، تلفن) و در ماژول مودیان مستقیماً استفاده می‌شود.</div>
+        <DataList
+          rows={data.partners}
+          rowKey={p => p.id}
+          columns={COLS}
+          storageKey="partners"
+          emptyText="طرف حسابی ثبت نشده است"
+          renderActions={p => (
+            <div className="toolbar" style={{ gap: 5 }}>
+              <MetalButton size="icon" icon="edit" onClick={() => startEdit(p)} title="ویرایش" />
+              <MetalButton size="icon" icon="trash" variant="danger" onClick={() => del(p)} title="حذف" />
+            </div>
+          )}
+        />
+        <div className="hint-box">این اطلاعات همان فیلدهای صورتحساب نوع اول سامانه مودیان است (شناسه ملی، کد ملی/کد پستی، تلفن) و در ماژول مودیان مستقیماً استفاده می‌شود. این لیست طبق «قانون لیست‌ها» (بند ۱۰) ساخته شده است.</div>
       </Panel>
 
       {editing && (
@@ -81,8 +86,11 @@ export default function Partners() {
             <Field label="کد"><TextInput className="input mono" value={form.code} onChange={e => setForm({ ...form, code: e.target.value })} /></Field>
             <Field label="عنوان شخص / شرکت"><TextInput value={form.title} onChange={e => setForm({ ...form, title: e.target.value })} /></Field>
             <Field label="نوع">
-              <Select value={form.type} onChange={v => setForm({ ...form, type: v })}
-                options={Object.entries(TYPE_LABEL).map(([value, label]) => ({ value, label }))} />
+              <SearchableSelect
+                value={form.type}
+                onChange={v => setForm({ ...form, type: v })}
+                options={Object.entries(TYPE_LABEL).map(([value, label]) => ({ value, label, keywords: [value] }))}
+              />
             </Field>
             <Field label="تلفن"><TextInput className="input mono" value={form.phone} onChange={e => setForm({ ...form, phone: e.target.value })} placeholder="۰۲۱۳۳۴۴۵۵۶۶" /></Field>
             <Field label="شناسه ملی / کد ملی"><TextInput className="input mono" value={form.nationalId} onChange={e => setForm({ ...form, nationalId: e.target.value })} /></Field>

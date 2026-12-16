@@ -4,7 +4,7 @@ import { faNum } from './format';
 /* ============================================================
    قوانین مالی و مالیاتی ۱۴۰۵ — مبنای: docs/11-official-rates-1405.md
    (مصوبات بودجه ۱۴۰۵، شورای عالی کار، قانون تامین اجتماعی و
-   قانون مالیات‌های مستقیم — همان ارقامی که از سبحان استخراج شد)
+   قانون مالیات‌های مستقیم — ارقام مطابق قانون مالیات‌های مستقیم ایران)
    ============================================================ */
 
 export const RATES_1405 = {
@@ -71,7 +71,7 @@ export type SanadRow = {
   desc: string;
   bed: number; // بدهکار
   bes: number; // بستانکار
-  /** تفصیلی دوگانه — حسابداری ۸ سطحی سبحان: دو بعد مستقل شناور روی هر ردیف
+  /** تفصیلی دوگانه — حسابداری ۸ سطحی: دو بعد مستقل شناور روی هر ردیف
    *  مأخذ: docs/07-logic-rules.md §تفصیلی دوگانه، docs/04-data-model.md §FloatAccount */
   float1Id?: string;
   float2Id?: string;
@@ -310,7 +310,7 @@ export type AccMap = {
   salaryTaxPay: string; insPayable: string; cogs: string;
 };
 
-/** پیدا کردن حساب پیش‌فرض بر اساس کد معین (ساختار کدینگ سبحان)
+/** پیدا کردن حساب پیش‌فرض بر اساس کد معین (ساختار کدینگ استاندارد)
  *  کد معین ۴ رقمی (مثل ۵۲۰۱) به اولین حساب تفصیلی ۶ رقمی زیرمجموعه (مثل ۵۲۰۱۰۱) نگاشت می‌شود */
 export function findAccByCode(accounts: Account[], code: string): string {
   const exact = accounts.find(x => x.code === code && x.isLeaf);
@@ -435,7 +435,7 @@ export function sanadRowsPayroll(run: PayrollRun, codes: { salary: string; insEm
 export type ProformaStatus = 'pending' | 'accepted' | 'canceled' | 'expired' | 'converted';
 export type Proforma = {
   id: string; no: number; date: string; validUntil: string;
-  kind: 'sell' | 'buy'; // پیش‌فاکتور فروش/خرید — مثل سبحان type=buy&is_pre_factor=true
+  kind: 'sell' | 'buy'; // پیش‌فاکتور فروش/خرید — در مدل مرجع type=buy&is_pre_factor=true
   partnerId: string; rows: InvoiceRow[]; desc: string;
   status: ProformaStatus; convertedInvoiceId?: string;
   createdBy?: string;
@@ -610,7 +610,7 @@ export function autoReminders(data: {
 }
 
 /* ============================================================
-   فاز ۳ — نسخه ۲.۱: عمق حسابداری (مأخذ سبحان)
+   فاز ۳ — نسخه ۲.۱: عمق حسابداری (مدل مرجع)
    - حسابداری ۸ سطحی واقعی: تفصیلی دوگانه = دو بعد شناور مستقل
      (docs/04 §FloatAccount، docs/07 §تفصیلی دوگانه) — یکی از
      گروه‌ها می‌تواند «مرکز هزینه» باشد
@@ -659,9 +659,9 @@ export type CompanyInfo = {
   address: string; phone: string; moadianSellerId: string;
 };
 
-/** موتور hasPerm — بازسازی دقیق منطق سورس سبحان (docs/15 §9):
+/** موتور hasPerm — مطابق مدل مرجع پرمیشن (docs/15 §9):
  *  codename = action.model  یا  actionOwn.model  یا  action.* (همه‌چیز) یا *.*
- *  قوانین سورس سبحان:
+ *  قوانین مدل مرجع:
  *  ۱) codename بدون Own → همیشه پاس
  *  ۲) actionOwn هم در چک hasPerm(action, model) بدون رکورد پاس می‌شود؛
  *     محدودیت فقط وقتی رکورد پاس داده شود اعمال می‌گردد (محدود به createdBy خود کاربر) */
@@ -673,7 +673,7 @@ export function hasPerm(perms: string[], action: PermAction, model: string, user
     if (m !== model && m !== '*') continue;
     if (a === '*') return true; // مثلا *.* — همه اقدامات روی همه مدل‌ها
     if (a === action) return true; // پرمیشن کامل
-    if (a === action + 'Own') { // نسخه Own — طبق نکته ۲ سورس سبحان
+    if (a === action + 'Own') { // نسخه Own — طبق نکته ۲ مدل مرجع
       if (!item) return true;
       if (!userId || item.createdBy === userId) return true;
     }
@@ -686,7 +686,7 @@ export const ADMIN_PERMS = ['*.*'];
 
 /* ---------------- حسابداری معکوس (COGS) فاکتور فروش ---------------- */
 
-/** سند بهای تمام‌شده فروش‌رفته — سیستم انبار دائمی سبحان:
+/** سند بهای تمام‌شده فروش‌رفته — سیستم انبار دائمی (perpetual inventory):
  *  بدهکار «بهای تمام شده کالای فروش رفته و خدمات ارائه شده» / بستانکار «موجودی کالا»
  *  مبنا: بهای خرید کالا (میانگین در نسخه‌های بعد) */
 export function sanadRowsCogs(inv: Invoice, items: Item[], codes: { cogs: string; inventory: string }, costOf?: (itemId: string) => number): RowDraft[] {
@@ -796,7 +796,7 @@ export function sanadRowsWareMove(m: WareMove, acc: AccMap, counterAccId: string
       { accountId: acc.inventory, desc: `کاهش موجودی حواله مصرفی ${m.no}`, bes: m.qty * m.unitPrice },
     ];
   }
-  return []; // انتقال بین انبارها سند حسابداری ندارد (فقط جابجایی انباری — مطابق سبحان)
+  return []; // انتقال بین انبارها سند حسابداری ندارد (فقط جابجایی انباری — مطابق رویه مرجع)
 }
 
 /* ---------------- ارز (ثبات ارزی) ---------------- */
@@ -856,7 +856,7 @@ export function moadianSimResponse(doc: MoadianDoc): { status: MoadianStatus; ta
 }
 
 /* ============================================================
-   فاز ۵ — نسخه ۳.۱: بستن سال مالی (مأخذ سبحان close.financialYear)
+   فاز ۵ — نسخه ۳.۱: بستن سال مالی (عملیات close.financialYear مدل مرجع)
    - حساب سود و زیان انباشته: کد 3102 (زیرمجموعه سرمایه)
    - بستن حساب‌های موقت: درآمد/هزینه → سود و زیان انباشته
    - سند افتتاحیه سال جدید: مانده حساب‌های ترازنامه پس از بستن

@@ -96,7 +96,7 @@ export default function Settings() {
           </BadgeLike>
         </div>
         <div className="hint-box">
-          پرمیشن‌ها طبق مدل سبحان (docs/15 §9): هر دکمه بر اساس نقش فعال کنترل می‌شود؛ نسخه Own فقط رکوردهای خود کاربر را پوشش می‌دهد.
+          پرمیشن‌ها طبق مدل مرجع (docs/15 §9): هر دکمه بر اساس نقش فعال کنترل می‌شود؛ نسخه Own فقط رکوردهای خود کاربر را پوشش می‌دهد.
           مدیریت کامل کاربران در ماژول «کاربران و نقش‌ها».
         </div>
       </Panel>
@@ -186,7 +186,7 @@ export default function Settings() {
           </div>
         </Panel>
 
-        <Panel icon="scale" title="قوانین مالی و افزونه‌های سبحان">
+        <Panel icon="scale" title="قوانین مالی و افزونه‌های برنامه">
           <div className="form-row">
             <Field label="نرخ پیش‌فرض مالیات ارزش افزوده (٪)">
               <NumberInput value={vat} onChange={v => setVat(v)} />
@@ -211,7 +211,7 @@ export default function Settings() {
           </div>
           <div className="hint-box">
             سقف معافیت مالیات حقوق ۱۴۰۵: ماهانه {faNum(RATES_1405.salaryTaxExemptMonthly)} ریال — بیمه: سهم کارگر ۷٪، کارفرما ۲۰٪ + ۳٪ بیکاری — حداقل مزد: {faNum(RATES_1405.minMonthWage)} ریال
-            <br />۸ سطحی = دو بعد شناور مستقل (مرکز هزینه/پروژه) روی ردیف اسناد — همان افزونه EIGHT_LEVEL_ACCOUNTING سبحان.
+            <br />۸ سطحی = دو بعد شناور مستقل (مرکز هزینه/پروژه) روی ردیف اسناد — همان افزونه EIGHT_LEVEL_ACCOUNTING مدل مرجع.
             <br />قفل اسناد = افزونه LOCK_SANADS بسته ۴؛ انبار دائمی = بهای تمام‌شده لحظه‌ای (حسابداری معکوس فاکتور فروش).
           </div>
         </Panel>

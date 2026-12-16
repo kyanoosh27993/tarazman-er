@@ -104,7 +104,7 @@ function acc(id: string, code: string, title: string, level: number, parentId: s
 }
 
 export function seedAccounts(): Account[] {
-  // گروه‌ها (سطح ۱) و کل‌ها (سطح ۲) مطابق کدینگ استاندارد سبحان
+  // گروه‌ها (سطح ۱) و کل‌ها (سطح ۲) مطابق کدینگ استاندارد گروه/کل
   const a = (id: string, code: string, title: string, level: number, parentId: string | null, group: Account['group'], kind: Account['kind'] = 'both') =>
     ({ id, code, title, level, parentId, group, kind, isLeaf: false } as Account);
   const g1 = a('g1', '1', 'دارایی‌ها', 1, null, 'asset', 'debtor');

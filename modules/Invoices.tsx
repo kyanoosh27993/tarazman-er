@@ -60,7 +60,7 @@ export default function Invoices({ params }: { params?: any }) {
     const no = kind === 'sell' ? data.counters.sell : data.counters.buy;
     const inv: Invoice = { id: uid(), no, date: form.date, kind, partnerId: form.partnerId, rows: valid, desc: form.desc, createdBy: me.userId || undefined };
     let drafts = kind === 'sell' ? sanadRowsInvoiceSell(inv, am) : sanadRowsInvoiceBuy(inv, am);
-    /* فاز ۳-۷: حسابداری معکوس فاکتور فروش — سیستم انبار دائمی سبحان:
+    /* فاز ۳-۷: حسابداری معکوس فاکتور فروش — سیستم انبار دائمی:
        بدهکار بهای تمام‌شده فروش‌رفته / بستانکار موجودی کالا (بهای خرید) */
     let cogsNote = '';
     if (kind === 'sell' && settings.perpetual) {

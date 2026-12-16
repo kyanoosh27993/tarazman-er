@@ -31,7 +31,7 @@ export default function ChartOfAccounts() {
       parent = accs.find(a => a.id === parentId) || null;
       level = (parent ? parent.level : 0) + 1;
     }
-    // کد بعدی در سطح جاری — الگوی کدینگ سبحان: گروه ۱ رقمی، کل ۲ رقمی، معین ۴ رقمی، تفصیلی ۶ رقمی، تفصیلی دوگانه ۸ رقمی
+    // کد بعدی در سطح جاری — الگوی کدینگ استاندارد: گروه ۱ رقمی، کل ۲ رقمی، معین ۴ رقمی، تفصیلی ۶ رقمی، تفصیلی دوگانه ۸ رقمی
     const prefix = parent ? parent.code : '';
     const width = level === 1 ? 1 : 2;
     const siblings = accs.filter(a => a.parentId === parentId);
@@ -123,7 +123,7 @@ export default function ChartOfAccounts() {
       >
         {!settings.eightLevel && (
           <div className="hint-box">
-            ساختار فعال: <b>۴ سطح</b>. برای فعال‌سازی <b>حسابداری ۸ سطحی</b> (لایه تفصیلی دوگانه — ویژگی سطح «قدرتمند» سبحان) به تنظیمات بروید.
+            ساختار فعال: <b>۴ سطح</b>. برای فعال‌سازی <b>حسابداری ۸ سطحی</b> (لایه تفصیلی دوگانه — ویژگی سطح «قدرتمند» به تنظیمات بروید.
           </div>
         )}
         {settings.eightLevel && (

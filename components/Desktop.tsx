@@ -56,7 +56,7 @@ export default function Desktop() {
     return <Comp params={single?.params} />;
   }, [single]);
 
-  if (!mounted) return <div style={{ height: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center' }}><span>در حال بارگذاری ترازمان بزار_ER...</span></div>;
+  if (!mounted) return <div style={{ height: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center' }}><span>در حال بارگذاری ترازمان_ERP...</span></div>;
 
   const activeModule = single?.module || 'dashboard';
 
@@ -74,7 +74,7 @@ export default function Desktop() {
         {/* منوی کناری (راست‌چین) */}
         <aside className="sidebar glass">
           <div className="brand">
-            <b>ترازمان بزار_ER</b>
+            <b>ترازمان_ERP</b>
             <span>حسابداری ابری — تم شیشه‌ای و متال</span>
           </div>
           <div style={{ overflowY: 'auto', flex: 1 }}>

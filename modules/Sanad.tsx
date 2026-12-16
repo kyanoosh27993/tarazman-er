@@ -98,10 +98,10 @@ export default function SanadModule({ params }: { params?: any }) {
 
   const setStatus = (s: Sanad, status: SanadStatus) => {
     if (status === 'locked') {
-      if (!canLock) { showToast('پرمیشن قفل کردن سند را ندارید (مثل lock سبحان)', 'bad'); return; }
+      if (!canLock) { showToast('پرمیشن قفل کردن سند را ندارید (lock)', 'bad'); return; }
       if (!window.confirm('سند قفل شود؟ پس از قفل، هیچ ویرایشی ممکن نیست.')) return;
     }
-    if (status === 'final' && !canDefine) { showToast('پرمیشن قطعی کردن سند را ندارید (مثل define سبحان)', 'bad'); return; }
+    if (status === 'final' && !canDefine) { showToast('پرمیشن قطعی کردن سند را ندارید (define)', 'bad'); return; }
     setData({ sanads: data.sanads.map(x => x.id === s.id ? { ...x, status } : x) });
     showToast(status === 'locked' ? 'سند قفل شد (قفل اسناد)' : 'سند قطعی شد');
     if (viewSanad?.id === s.id) setViewSanad({ ...s, status });

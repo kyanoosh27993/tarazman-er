@@ -1,7 +1,7 @@
 'use client';
 
-/* پیش‌فاکتور فروش/خرید — مثل سبحان type=buy&is_pre_factor=true (docs/19 §19.9)
-   نکته تحقیقی: سبحان ماژول مستقل «دستور خرید» ندارد؛ جریان خرید با
+/* پیش‌فاکتور فروش/خرید — در مدل مرجع type=buy&is_pre_factor=true (docs/19 §19.9)
+   نکته تحقیقی: مدل مرجع ماژول مستقل «دستور خرید» ندارد؛ جریان خرید با
    پیش‌فاکتور خرید → فاکتور خرید مدیریت می‌شود */
 
 import React, { useMemo, useState } from 'react';
@@ -78,7 +78,7 @@ export default function Proforma({ params }: { params?: any }) {
 
   /** تبدیل پیش‌فاکتور به فاکتور فروش/خرید با صدور سند خودکار */
   const convert = (p: ProformaDoc) => {
-    if (!canConvert) { showToast('پرمیشن تبدیل پیش‌فاکتور را ندارید (مثل convert سبحان)', 'bad'); return; }
+    if (!canConvert) { showToast('پرمیشن تبدیل پیش‌فاکتور را ندارید (convert)', 'bad'); return; }
     if (p.status !== 'pending' && p.status !== 'accepted') { showToast('فقط پیش‌فاکتور در انتظار یا تأییدشده قابل تبدیل است', 'bad'); return; }
     const k = p.kind;
     const no = k === 'sell' ? data.counters.sell : data.counters.buy;

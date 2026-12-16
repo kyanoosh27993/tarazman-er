@@ -1,6 +1,6 @@
 'use client';
 
-/* کاربران و نقش‌ها — افزونه ROLES بسته ۲ سبحان
+/* کاربران و نقش‌ها — افزونه ROLES — مدل مرجع
    مدل پرمیشن: codename = action.model (docs/15 §5-2, §9)
    action: get/create/update/delete/define/lock/verify/convert (+ پسوند Own)
    model: شناسه ماژول یا * (همه‌چیز)
@@ -144,7 +144,7 @@ export default function UsersRoles() {
             })}
           </tbody>
         </table>
-        <div className="hint-box">برنامه تک‌کاربره روی مرورگر است؛ مدل نقش‌ها مثل سبحان شبیه‌سازی شده — با «ورود با این کاربر» پرمیشن‌های نقش او لحاظ می‌شود (مدل Own/Other طبق docs/15 §9).</div>
+        <div className="hint-box">برنامه تک‌کاربره روی مرورگر است؛ مدل نقش‌ها مطابق مدل مرجع شبیه‌سازی شده — با «ورود با این کاربر» پرمیشن‌های نقش او لحاظ می‌شود (مدل Own/Other طبق docs/15 §9).</div>
       </Panel>
 
       <Panel icon="lock" title="نقش‌ها و پرمیشن‌ها"

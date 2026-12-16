@@ -1,8 +1,8 @@
 {
   "name": "tarazman-er",
-  "version": "3.2.0",
+  "version": "4.1.0",
   "private": true,
-  "description": "ترازمان_ER — نرم‌افزار حسابداری و مالی یکپارچه با تقویم هجری شمسی و قوانین مالی ۱۴۰۵ (نسخه دسکتاپ ویندوز)",
+  "description": "ترازمان_ERP — نرم‌افزار حسابداری و مالی یکپارچه با تقویم هجری شمسی و قوانین مالی ۱۴۰۵ (نسخه دسکتاپ ویندوز)",
   "author": "kyanoosh27993",
   "main": "electron/main.cjs",
   "scripts": {
@@ -48,7 +48,7 @@
       "language": "1065",
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
-      "shortcutName": "ترازمان_ER",
+      "shortcutName": "ترازمان_ERP",
       "artifactName": "Tarazman-ER-Setup-${version}.${ext}"
     },
     "portable": {

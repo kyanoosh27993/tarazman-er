@@ -3,7 +3,7 @@ import './globals.css';
 import 'vazirmatn/Vazirmatn-font-face.css';
 
 export const metadata: Metadata = {
-  title: 'ترازمان بزار_ER — حسابداری ابری',
+  title: 'ترازمان_ERP — حسابداری و مالی یکپارچه',
   description: 'نرم‌افزار حسابداری با تم شیشه‌ای و متال، تقویم هجری شمسی و قوانین مالی ۱۴۰۵',
 };
 

@@ -14,7 +14,7 @@ export default function Sms() {
 
   const targets = data.partners.filter(p => /^09\d{9}$/.test(p.phone));
   const [sel, setSel] = useState<Record<string, boolean>>({});
-  const [text, setText] = useState('آقای/خانم {نام} عزیز، لیست حساب شما آماده است. ترازمان_ER');
+  const [text, setText] = useState('آقای/خانم {نام} عزیز، لیست حساب شما آماده است. ترازمان_ERP');
 
   const selectedCount = Object.values(sel).filter(Boolean).length;
   const credit = Math.max(0, CREDIT_TOTAL - data.smsLog.length);
