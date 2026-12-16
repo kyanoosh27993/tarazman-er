@@ -181,3 +181,34 @@
 - اتصال واقعی به API سامانه مودیان (نیاز به توکن سازمانی) — جایگزینی moadianSimResponse
 - اتصال واقعی به انبار ابری/سرور — در حال حاضر localStorage
 - تکمیل Own/createdBy روی همه مدل‌ها (فعلاً روی سند/فاکتور/پیش‌فاکتور)
+
+---
+
+## نسخه ۳.۲ — نسخه دسکتاپ ویندوز (EXE نصبی + پرتابل) ✅ (تاریخ: 1405/10/04)
+
+### شرح کار
+درخواست: «آخرین نسخه را از گیت‌هاب بردار، به فایل نصبی EXE با قابلیت اجرای مستقل تبدیل کن و کنار همان ریلیزها بگذار.»
+
+### مراحل انجام‌شده
+1. کلون تمیز از `kyanoosh27993/tarazman-er` (کامیت v3.1 = آخرین نسخه؛ بدون تغییرات نیمه‌کاره محلی)
+2. پکیجینگ Electron: `electron/main.cjs` (پنجره دسکتاپ + پروتکل `app://local` برای سرو export ایستا و کارکرد localStorage) + `next.config.mjs` با `output: "export"` + کانفیگ electron-builder در `package.json` (NSIS assisted فارسی LCID 1065 + Portable، شورتکات «ترازمان_ER»، آیکون)
+3. آیکون اختصاصی `build/icon.ico` (حرف «ت» روی گرادیان بنفش با فونت وزیرمتن Bold)
+4. **حل مشکل wine**: electron-builder برای ساخت آن‌اینستالر installer واسط را زیر wine اجرا می‌کند؛ wine wow64 در سندباکس exe 32-بیتی را اجرا نکرد → پچ `scripts/patch_electron_builder.py`: جایگزینی WineVm با `UninstallerReader` خالص-JS (همان مسیر macOS Catalina). makensis نیتیو لینوکسی خود بسته NSIS استفاده می‌شود.
+5. بهینه‌سازی: حذف node_modules از asar (اپ کاملاً ایستاست) — حجم Setup از ~۱۸۱MB به ~۱۱۶MB
+6. بیلد موفق: `Tarazman-ER-Setup-3.2.0.exe` (~۱۱۶MB) + `Tarazman-ER-Portable-3.2.0.exe` (~۱۰۵MB) — هر دو «Nullsoft Installer self-extracting archive» معتبر؛ asar فقط out/ + electron/ + package.json
+7. مستندات: `DESKTOP-WINDOWS.md` (راهنمای ساخت) + CHANGELOG/README/PROGRESS + version 3.2.0
+8. پوش به main + ریلیز `v3.2` با هر دو EXE کنار ریلیزهای قبلی
+
+### وضعیت تست
+| تست | نتیجه |
+|---|---|
+| next build (export ایستا) | ✅ خروجی ۱.۹MB بدون خطا |
+| electron-builder nsis + portable (لینوکس، بدون wine، با پچ) | ✅ هر دو EXE ساخته شد |
+| اعتبارسنجی EXE | ✅ PE32 + Nullsoft Installer SFX |
+| محتوای asar | ✅ فقط out/ + electron/main.cjs + package.json (بدون node_modules) |
+| اجرای واقعی روی ویندوز | ⏳ نیازمند تست کاربر (سندباکس لینوکس است) |
+
+### نقطه ادامه
+- تست اجرای EXE روی ویندوز واقعی توسط کاربر + بازخورد SmartScreen
+- در صورت نیاز: امضای کد (code signing) برای حذف هشدار SmartScreen
+- ادامه کارهای پیشنهادی انتهای نسخه ۳.۱ (اتصال واقعی مودیان/سرور)

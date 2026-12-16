@@ -110,3 +110,40 @@
 
 **فایل‌های جدید:** `modules/YearEnd.tsx` · `lib/export.ts`
 **فایل‌های تغییر یافته:** `lib/rules.ts` (netProfit/sanadRowsCloseYear/sanadRowsOpening) · `lib/store.ts` (3102 + تم‌ها) · `modules/Reports.tsx` (دکمه‌های خروجی) · `modules/Settings.tsx` (تم‌ها) · `app/globals.css` (CSS تم‌ها) · `registry.tsx` (بستن سال مالی)
+
+## نسخه ۳.۲ — نسخه دسکتاپ ویندوز: EXE نصبی + پرتابل (۱۴۰۵/۱۰/۰۴)
+
+### شرح
+
+سورس برنامه هیچ تغییری نکرد؛ **پکیجینگ دسکتاپ** اضافه شد تا ترازمان_ER به دو فایل EXE ویندوز با اجرای کاملاً مستقل و آفلاین تبدیل شود. آخرین نسخه مستقیماً از گیت‌هاب (کامیت v3.1) کلون و بسته‌بندی شد.
+
+| # | آیتم | شرح |
+|---|---|---|
+| ۳.۲-۱ | Electron 45.7 + electron-builder 26.18 | پنجره دسکتاپ واقعی؛ منوی پیش‌فرض حذف؛ لینک بیرونی در مرورگر سیستم باز می‌شود |
+| ۳.۲-۲ | export ایستا | `next.config.mjs`: `output: "export"` + `images.unoptimized` — خروجی ~۱.۹MB در `out/` |
+| ۳.۲-۳ | پروتکل `app://local` | سرو فایل‌های `out/` در Electron تا مسیرهای مطلق `/_next/...` و localStorage (کلید `tarazman-er-v1`) روی origin پایدار کار کنند |
+| ۳.۲-۴ | نصب‌کننده NSIS | `Tarazman-ER-Setup-3.2.0.exe` (~۱۱۶MB) — نصب assisted فارسی (LCID 1065)، انتخاب مسیر، شورتکات دسکتاپ/استارت‌منو «ترازمان_ER»، آن‌اینستالر |
+| ۳.۲-۵ | نسخه پرتابل | `Tarazman-ER-Portable-3.2.0.exe` (~۱۰۵MB) — بدون نصب، اجرای مستقل |
+| ۳.۲-۶ | آیکون اختصاصی | `build/icon.ico` — حرف «ت» روی گرادیان بنفش شیشه‌ای با فونت وزیرمتن Bold |
+| ۳.۲-۷ | بدون node_modules در asar | اپ کاملاً ایستاست؛ حذف node_modules حجم Setup را از ~۱۸۱MB به ~۱۱۶MB رساند |
+
+### فایل‌های جدید / تغییر یافته
+
+| فایل | تغییر |
+|---|---|
+| `electron/main.cjs` | جدید — پنجره Electron + هندلر پروتکل app:// |
+| `build/icon.ico` | جدید — آیکون ویندوز |
+| `DESKTOP-WINDOWS.md` | جدید — راهنمای مو‌به‌مو ساخت EXE (ویندوز/Actions/لینوکس بدون wine) |
+| `next.config.mjs` | output: export |
+| `package.json` | version → 3.2.0، main، script `dist:win`، کانفیگ `build` (electron-builder) |
+| `.gitignore` | + `release/` |
+| `README.md` · `CHANGELOG.md` · `PROGRESS.md` | بخش نسخه ویندوز + تاریخچه |
+
+### نکته فنی بازتولید
+
+- روی ویندوز / GitHub Actions (windows-latest): `npm install && npm run dist:win` — بدون پچ.
+- روی لینوکس: بعد از `npm install`، پچ `scripts/patch_electron_builder.py` (جایگزینی WineVm با `UninstallerReader` خالص-JS — همان مسیر macOS Catalina). `makensis` نیتیو لینوکسی خود بسته NSIS الکترون‌بیلدر استفاده می‌شود.
+
+### ریلیز
+
+تگ `v3.2` — هر دو EXE کنار ریلیزهای قبلی: `https://github.com/kyanoosh27993/tarazman-er/releases/tag/v3.2`
