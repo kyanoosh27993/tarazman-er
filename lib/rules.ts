@@ -1,0 +1,708 @@
+import { todayStr, todayJ, parseJ, fmtJ, fmtJDate, gToJ, jToG, monthLength, MONTHS, JDate } from './jalali';
+import { faNum } from './format';
+
+/* ============================================================
+   قوانین مالی و مالیاتی ۱۴۰۵ — مبنای: docs/11-official-rates-1405.md
+   (مصوبات بودجه ۱۴۰۵، شورای عالی کار، قانون تامین اجتماعی و
+   قانون مالیات‌های مستقیم — همان ارقامی که از سبحان استخراج شد)
+   ============================================================ */
+
+export const RATES_1405 = {
+  /** نرخ عمومی مالیات و عوارض ارزش افزوده ۱۴۰۵ = ۱۰٪ */
+  vat: 10,
+  /** بیمه تامین اجتماعی */
+  insurance: { worker: 7, employer: 20, unemployment: 3, capMultiplier: 7 },
+  /** حداقل مزد روزانه ۱۴۰۵ (ریال) */
+  minDayWage: 5541850,
+  /** حداقل مزد ماهانه ۱۴۰۵ (ریال) */
+  minMonthWage: 166255500,
+  /** پایه سنوات روزانه */
+  baseSeniors: 166666,
+  /** حق مسکن ماهانه */
+  housing: 30000000,
+  /** بن کارگری ماهانه */
+  basket: 22000000,
+  /** حق تاهل ماهانه */
+  marriage: 5000000,
+  /** حق اولاد هر فرزند */
+  child: 16625550,
+  /** سقف معافیت مالیات حقوق ماهانه (ریال) */
+  salaryTaxExemptMonthly: 400000000,
+} as const;
+
+/** پله‌های مالیات حقوق ۱۴۰۵ — ماهانه، ریال (ماده ۸۴ + بودجه ۱۴۰۵) */
+export const SALARY_TAX_BRACKETS_1405 = [
+  { from: 0, to: 400_000_000, rate: 0, label: 'معاف' },
+  { from: 400_000_000, to: 800_000_000, rate: 10 },
+  { from: 800_000_000, to: 1_000_000_000, rate: 15 },
+  { from: 1_000_000_000, to: 1_200_000_000, rate: 20 },
+  { from: 1_200_000_000, to: 1_400_000_000, rate: 25 },
+  { from: 1_400_000_001, to: Infinity, rate: 30 },
+];
+
+export function calcSalaryTax(monthlyIncome: number): number {
+  let tax = 0;
+  for (const b of SALARY_TAX_BRACKETS_1405) {
+    if (monthlyIncome > b.from) {
+      const upper = Math.min(monthlyIncome, b.to);
+      tax += (upper - b.from) * (b.rate / 100);
+    }
+    if (monthlyIncome <= b.to) break;
+  }
+  return Math.round(tax);
+}
+
+/* ---------------- حساب‌ها ---------------- */
+
+export type Account = {
+  id: string;
+  code: string;
+  title: string;
+  level: number; // 1 گروه، 2 کل، 3 معین، 4 تفصیلی، 5 تفصیلی دوگانه (حسابداری ۸ سطحی)
+  parentId: string | null;
+  kind: 'debtor' | 'creditor' | 'both';
+  group: 'asset' | 'liability' | 'equity' | 'income' | 'expense';
+  isLeaf: boolean;
+};
+
+export type SanadRow = {
+  id: string;
+  accountId: string;
+  desc: string;
+  bed: number; // بدهکار
+  bes: number; // بستانکار
+  /** تفصیلی دوگانه — حسابداری ۸ سطحی سبحان: دو بعد مستقل شناور روی هر ردیف
+   *  مأخذ: docs/07-logic-rules.md §تفصیلی دوگانه، docs/04-data-model.md §FloatAccount */
+  float1Id?: string;
+  float2Id?: string;
+};
+
+export type SanadStatus = 'draft' | 'final' | 'locked';
+export type Sanad = {
+  id: string; no: number; date: string; desc: string;
+  rows: SanadRow[]; status: SanadStatus; auto: boolean; ref?: string;
+  createdBy?: string; // صادرکننده سند (برای پرمیشن‌های Own)
+};
+
+export type TreasuryDoc = {
+  id: string; no: number; date: string;
+  type: 'receive' | 'pay';
+  method: 'cash' | 'bank' | 'pos' | 'petty';
+  treasuryAccId: string; // حساب خزانه (صندوق/بانک/تنخواه)
+  counterAccId: string;  // طرف حساب
+  amount: number; desc: string; sanadId?: string;
+};
+
+export type Item = {
+  id: string; code: string; title: string; unit: string;
+  buyPrice: number; sellPrice: number; vatable: boolean;
+};
+
+export type Partner = {
+  id: string; code: string; title: string;
+  type: 'customer' | 'supplier' | 'both';
+  phone: string; nationalId: string;
+};
+
+export type InvoiceRow = {
+  id: string; itemId: string; qty: number; price: number;
+  discount: number; vatRate: number; vatable: boolean;
+};
+
+export type Invoice = {
+  id: string; no: number; date: string; kind: 'sell' | 'buy';
+  partnerId: string; rows: InvoiceRow[]; desc: string; sanadId?: string;
+  taxNo?: string;     // شماره مالیاتی صدورشده روی خروجی رسمی
+  createdBy?: string;
+};
+
+export type CheckStatus = 'flow' | 'collected' | 'bounced' | 'spent' | 'canceled';
+export type CheckDoc = {
+  id: string; no: number; checkNo: string; date: string; dueDate: string;
+  kind: 'incoming' | 'outgoing'; bank: string; amount: number;
+  partnerId: string; desc: string; status: CheckStatus; sanadId?: string;
+};
+
+export type PettyDoc = {
+  id: string; no: number; date: string;
+  type: 'allocate' | 'spend' | 'settle';
+  accountId: string; // حساب مبدأ/مقصد (هزینه برای spend)
+  amount: number; desc: string; sanadId?: string;
+};
+
+/* ---------------- محاسبات فاکتور ---------------- */
+
+export function rowCalc(r: InvoiceRow) {
+  const gross = r.qty * r.price;
+  const net = gross - r.discount;
+  const vat = r.vatable ? Math.round(net * r.vatRate / 100) : 0;
+  return { gross, net, vat, total: net + vat };
+}
+
+export function invoiceTotals(inv: { rows: InvoiceRow[] }) {
+  let gross = 0, discount = 0, net = 0, vat = 0;
+  for (const r of inv.rows) {
+    const c = rowCalc(r);
+    gross += c.gross; discount += r.discount; net += c.net; vat += c.vat;
+  }
+  return { gross, discount, net, vat, total: net + vat };
+}
+
+/* ---------------- توليد سند خودکار ---------------- */
+
+export function newSanadNo(sanads: Sanad[]): number {
+  return sanads.reduce((m, s) => Math.max(m, s.no), 0) + 1;
+}
+
+export type RowDraft = { accountId: string; desc: string; bed?: number; bes?: number; float1Id?: string; float2Id?: string };
+
+export function sanadFromDraft(no: number, date: string, desc: string, drafts: RowDraft[], auto: boolean, ref?: string, opts?: { locked?: boolean; createdBy?: string }): Sanad {
+  return {
+    id: uid(), no, date, desc,
+    rows: drafts.filter(d => d.bed || d.bes).map(d => ({ id: uid(), accountId: d.accountId, desc: d.desc, bed: d.bed || 0, bes: d.bes || 0, float1Id: d.float1Id, float2Id: d.float2Id })),
+    status: opts?.locked ? 'locked' : 'final', auto, ref, createdBy: opts?.createdBy,
+  };
+}
+
+/** سند فاکتور فروش: بدهکار دریافتنی (کل) / بستانکار فروش (خالص) + مالیات فروش */
+export function sanadRowsInvoiceSell(inv: Invoice, acc: AccMap): RowDraft[] {
+  const t = invoiceTotals(inv);
+  const p = inv.rows.length ? inv : inv;
+  return [
+    { accountId: acc.ar, desc: `فاکتور فروش شماره ${inv.no}`, bed: t.total },
+    { accountId: acc.sales, desc: `فروش فاکتور شماره ${inv.no}`, bes: t.net },
+    ...(t.vat ? [{ accountId: acc.vatOut, desc: `مالیات ارزش افزوده فروش فاکتور ${inv.no}`, bes: t.vat }] : []),
+  ].map(r => ({ ...r, desc: r.desc || '' })) as RowDraft[];
+}
+
+/** سند فاکتور خرید: بدهکار خرید (خالص) + مالیات خرید / بستانکار پرداختنی (کل) */
+export function sanadRowsInvoiceBuy(inv: Invoice, acc: AccMap): RowDraft[] {
+  const t = invoiceTotals(inv);
+  return [
+    { accountId: acc.purchases, desc: `خرید فاکتور شماره ${inv.no}`, bed: t.net },
+    ...(t.vat ? [{ accountId: acc.vatIn, desc: `مالیات ارزش افزوده خرید فاکتور ${inv.no}`, bed: t.vat }] : []),
+    { accountId: acc.ap, desc: `فاکتور خرید شماره ${inv.no}`, bes: t.total },
+  ];
+}
+
+/** سند دریافت/پرداخت خزانه‌داری */
+export function sanadRowsTreasury(t: TreasuryDoc): RowDraft[] {
+  if (t.type === 'receive') {
+    return [
+      { accountId: t.treasuryAccId, desc: `دریافت شماره ${t.no}`, bed: t.amount },
+      { accountId: t.counterAccId, desc: t.desc || `طرف حساب دریافت ${t.no}`, bes: t.amount },
+    ];
+  }
+  return [
+    { accountId: t.counterAccId, desc: t.desc || `طرف حساب پرداخت ${t.no}`, bed: t.amount },
+    { accountId: t.treasuryAccId, desc: `پرداخت شماره ${t.no}`, bes: t.amount },
+  ];
+}
+
+/** سند چک دریافتی در جریان وصول */
+export function sanadRowsCheck(c: CheckDoc, kind: 'issue' | 'collect' | 'bounce', acc: AccMap): RowDraft[] {
+  if (c.kind === 'incoming') {
+    if (kind === 'issue') return [
+      { accountId: acc.checksIn, desc: `چک دریافتی شماره ${c.checkNo}`, bed: c.amount },
+      { accountId: acc.ar, desc: `طرف حساب چک دریافتی`, bes: c.amount },
+    ];
+    if (kind === 'collect') return [
+      { accountId: acc.bank, desc: `وصول چک شماره ${c.checkNo}`, bed: c.amount },
+      { accountId: acc.checksIn, desc: `چک دریافتی وصول شد`, bes: c.amount },
+    ];
+    return [ // bounce
+      { accountId: acc.ar, desc: `برگشت چک شماره ${c.checkNo}`, bed: c.amount },
+      { accountId: acc.checksIn, desc: `چک دریافتی برگشت خورد`, bes: c.amount },
+    ];
+  }
+  // outgoing
+  if (kind === 'issue') return [
+    { accountId: acc.ap, desc: `طرف حساب چک پرداختی`, bed: c.amount },
+    { accountId: acc.checksOut, desc: `چک پرداختی شماره ${c.checkNo}`, bes: c.amount },
+  ];
+  if (kind === 'collect') return [ // پرداخت چک (خرج/وصول از بانک)
+    { accountId: acc.checksOut, desc: `پرداخت چک شماره ${c.checkNo}`, bed: c.amount },
+    { accountId: acc.bank, desc: `چک پرداختی از بانک خارج شد`, bes: c.amount },
+  ];
+  return [
+    { accountId: acc.checksOut, desc: `برگشت چک پرداختی شماره ${c.checkNo}`, bed: c.amount },
+    { accountId: acc.ap, desc: `برگشت چک پرداختی`, bes: c.amount },
+  ];
+}
+
+/** سند تنخواه */
+export function sanadRowsPetty(p: PettyDoc, acc: AccMap): RowDraft[] {
+  if (p.type === 'allocate') return [
+    { accountId: acc.petty, desc: `تخصیص تنخواه شماره ${p.no}`, bed: p.amount },
+    { accountId: acc.cash, desc: `پرداخت تنخواه از صندوق`, bes: p.amount },
+  ];
+  if (p.type === 'spend') return [
+    { accountId: p.accountId, desc: `هزینه تنخواه شماره ${p.no}`, bed: p.amount },
+    { accountId: acc.petty, desc: `هزینه تنخواه`, bes: p.amount },
+  ];
+  return [ // تسویه/برگشت مابقی
+    { accountId: acc.cash, desc: `برگشت مابقی تنخواه`, bed: p.amount },
+    { accountId: acc.petty, desc: `تسویه تنخواه شماره ${p.no}`, bes: p.amount },
+  ];
+}
+
+/* ---------------- تراز آزمایشی ---------------- */
+
+export type BalRow = { accountId: string; code: string; title: string; bed: number; bes: number; balBed: number; balBes: number };
+
+export function trialBalance(sanads: Sanad[], accounts: Account[], level: 3 | 4 | 5 = 4, onlyFinal = false): BalRow[] {
+  const byId = new Map(accounts.map(a => [a.id, a]));
+  // roll-up: aggregate at chosen level
+  const agg = new Map<string, { bed: number; bes: number }>();
+  for (const s of sanads) {
+    if (onlyFinal && s.status !== 'final' && s.status !== 'locked') continue;
+    for (const r of s.rows) {
+      let a = byId.get(r.accountId);
+      if (!a) continue;
+      while (a && a.level > level) {
+        const parent = byId.get(a.parentId || '');
+        if (!parent) break;
+        a = parent;
+      }
+      if (!a) continue;
+      const cur = agg.get(a.id) || { bed: 0, bes: 0 };
+      cur.bed += r.bed; cur.bes += r.bes;
+      agg.set(a.id, cur);
+    }
+  }
+  const out: BalRow[] = [];
+  for (const [id, v] of agg) {
+    const a = byId.get(id)!;
+    const bal = v.bed - v.bes;
+    out.push({
+      accountId: id, code: a.code, title: a.title,
+      bed: v.bed, bes: v.bes,
+      balBed: bal > 0 ? bal : 0, balBes: bal < 0 ? -bal : 0,
+    });
+  }
+  out.sort((x, y) => x.code.localeCompare(y.code));
+  return out;
+}
+
+export function accountBalance(sanads: Sanad[], accountId: string): number {
+  let bed = 0, bes = 0;
+  for (const s of sanads) for (const r of s.rows) {
+    if (r.accountId === accountId) { bed += r.bed; bes += r.bes; }
+  }
+  return bed - bes;
+}
+
+/* ---------------- utility ---------------- */
+
+export function uid(): string {
+  return typeof crypto !== 'undefined' && crypto.randomUUID
+    ? crypto.randomUUID()
+    : Math.random().toString(36).slice(2) + Date.now().toString(36);
+}
+
+export type AccMap = {
+  cash: string; bank: string; petty: string; ar: string; ap: string;
+  sales: string; purchases: string; vatIn: string; vatOut: string;
+  checksIn: string; checksOut: string;
+  inventory: string; salaryExp: string; insEmpExp: string; adminExp: string;
+  salaryTaxPay: string; insPayable: string; cogs: string;
+};
+
+/** پیدا کردن حساب پیش‌فرض بر اساس کد معین (ساختار کدینگ سبحان)
+ *  کد معین ۴ رقمی (مثل ۵۲۰۱) به اولین حساب تفصیلی ۶ رقمی زیرمجموعه (مثل ۵۲۰۱۰۱) نگاشت می‌شود */
+export function findAccByCode(accounts: Account[], code: string): string {
+  const exact = accounts.find(x => x.code === code && x.isLeaf);
+  if (exact) return exact.id;
+  const leaf = accounts.find(x => x.isLeaf && x.code.startsWith(code));
+  return leaf ? leaf.id : '';
+}
+
+export const DEFAULT_CODES = {
+  cash: '1101', bank: '1102', petty: '1103',
+  ar: '1104', checksIn: '1105', ap: '2101', checksOut: '2102',
+  vatIn: '2103', vatOut: '2104',
+  sales: '4101', purchases: '5101',
+  inventory: '1201', salaryExp: '5201', insEmpExp: '5202', adminExp: '5203',
+  salaryTaxPay: '2105', insPayable: '2106', cogs: '5102',
+} as const;
+
+/* ============================================================
+   حقوق و دستمزد — سال ۱۴۰۵ (سطح قدرتمند)
+   مبنا: قانون تامین اجتماعی، ماده ۸۴ ق.م.م + بودجه ۱۴۰۵، شورای عالی کار
+   ============================================================ */
+
+export type Employee = {
+  id: string; code: string; title: string; // نام و نام خانوادگی
+  nationalId: string; // کد ملی ۱۰ رقمی
+  personnelNo: string;
+  baseSalary: number; // مزد پایه ماهانه (ریال)
+  kids: number; married: boolean;
+  shiftType: 'none' | 'me' | 'mn' | 'three'; // بدون نوبت‌کاری / صبح‌عصر / صبح‌شب / سه‌نوبت
+  accountNo: string;
+  active: boolean;
+};
+
+export type PayrollLineInput = {
+  empId: string;
+  days: number;           // روز کارکرد
+  overtimeHours: number;  // ساعت اضافه‌کاری
+  nightHours: number;     // ساعت شب‌کاری (۲۲ تا ۶)
+  fixedAllow: number;     // مزایای مستمر مشمول
+  bonus: number;          // مزایای غیرمستمر
+  otherDed: number;       // کسورات دیگر (مساعده، وام...)
+};
+
+export type PayrollLineResult = PayrollLineInput & {
+  title: string; nationalId: string;
+  base: number;        // مزد پایه به نسبت کارکرد
+  overtime: number;    // اضافه‌کاری ×۱.۴
+  nightAdd: number;    // شب‌کاری ۳۵٪ مضاف
+  shiftAdd: number;    // نوبت‌کاری
+  seniors: number;     // پایه سنوات
+  housing: number;     // حق مسکن
+  basket: number;      // بن کارگری
+  marriage: number;    // حق تاهل
+  child: number;       // حق اولاد
+  insBase: number;     // حقوق مشمول بیمه (سقف ۷× حداقل مزد)
+  insWorker: number;   // بیمه سهم کارگر ۷٪
+  taxBase: number;     // درآمد مشمول مالیات
+  tax: number;         // مالیات حقوق (پله‌های ۱۴۰۵)
+  gross: number;       // کل مزایا
+  net: number;         // خالص پرداختی
+};
+
+export type PayrollRun = {
+  id: string; yearMonth: string; date: string; // yearMonth = '۱۴۰۵-۰۹' به صورت لاتین 1405-09
+  lines: PayrollLineResult[]; desc: string; sanadId?: string;
+};
+
+/** ساعت عادی ماهانه = ۲۲۰ ساعت (۳۰ روز × ۷:۲۰) — مبنا: قانون کار */
+export function calcPayrollLine(emp: Employee, inp: PayrollLineInput, R = RATES_1405): PayrollLineResult {
+  const days = Math.max(0, Math.min(30, inp.days));
+  const hourly = emp.baseSalary / 220;
+  const base = Math.round(emp.baseSalary / 30 * days);
+  const overtime = Math.round(hourly * 1.4 * inp.overtimeHours);
+  const nightAdd = Math.round(hourly * 0.35 * inp.nightHours);
+  const shiftRate = emp.shiftType === 'me' ? 0.10 : emp.shiftType === 'mn' ? 0.225 : emp.shiftType === 'three' ? 0.15 : 0;
+  const shiftAdd = Math.round(emp.baseSalary * shiftRate * (days / 30));
+  const seniors = Math.round(R.baseSeniors * days);
+  const housing = days >= 20 ? R.housing : Math.round(R.housing * days / 30);
+  const basket = days >= 20 ? R.basket : Math.round(R.basket * days / 30);
+  const marriage = emp.married && days >= 20 ? R.marriage : 0;
+  const child = R.child * Math.min(emp.kids, 2) * (days >= 20 ? 1 : days / 30);
+  // عائله‌مندی (تاهل/اولاد) مشمول بیمه و مالیات نیست
+  const insBaseRaw = base + overtime + nightAdd + shiftAdd + seniors + inp.fixedAllow + housing + basket + inp.bonus;
+  const cap = R.minMonthWage * R.insurance.capMultiplier;
+  const insBase = Math.min(insBaseRaw, cap);
+  const insWorker = Math.round(insBase * R.insurance.worker / 100);
+  const taxBase = Math.max(0, insBaseRaw - insWorker);
+  const tax = calcSalaryTax(taxBase);
+  const gross = insBaseRaw + marriage + child;
+  const net = gross - insWorker - tax - inp.otherDed;
+  return { ...inp, title: emp.title, nationalId: emp.nationalId,
+    base, overtime, nightAdd, shiftAdd, seniors, housing, basket, marriage, child,
+    insBase, insWorker, taxBase, tax, gross, net };
+}
+
+export function payrollTotals(run: PayrollRun) {
+  let gross = 0, net = 0, insWorker = 0, tax = 0, otherDed = 0;
+  for (const l of run.lines) {
+    gross += l.gross; net += l.net; insWorker += l.insWorker; tax += l.tax; otherDed += l.otherDed;
+  }
+  const insEmp = Math.round(run.lines.reduce((s, l) => s + l.insBase, 0) * RATES_1405.insurance.employer / 100)
+    + Math.round(run.lines.reduce((s, l) => s + l.insBase, 0) * RATES_1405.insurance.unemployment / 100);
+  return { gross, net, insWorker, tax, otherDed, insEmp, insTotal: insWorker + insEmp };
+}
+
+/** سند لیست حقوق: بدهکار هزینه حقوق + بیمه کارفرما / بستانکار بیمه + مالیات حقوق + بانک */
+export function sanadRowsPayroll(run: PayrollRun, codes: { salary: string; insEmp: string; insPay: string; taxSal: string; bank: string }): RowDraft[] {
+  const t = payrollTotals(run);
+  return [
+    { accountId: codes.salary, desc: `هزینه حقوق و دستمزد ${run.yearMonth}`, bed: t.gross },
+    { accountId: codes.insEmp, desc: `بیمه سهم کارفرما ${run.yearMonth}`, bed: t.insEmp },
+    { accountId: codes.insPay, desc: `بیمه پرداختنی ${run.yearMonth}`, bes: t.insTotal },
+    { accountId: codes.taxSal, desc: `مالیات حقوق پرداختنی ${run.yearMonth}`, bes: t.tax },
+    { accountId: codes.bank, desc: `خالص پرداخت حقوق ${run.yearMonth}`, bes: t.net },
+  ];
+}
+
+/* ============================================================
+   پیش‌فاکتور (Proforma)
+   ============================================================ */
+
+export type ProformaStatus = 'pending' | 'accepted' | 'canceled' | 'expired' | 'converted';
+export type Proforma = {
+  id: string; no: number; date: string; validUntil: string;
+  kind: 'sell' | 'buy'; // پیش‌فاکتور فروش/خرید — مثل سبحان type=buy&is_pre_factor=true
+  partnerId: string; rows: InvoiceRow[]; desc: string;
+  status: ProformaStatus; convertedInvoiceId?: string;
+  createdBy?: string;
+};
+
+/** وضعیت اعتبار پیش‌فاکتور بر اساس تقویم شمسی */
+export function proformaExpired(p: Proforma): boolean {
+  if (p.status !== 'pending') return false;
+  const today = todayStr();
+  return p.validUntil < today;
+}
+
+/* ============================================================
+   انبارگردانی — مغایرت شمارش با موجودی دفتر
+   ============================================================ */
+
+export type InvCountRow = { id: string; itemId: string; sysQty: number; countedQty: number; unitPrice: number };
+export type InvCount = {
+  id: string; no: number; date: string; title: string;
+  rows: InvCountRow[]; sanadId?: string;
+};
+
+export function invCountTotals(rows: InvCountRow[]) {
+  let shortage = 0, surplus = 0;
+  for (const r of rows) {
+    const diff = r.countedQty - r.sysQty;
+    const val = Math.abs(diff) * r.unitPrice;
+    if (diff < 0) shortage += val; else if (diff > 0) surplus += val;
+  }
+  return { shortage, surplus };
+}
+
+/** سند اصلاحیه انبارگردانی */
+export function sanadRowsInvCount(ic: InvCount, codes: { inventory: string; adminExp: string }): RowDraft[] {
+  const t = invCountTotals(ic.rows);
+  const rows: RowDraft[] = [];
+  if (t.surplus) rows.push({ accountId: codes.inventory, desc: `افزایش موجودی انبارگردانی ${ic.no}`, bed: t.surplus });
+  if (t.surplus) rows.push({ accountId: codes.adminExp, desc: `اصلاح هزینه انبارگردانی ${ic.no}`, bes: t.surplus });
+  if (t.shortage) rows.push({ accountId: codes.adminExp, desc: `کاهش موجودی انبارگردانی ${ic.no}`, bed: t.shortage });
+  if (t.shortage) rows.push({ accountId: codes.inventory, desc: `کاهش موجودی انبارگردانی ${ic.no}`, bes: t.shortage });
+  return rows;
+}
+
+/* ============================================================
+   سامانه مودیان — صورتحساب الکترونیکی
+   ============================================================ */
+
+export type MoadianKind = 'first' | 'second' | 'third'; // نوع اول: فروش به مصرف‌کننده بی‌حد و حصر (حقیقی)، دوم: بنگاه به بنگاه، سوم: بنگاه به مصرف‌کننده
+export type MoadianSubject = 'main' | 'edit' | 'cancel' | 'return'; // اصلی / اصلاحی / ابطالی / برگشت از فروش
+export type MoadianStatus = 'draft' | 'sent' | 'pending' | 'accepted' | 'rejected' | 'canceled';
+
+export type MoadianDoc = {
+  id: string; no: number; invoiceId: string;
+  kind: MoadianKind; subject: MoadianSubject; linkedDocId?: string;
+  date: string; status: MoadianStatus;
+  taxNo?: string;      // شماره مالیاتی (پیش‌نویس در این نسخه)
+  sentAt?: string; buyerRespAt?: string;
+  note?: string;
+};
+
+const MOADIAN_KIND_LABEL: Record<MoadianKind, string> = {
+  first: 'نوع اول — مصرف‌کننده بی‌حد و حصر (شخص حقیقی)',
+  second: 'نوع دوم — بنگاه به بنگاه (شخص حقوقی)',
+  third: 'نوع سوم — بنگاه به مصرف‌کننده',
+};
+export const MOADIAN_LABELS = {
+  kind: MOADIAN_KIND_LABEL,
+  subject: { main: 'اصلی', edit: 'اصلاحی', cancel: 'ابطالی', return: 'برگشت از فروش' } as Record<MoadianSubject, string>,
+  status: { draft: 'پیش‌نویس', sent: 'ارسال‌شده', pending: 'در انتظار واکنش خریدار', accepted: 'تأیید خریدار', rejected: 'رد خریدار', canceled: 'ابطال‌شده' } as Record<MoadianStatus, string>,
+};
+
+/** شماره مالیاتی پیش‌نویس — الگوی ۷.۹ ماده ۹۶: شناسه یکتا + سال + سریال
+ *  در اتصال واقعی به سامانه مودیان، شماره نهایی از سرور اخذ می‌شود. */
+export function draftTaxNo(nationalId: string, jy: number, serial: number): string {
+  const nid = (nationalId || '0000000000').padStart(11, '0');
+  const year = String(jy);
+  const ser = String(serial).padStart(4, '0');
+  return `${nid}${year}${ser}00`;
+}
+
+/** خروجی JSON صورتحساب الکترونیکی (زیرمجموعه اسکیمای سامانه مودیان) */
+export function moadianJson(doc: MoadianDoc, inv: Invoice, partner: Partner | undefined, totals: ReturnType<typeof invoiceTotals>) {
+  return {
+    Serial: doc.taxNo || '',
+    InD: inv.date,            // تاریخ صدور شمسی
+    InS: doc.subject === 'main' ? 1 : doc.subject === 'edit' ? 2 : 3,
+    Tins: partner?.nationalId || '',   // شناسه ملی فروشنده
+    Bid: partner?.nationalId || '',    // شناسه ملی خریدار
+    Bidtype: doc.kind === 'second' ? 2 : 1,
+    Inno: String(inv.no),
+    Tprdis: totals.gross,     // مبلغ کل قبل از تخفیف
+    Tdis: totals.discount,    // جمع تخفیف
+    Tadis: totals.net,        // مبلغ کل پس از تخفیف
+    Tvam: totals.vat,         // جمع مالیات و عوارض
+    Tbill: totals.total,      // مبلغ کل صورتحساب
+    Sbc: '',
+    items: inv.rows.map(r => {
+      const c = rowCalc(r);
+      return {
+        Ex: r.vatable ? '3' : '1',   // کد صنعت/نوع کالا (نمونه)
+        Am: r.qty,
+        Mu: r.vatable ? 'مشمول' : 'معاف',
+        Fee: r.price,
+        Prdis: c.gross,
+        Dis: r.discount,
+        Adis: c.net,
+        Vra: r.vatRate,
+        Vam: c.vat,
+        Tot: c.total,
+      };
+    }),
+  };
+}
+
+/* ============================================================
+   یادآوری — مهلت‌های قانونی و چک‌ها
+   ============================================================ */
+
+export type Reminder = { id: string; title: string; date: string; note: string; source: 'auto' | 'custom'; done: boolean; refModule?: string };
+
+/** مهلت اظهارنامه ارزش افزوده: تا ۱۵ روز پس از پایان فصل */
+export function vatDeadline(jy: number, jm: number): { label: string; date: string } {
+  // فصلها: فروردین-خرداد، تیر-شهریور، مهر-آذر، دی-اسفند
+  const q = Math.ceil(jm / 3); // فصل جاری
+  const endMonth = q * 3;
+  const next = { jy, jm: endMonth + 1 };
+  if (next.jm > 12) { next.jm = 1; next.jy += 1; }
+  const days = [31, 31, 31, 31, 31, 31, 30, 30, 30, 30, 30, 29]; // طول ماه‌های شمسی
+  const dl = fmtJ(next.jy, next.jm, 15);
+  return { label: `مهلت اظهارنامه ارزش افزوده فصل ${faNum(q)} (${MONTHS[endMonth - 1]})`, date: dl };
+}
+
+/** لیست یادآوری خودکار از داده‌های فعلی */
+export function autoReminders(data: {
+  checks: CheckDoc[]; proformas: Proforma[]; payrolls: PayrollRun[];
+}, t: JDate): Reminder[] {
+  const out: Reminder[] = [];
+  const today = fmtJ(t.jy, t.jm, t.jd);
+  const addDays = (d: string, n: number) => {
+    const p = parseJ(d); if (!p) return d;
+    const g = jToG(p.jy, p.jm, p.jd); g.setDate(g.getDate() + n);
+    return fmtJDate(gToJ(g));
+  };
+  for (const c of data.checks) {
+    if (c.status !== 'flow') continue;
+    const late = c.dueDate < today;
+    const soon = c.dueDate >= today && c.dueDate <= addDays(today, 10);
+    if (late || soon) out.push({
+      id: 'chk-' + c.id, date: c.dueDate,
+      title: `${late ? 'سررسید گذشته — چک' : 'سررسید نزدیک — چک'} شماره ${c.checkNo} (${c.kind === 'incoming' ? 'دریافتی' : 'پرداختی'})`,
+      note: `مبلغ: ${faNum(c.amount)} ریال — بانک ${c.bank}`,
+      source: 'auto', done: false, refModule: 'checks',
+    });
+  }
+  for (const p of data.proformas) {
+    if (p.status !== 'pending') continue;
+    const expired = p.validUntil < today;
+    const soon = p.validUntil >= today && p.validUntil <= addDays(today, 7);
+    if (expired || soon) out.push({
+      id: 'prof-' + p.id, date: p.validUntil,
+      title: `${expired ? 'اعتبار گذشته — پیش‌فاکتور' : 'انقضای نزدیک — پیش‌فاکتور'} شماره ${p.no}`,
+      note: 'در صورت تمایل مشتری، آن را به فاکتور فروش تبدیل کنید',
+      source: 'auto', done: false, refModule: 'invoice',
+    });
+  }
+  const { label, date } = vatDeadline(t.jy, t.jm);
+  out.push({ id: 'vat-' + t.jy + '-' + t.jm, title: label, date, note: 'ارسال اظهارنامه و پرداخت مالیات ارزش افزوده از طریق سامانه efarakesh', source: 'auto', done: false, refModule: 'reports' });
+  out.push({ id: 'sal-' + t.jy + '-' + t.jm, title: 'مهلت پرداخت مالیات حقوق ماه قبل', date: fmtJ(t.jy, t.jm, monthLength(t.jy, t.jm)), note: 'مالیات حقوق تا پایان ماه بعد (ماده ۸۶ ق.م.م)', source: 'auto', done: false, refModule: 'payroll' });
+  out.push({ id: 'ins-' + t.jy + '-' + t.jm, title: 'مهلت ارسال لیست بیمه و پرداخت حق بیمه ماه قبل', date: fmtJ(t.jy, t.jm, monthLength(t.jy, t.jm)), note: 'سامانه Tamin.ir — تا پایان ماه بعد', source: 'auto', done: false, refModule: 'payroll' });
+  if (t.jm === 4) out.push({ id: 'dz-' + t.jy, title: 'مهلت ارسال اظهارنامه مالیاتی عملکرد سال ' + faNum(t.jy - 1), date: fmtJ(t.jy, 4, 31), note: 'طبق ماده ۱۱۰ ق.م.م — سه ماه پس از پایان سال مالی', source: 'auto', done: false, refModule: 'reports' });
+  return out.sort((a, b) => a.date.localeCompare(b.date));
+}
+
+/* ============================================================
+   فاز ۳ — نسخه ۲.۱: عمق حسابداری (مأخذ سبحان)
+   - حسابداری ۸ سطحی واقعی: تفصیلی دوگانه = دو بعد شناور مستقل
+     (docs/04 §FloatAccount، docs/07 §تفصیلی دوگانه) — یکی از
+     گروه‌ها می‌تواند «مرکز هزینه» باشد
+   - قفل اسناد خودکار (LOCK_SANADS بسته ۴ — docs/15 §8)
+   - تأییدکنندگان خروجی (FORM_VERIFIERS بسته ۴ — docs/15 §8)
+   - نقش‌ها و پرمیشن‌ها (ROLES بسته ۲ + مدل ۱۱۳۵ پرمیشن — docs/15 §5,9)
+   - حسابداری معکوس فاکتور فروش (بهای تمام‌شده فروش‌رفته — docs/28)
+   ============================================================ */
+
+/* ---------------- تفصیلی دوگانه (حسابداری ۸ سطحی) ---------------- */
+
+export type FloatGroup = { id: string; title: string; isCostCenter: boolean };
+export type FloatAccount = { id: string; groupId: string; code: string; title: string };
+
+/* ---------------- تأییدکنندگان خروجی ---------------- */
+
+export type VerifierForm = 'sanad' | 'invoiceSell' | 'invoiceBuy' | 'proformaSell' | 'proformaBuy' | 'treasury' | 'payroll' | 'invCount' | 'report';
+
+export const VERIFIER_FORMS: Record<VerifierForm, string> = {
+  sanad: 'سند حسابداری',
+  invoiceSell: 'فاکتور فروش',
+  invoiceBuy: 'فاکتور خرید',
+  proformaSell: 'پیش‌فاکتور فروش',
+  proformaBuy: 'پیش‌فاکتور خرید',
+  treasury: 'دریافت/پرداخت',
+  payroll: 'لیست حقوق',
+  invCount: 'انبارگردانی',
+  report: 'گزارش‌ها',
+};
+
+export type Verifier = { id: string; form: VerifierForm; name: string; position: string };
+
+/** تأییدکنندگان یک فرم به ترتیب ثبت */
+export function verifiersOf(verifiers: Verifier[], form: VerifierForm): Verifier[] {
+  return verifiers.filter(v => v.form === form);
+}
+
+/* ---------------- نقش‌ها و پرمیشن‌ها ---------------- */
+
+export type PermAction = 'get' | 'create' | 'update' | 'delete' | 'define' | 'lock' | 'verify' | 'convert';
+
+export type Role = { id: string; title: string; perms: string[] };
+export type User = { id: string; username: string; fullName: string; roleId: string; active: boolean };
+export type CompanyInfo = {
+  title: string; nationalId: string; economicCode: string;
+  address: string; phone: string; moadianSellerId: string;
+};
+
+/** موتور hasPerm — بازسازی دقیق منطق سورس سبحان (docs/15 §9):
+ *  codename = action.model  یا  actionOwn.model  یا  action.* (همه‌چیز) یا *.*
+ *  قوانین سورس سبحان:
+ *  ۱) codename بدون Own → همیشه پاس
+ *  ۲) actionOwn هم در چک hasPerm(action, model) بدون رکورد پاس می‌شود؛
+ *     محدودیت فقط وقتی رکورد پاس داده شود اعمال می‌گردد (محدود به createdBy خود کاربر) */
+export function hasPerm(perms: string[], action: PermAction, model: string, userId?: string, item?: { createdBy?: string }): boolean {
+  for (const cn of perms || []) {
+    const dot = cn.indexOf('.');
+    if (dot < 0) continue;
+    const a = cn.slice(0, dot), m = cn.slice(dot + 1);
+    if (m !== model && m !== '*') continue;
+    if (a === '*') return true; // مثلا *.* — همه اقدامات روی همه مدل‌ها
+    if (a === action) return true; // پرمیشن کامل
+    if (a === action + 'Own') { // نسخه Own — طبق نکته ۲ سورس سبحان
+      if (!item) return true;
+      if (!userId || item.createdBy === userId) return true;
+    }
+  }
+  return false;
+}
+
+/** نقش پیش‌فرض مدیریتی — همه‌چیز */
+export const ADMIN_PERMS = ['*.*'];
+
+/* ---------------- حسابداری معکوس (COGS) فاکتور فروش ---------------- */
+
+/** سند بهای تمام‌شده فروش‌رفته — سیستم انبار دائمی سبحان:
+ *  بدهکار «بهای تمام شده کالای فروش رفته و خدمات ارائه شده» / بستانکار «موجودی کالا»
+ *  مبنا: بهای خرید کالا (میانگین در نسخه‌های بعد) */
+export function sanadRowsCogs(inv: Invoice, items: Item[], codes: { cogs: string; inventory: string }): RowDraft[] {
+  const itemById = new Map(items.map(i => [i.id, i]));
+  let cost = 0;
+  for (const r of inv.rows) {
+    const it = itemById.get(r.itemId);
+    cost += (it?.buyPrice || 0) * r.qty;
+  }
+  if (!cost) return [];
+  return [
+    { accountId: codes.cogs, desc: `بهای تمام‌شده کالای فروش‌رفته فاکتور ${inv.no}`, bed: cost },
+    { accountId: codes.inventory, desc: `کاهش موجودی کالا فاکتور ${inv.no}`, bes: cost },
+  ];
+}
+
+/** شماره مالیاتی خروجی رسمی — ماده ۹۶ الگوی ۷.۹ (پیش‌نویس تا اتصال واقعی) */
+export function invoiceTaxNo(company: CompanyInfo, inv: Invoice): string {
+  const jy = parseJ(inv.date)?.jy ?? todayJ().jy;
+  return draftTaxNo(company.nationalId, jy, inv.no);
+}

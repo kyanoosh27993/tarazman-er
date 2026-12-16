@@ -1,0 +1,118 @@
+'use client';
+
+import React from 'react';
+import Dashboard from './Dashboard';
+import ChartOfAccounts from './ChartOfAccounts';
+import SanadModule from './Sanad';
+import Treasury from './Treasury';
+import Checks from './Checks';
+import PettyCash from './PettyCash';
+import Items from './Items';
+import Partners from './Partners';
+import Invoices from './Invoices';
+import Proforma from './Proforma';
+import Payroll from './Payroll';
+import Moadian from './Moadian';
+import InventoryCount from './InventoryCount';
+import Reminders from './Reminders';
+import Sms from './Sms';
+import Woo from './Woo';
+import Reports from './Reports';
+import Settings from './Settings';
+import Verifiers from './Verifiers';
+import UsersRoles from './UsersRoles';
+import ComingSoon from './ComingSoon';
+
+export type ModuleComp = (props: { params?: any }) => React.ReactNode;
+
+export const MODULES: Record<string, ModuleComp> = {
+  dashboard: () => <Dashboard />,
+  accounts: () => <ChartOfAccounts />,
+  sanad: (p) => <SanadModule params={p} />,
+  treasury: (p) => <Treasury params={p} />,
+  checks: (p) => <Checks params={p} />,
+  petty: (p) => <PettyCash params={p} />,
+  items: () => <Items />,
+  partners: () => <Partners />,
+  invoice: (p) => <Invoices params={p} />,
+  proforma: (p) => <Proforma params={p} />,
+  payroll: () => <Payroll />,
+  moadian: () => <Moadian />,
+  invcount: () => <InventoryCount />,
+  reminders: () => <Reminders />,
+  sms: () => <Sms />,
+  woo: () => <Woo />,
+  reports: (p) => <Reports params={p} />,
+  verifiers: () => <Verifiers />,
+  users: () => <UsersRoles />,
+  settings: () => <Settings />,
+  soon: (p) => <ComingSoon params={p} />,
+};
+
+export type MenuItem = { label: string; module: string; title: string; icon: string; params?: any; soon?: boolean };
+export type MenuGroup = { label: string; icon: string; items: MenuItem[] };
+
+export const MENU: MenuGroup[] = [
+  {
+    label: 'میز کار', icon: 'dashboard',
+    items: [
+      { label: 'داشبورد', module: 'dashboard', title: 'داشبورد', icon: 'dashboard' },
+      { label: 'یادآوری', module: 'reminders', title: 'یادآوری', icon: 'bell' },
+    ],
+  },
+  {
+    label: 'حسابداری', icon: 'doc',
+    items: [
+      { label: 'کدینگ حساب‌ها', module: 'accounts', title: 'کدینگ حساب‌ها', icon: 'tree' },
+      { label: 'سند دستی', module: 'sanad', title: 'سند دستی', icon: 'doc' },
+      { label: 'دفتر روزنامه', module: 'reports', title: 'دفتر روزنامه', icon: 'journal', params: { tab: 'journal' } },
+      { label: 'تراز آزمایشی', module: 'reports', title: 'تراز آزمایشی', icon: 'scale', params: { tab: 'trial' } },
+    ],
+  },
+  {
+    label: 'خزانه‌داری', icon: 'wallet',
+    items: [
+      { label: 'دریافت', module: 'treasury', title: 'دریافت', icon: 'receive', params: { kind: 'receive' } },
+      { label: 'پرداخت', module: 'treasury', title: 'پرداخت', icon: 'pay', params: { kind: 'pay' } },
+      { label: 'چک‌های دریافتی', module: 'checks', title: 'چک‌های دریافتی', icon: 'check', params: { kind: 'incoming' } },
+      { label: 'چک‌های پرداختی', module: 'checks', title: 'چک‌های پرداختی', icon: 'check', params: { kind: 'outgoing' } },
+      { label: 'تنخواه', module: 'petty', title: 'تنخواه', icon: 'wallet' },
+    ],
+  },
+  {
+    label: 'خرید و فروش', icon: 'cart',
+    items: [
+      { label: 'کالا و خدمات', module: 'items', title: 'کالا و خدمات', icon: 'box' },
+      { label: 'طرف حساب‌ها', module: 'partners', title: 'طرف حساب‌ها', icon: 'users' },
+      { label: 'فاکتور فروش', module: 'invoice', title: 'فاکتور فروش', icon: 'cart', params: { kind: 'sell' } },
+      { label: 'فاکتور خرید', module: 'invoice', title: 'فاکتور خرید', icon: 'box', params: { kind: 'buy' } },
+      { label: 'پیش‌فاکتور فروش', module: 'proforma', title: 'پیش‌فاکتور فروش', icon: 'doc', params: { kind: 'sell' } },
+      { label: 'پیش‌فاکتور خرید', module: 'proforma', title: 'پیش‌فاکتور خرید', icon: 'doc', params: { kind: 'buy' } },
+    ],
+  },
+  {
+    label: 'گزارش‌ها', icon: 'chart',
+    items: [
+      { label: 'گردش حساب', module: 'reports', title: 'گردش حساب', icon: 'tree', params: { tab: 'ledger' } },
+      { label: 'تراز تفصیلی دوگانه', module: 'reports', title: 'تراز تفصیلی دوگانه', icon: 'layers', params: { tab: 'float' } },
+    ],
+  },
+  {
+    label: 'ماژول‌های سطح قدرتمند', icon: 'spark',
+    items: [
+      { label: 'حقوق و دستمزد', module: 'payroll', title: 'حقوق و دستمزد', icon: 'building' },
+      { label: 'سامانه مودیان', module: 'moadian', title: 'سامانه مودیان', icon: 'globe' },
+      { label: 'انبارگردانی', module: 'invcount', title: 'انبارگردانی', icon: 'layers' },
+      { label: 'پیامک', module: 'sms', title: 'پیامک', icon: 'sms' },
+      { label: 'ووکامرس', module: 'woo', title: 'ووکامرس', icon: 'plug' },
+    ],
+  },
+  {
+    label: 'سیستم', icon: 'gear',
+    items: [
+      { label: 'تأییدکنندگان خروجی', module: 'verifiers', title: 'تأییدکنندگان خروجی', icon: 'stamp' },
+      { label: 'کاربران و نقش‌ها', module: 'users', title: 'کاربران و نقش‌ها', icon: 'users' },
+      { label: 'تنظیمات', module: 'settings', title: 'تنظیمات', icon: 'gear' },
+    ],
+  },
+];

@@ -1,0 +1,139 @@
+'use client';
+
+import React, { useMemo, useState } from 'react';
+import { useStore, accMap, addSanadAuto } from '@/lib/store';
+import { TreasuryDoc, uid, sanadRowsTreasury } from '@/lib/rules';
+import { faNum } from '@/lib/format';
+import { todayStr } from '@/lib/jalali';
+import { MetalButton, Panel, Field, TextInput, NumberInput, DateInput, Select, Badge } from '@/components/ui';
+
+const METHOD_LABEL: Record<string, string> = { cash: 'نقدی — صندوق', bank: 'بانک', pos: 'کارت‌خوان', petty: 'تنخواه‌گردان' };
+
+export default function Treasury({ params }: { params?: any }) {
+  const kind: 'receive' | 'pay' = params?.kind === 'pay' ? 'pay' : 'receive';
+  const { data, setData, showToast } = useStore();
+  const am = accMap(data.accounts);
+  const [mode, setMode] = useState<'new' | 'list'>(params?.mode === 'new' ? 'new' : 'list');
+  const [form, setForm] = useState({
+    date: todayStr(),
+    method: 'cash',
+    treasuryAccId: am.cash,
+    counterAccId: '',
+    amount: 0,
+    desc: '',
+  });
+
+  const leafAccounts = useMemo(() => data.accounts.filter(a => a.isLeaf), [data.accounts]);
+  const treasuryOptions = leafAccounts.filter(a => ['1101', '1102', '1103'].some(c => a.code.startsWith(c)));
+  const counterOptions = leafAccounts.filter(a => !['1101', '1102', '1103'].some(c => a.code.startsWith(c)));
+  const sanadById = useMemo(() => new Map(data.sanads.map(s => [s.id, s])), [data.sanads]);
+
+  const list = data.treasuries.filter(t => t.type === kind).sort((a, b) => b.no - a.no);
+
+  const save = () => {
+    if (!form.treasuryAccId || !form.counterAccId) { showToast('حساب خزانه و طرف حساب الزامی است', 'bad'); return; }
+    if (!form.amount || form.amount <= 0) { showToast('مبلغ باید بزرگ‌تر از صفر باشد', 'bad'); return; }
+    const no = data.counters.treasury;
+    const doc: TreasuryDoc = {
+      id: uid(), no, date: form.date, type: kind,
+      method: form.method as TreasuryDoc['method'],
+      treasuryAccId: form.treasuryAccId, counterAccId: form.counterAccId,
+      amount: form.amount, desc: form.desc,
+    };
+    const auto = addSanadAuto(data, sanadRowsTreasury(doc), doc.date, `${kind === 'receive' ? 'دریافت' : 'پرداخت'} شماره ${no} — ${form.desc || ''}`, `${kind === 'receive' ? 'دریافت' : 'پرداخت'} ${no}`);
+    const sanadId = auto.sanad.id;
+    setData({ treasuries: [...data.treasuries, { ...doc, sanadId }], sanads: auto.sanads, counters: { ...auto.counters, treasury: no + 1 } });
+    showToast(`${kind === 'receive' ? 'دریافت' : 'پرداخت'} شماره ${no} ثبت و سند شماره ${auto.sanad.no} صادر شد`);
+    setMode('list');
+    setForm({ date: todayStr(), method: 'cash', treasuryAccId: am.cash, counterAccId: '', amount: 0, desc: '' });
+  };
+
+  const delDoc = (d: TreasuryDoc) => {
+    if (!window.confirm(`${kind === 'receive' ? 'دریافت' : 'پرداخت'} شماره ${d.no} و سند آن حذف شود؟`)) return;
+    setData({
+      treasuries: data.treasuries.filter(x => x.id !== d.id),
+      sanads: data.sanads.filter(s => s.id !== d.sanadId),
+    });
+    showToast('حذف شد');
+  };
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+      <div className="toolbar">
+        <MetalButton variant={mode === 'new' ? 'gold' : 'silver'} icon="docplus" onClick={() => setMode('new')}>ثبت {kind === 'receive' ? 'دریافت' : 'پرداخت'} جدید</MetalButton>
+        <MetalButton variant={mode === 'list' ? 'gold' : 'silver'} icon="journal" onClick={() => setMode('list')}>فهرست</MetalButton>
+      </div>
+
+      {mode === 'new' ? (
+        <Panel icon={kind === 'receive' ? 'receive' : 'pay'} title={`سند ${kind === 'receive' ? 'دریافت' : 'پرداخت'} — خزانه‌داری`}>
+          <div className="form-row">
+            <Field label={`نحوه ${kind === 'receive' ? 'دریافت' : 'پرداخت'}`}>
+              <Select value={form.method} onChange={v => {
+                const acc = v === 'cash' ? am.cash : v === 'bank' ? am.bank : v === 'petty' ? am.petty : am.bank;
+                setForm({ ...form, method: v, treasuryAccId: acc });
+              }}
+                options={Object.entries(METHOD_LABEL).map(([value, label]) => ({ value, label }))} />
+            </Field>
+            <Field label="حساب خزانه">
+              <Select value={form.treasuryAccId} onChange={v => setForm({ ...form, treasuryAccId: v })}
+                options={treasuryOptions.map(a => ({ value: a.id, label: `${a.code} — ${a.title}` }))} />
+            </Field>
+            <Field label="طرف حساب">
+              <Select value={form.counterAccId} onChange={v => setForm({ ...form, counterAccId: v })}
+                options={counterOptions.map(a => ({ value: a.id, label: `${a.code} — ${a.title}` }))} />
+            </Field>
+          </div>
+          <div className="form-row" style={{ marginTop: 12 }}>
+            <Field label="مبلغ (ریال)">
+              <NumberInput value={form.amount} onChange={v => setForm({ ...form, amount: v })} />
+            </Field>
+            <Field label="تاریخ">
+              <DateInput value={form.date} onChange={v => setForm({ ...form, date: v })} />
+            </Field>
+            <div style={{ gridColumn: 'span 2' }}>
+              <Field label="شرح">
+                <TextInput value={form.desc} onChange={e => setForm({ ...form, desc: e.target.value })}
+                  placeholder={kind === 'receive' ? 'مثال: وصول مطالبات فروشگاه بین‌المللی خودرو' : 'مثال: پرداخت بابت خرید کالا'} />
+              </Field>
+            </div>
+          </div>
+          <div className="hint-box">
+            پس از ذخیره، سند حسابداری به‌صورت <b>خودکار</b> صادر می‌شود:
+            {kind === 'receive' ? ' بدهکار: حساب خزانه / بستانکار: طرف حساب' : ' بدهکار: طرف حساب / بستانکار: حساب خزانه'}
+          </div>
+          <div className="toolbar">
+            <MetalButton icon="save" variant="gold" size="lg" onClick={save}>ذخیره و صدور سند</MetalButton>
+          </div>
+        </Panel>
+      ) : (
+        <Panel icon="journal" title={`فهرست ${kind === 'receive' ? 'دریافت‌ها' : 'پرداخت‌ها'}`}>
+          <table className="table">
+            <thead>
+              <tr><th style={{ width: 60 }}>شماره</th><th style={{ width: 100 }}>تاریخ</th><th>نحوه</th><th>حساب خزانه</th><th>طرف حساب</th><th style={{ width: 130, textAlign: 'left' }}>مبلغ</th><th style={{ width: 90 }}>سند</th><th style={{ width: 60 }} /></tr>
+            </thead>
+            <tbody>
+              {list.map(d => {
+                const tA = data.accounts.find(a => a.id === d.treasuryAccId);
+                const cA = data.accounts.find(a => a.id === d.counterAccId);
+                const s = d.sanadId ? sanadById.get(d.sanadId) : null;
+                return (
+                  <tr key={d.id}>
+                    <td className="mono">{d.no}</td>
+                    <td className="mono">{d.date}</td>
+                    <td>{METHOD_LABEL[d.method]}</td>
+                    <td>{tA?.title}</td>
+                    <td>{cA?.title}</td>
+                    <td className="num">{faNum(d.amount)}</td>
+                    <td>{s ? <Badge kind="info">سند {s.no}</Badge> : '—'}</td>
+                    <td><MetalButton size="icon" icon="trash" variant="danger" onClick={() => delDoc(d)} /></td>
+                  </tr>
+                );
+              })}
+              {!list.length && <tr><td colSpan={8} className="muted">موردی ثبت نشده است</td></tr>}
+            </tbody>
+          </table>
+        </Panel>
+      )}
+    </div>
+  );
+}

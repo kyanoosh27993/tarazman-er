@@ -1,0 +1,237 @@
+'use client';
+
+import React, { useMemo, useState } from 'react';
+import { useStore, accMap, addSanadAuto, currentPerms } from '@/lib/store';
+import { Invoice, InvoiceRow, uid, invoiceTotals, rowCalc, sanadRowsInvoiceSell, sanadRowsInvoiceBuy, sanadRowsCogs, hasPerm } from '@/lib/rules';
+import { faNum, faNumOpt } from '@/lib/format';
+import { todayStr, parseJ } from '@/lib/jalali';
+import { MetalButton, Panel, Field, TextInput, NumberInput, DateInput, Select, Badge, Modal } from '@/components/ui';
+import PrintInvoice from './PrintInvoice';
+
+const KIND_LABEL = { sell: 'فاکتور فروش', buy: 'فاکتور خرید' };
+
+export default function Invoices({ params }: { params?: any }) {
+  const kind: 'sell' | 'buy' = params?.kind === 'buy' ? 'buy' : 'sell';
+  const { data, setData, showToast, settings, openModule } = useStore();
+  const am = accMap(data.accounts);
+  const vatDefault = settings.vatRate;
+  const me = currentPerms({ settings, data });
+  const canCreate = hasPerm(me.perms, 'create', 'invoice');
+  const canDelete = hasPerm(me.perms, 'delete', 'invoice');
+
+  const itemById = useMemo(() => new Map(data.items.map(i => [i.id, i])), [data.items]);
+  const partnerById = useMemo(() => new Map(data.partners.map(p => [p.id, p])), [data.partners]);
+  const sanadById = useMemo(() => new Map(data.sanads.map(s => [s.id, s])), [data.sanads]);
+
+  const [printInv, setPrintInv] = useState<string | null>(null);
+  const [form, setForm] = useState<{ date: string; partnerId: string; desc: string; rows: InvoiceRow[] }>(
+    { date: todayStr(), partnerId: '', desc: '', rows: [] });
+  const [open, setOpen] = useState(params?.mode === 'new');
+
+  const partnerOptions = data.partners
+    .filter(p => kind === 'sell' ? p.type === 'customer' || p.type === 'both' : p.type === 'supplier' || p.type === 'both')
+    .map(p => ({ value: p.id, label: `${p.code} — ${p.title}` }));
+
+  const addItemRow = () => {
+    setForm(f => ({ ...f, rows: [...f.rows, { id: uid(), itemId: '', qty: 1, price: 0, discount: 0, vatRate: vatDefault, vatable: true }] }));
+  };
+
+  const updateRow = (id: string, patch: Partial<InvoiceRow>) => {
+    setForm(prev => {
+      const rows = prev.rows.map(x => (x.id === id ? { ...x, ...patch } : x));
+      return { ...prev, rows };
+    });
+  };
+
+  const removeRow = (id: string) => {
+    setForm(prev => {
+      const rows = prev.rows.filter(x => x.id !== id);
+      return { ...prev, rows };
+    });
+  };
+
+  const total = invoiceTotals(form);
+
+  const save = () => {
+    if (!canCreate) { showToast('پرمیشن ایجاد فاکتور را ندارید', 'bad'); return; }
+    if (!form.partnerId) { showToast('طرف حساب الزامی است', 'bad'); return; }
+    const valid = form.rows.filter(r => r.itemId && r.qty > 0 && r.price > 0);
+    if (!valid.length) { showToast('حداقل یک ردیف کالا با مقدار و مبلغ لازم است', 'bad'); return; }
+    const no = kind === 'sell' ? data.counters.sell : data.counters.buy;
+    const inv: Invoice = { id: uid(), no, date: form.date, kind, partnerId: form.partnerId, rows: valid, desc: form.desc, createdBy: me.userId || undefined };
+    let drafts = kind === 'sell' ? sanadRowsInvoiceSell(inv, am) : sanadRowsInvoiceBuy(inv, am);
+    /* فاز ۳-۷: حسابداری معکوس فاکتور فروش — سیستم انبار دائمی سبحان:
+       بدهکار بهای تمام‌شده فروش‌رفته / بستانکار موجودی کالا (بهای خرید) */
+    let cogsNote = '';
+    if (kind === 'sell' && settings.perpetual) {
+      const cogs = sanadRowsCogs(inv, data.items, { cogs: am.cogs, inventory: am.inventory });
+      if (cogs.length) {
+        drafts = [...drafts, ...cogs];
+        const cogsSum = cogs[0].bed || 0;
+        cogsNote = ` + COGS ${faNum(cogsSum)}`;
+      }
+    }
+    if (drafts.some(d => !d.accountId)) { showToast('حساب‌های پیش‌فرض در کدینگ یافت نشد — کدینگ را بررسی کنید', 'bad'); return; }
+    const auto = addSanadAuto(data, drafts, inv.date, `${KIND_LABEL[kind]} شماره ${no} — ${partnerById.get(inv.partnerId)?.title || ''}`, `${KIND_LABEL[kind]} ${no}`,
+      { locked: settings.lockSanads, createdBy: me.userId || undefined });
+    const sanadId = auto.sanad.id;
+    setData({
+      invoices: [...data.invoices, { ...inv, sanadId }],
+      sanads: auto.sanads,
+      counters: { ...auto.counters, [kind]: no + 1 } as any,
+    });
+    showToast(`${KIND_LABEL[kind]} شماره ${no} ثبت شد — سند ${auto.sanad.no} صادر شد${settings.lockSanads ? ' (قفل‌شده)' : ''}${cogsNote}`);
+    setForm({ date: todayStr(), partnerId: '', desc: '', rows: [] });
+    setOpen(false);
+  };
+
+  const list = data.invoices.filter(i => i.kind === kind).sort((a, b) => b.no - a.no);
+  const delInv = (inv: Invoice) => {
+    const sanad = sanadById.get(inv.sanadId || '');
+    if (sanad?.status === 'locked') { showToast('سند فاکتور قفل شده است (LOCK_SANADS) — ابتدا قفل را باز کنید', 'bad'); return; }
+    if (!canDelete) { showToast('پرمیشن حذف فاکتور را ندارید', 'bad'); return; }
+    if (!window.confirm(`${KIND_LABEL[kind]} شماره ${inv.no} و سند آن حذف شود؟`)) return;
+    setData({ invoices: data.invoices.filter(x => x.id !== inv.id), sanads: data.sanads.filter(s => s.id !== inv.sanadId) });
+    showToast('حذف شد');
+  };
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+      <div className="toolbar">
+        <MetalButton icon="docplus" variant="gold" onClick={() => { setOpen(true); if (!form.rows.length) addItemRow(); }}>صدور {KIND_LABEL[kind]}</MetalButton>
+        <span className="muted">شماره بعدی: {faNum(kind === 'sell' ? data.counters.sell : data.counters.buy)}</span>
+        {settings.perpetual && kind === 'sell' && <Badge kind="info">انبار دائمی — حسابداری معکوس فعال</Badge>}
+      </div>
+
+      {open && (
+        <Panel icon="cart" title={`صدور ${KIND_LABEL[kind]} — سازگار با مودیان (نوع اول)`}>
+          <div className="form-row">
+            <Field label={kind === 'sell' ? 'خریدار (مشتری)' : 'فروشنده (تأمین‌کننده)'}>
+              <Select value={form.partnerId} onChange={v => setForm({ ...form, partnerId: v })} options={partnerOptions} />
+            </Field>
+            <Field label="تاریخ صدور"><DateInput value={form.date} onChange={v => setForm({ ...form, date: v })} /></Field>
+            <div style={{ gridColumn: 'span 2' }}>
+              <Field label="شرح"><TextInput value={form.desc} onChange={e => setForm({ ...form, desc: e.target.value })} /></Field>
+            </div>
+          </div>
+
+          <table className="table" style={{ marginTop: 12 }}>
+            <thead>
+              <tr>
+                <th style={{ width: 40 }}>#</th>
+                <th style={{ width: 230 }}>کالا / خدمت</th>
+                <th style={{ width: 90 }}>مقدار</th>
+                <th style={{ width: 140, textAlign: 'left' }}>مبلغ واحد</th>
+                <th style={{ width: 130, textAlign: 'left' }}>تخفیف</th>
+                <th style={{ width: 80 }}>نرخ مالیات</th>
+                <th style={{ width: 120, textAlign: 'left' }}>جمع ردیف</th>
+                <th style={{ width: 36 }} />
+              </tr>
+            </thead>
+            <tbody>
+              {form.rows.map((r, i) => {
+                const c = rowCalc(r);
+                return (
+                  <tr key={r.id}>
+                    <td className="muted">{i + 1}</td>
+                    <td>
+                      <Select value={r.itemId} onChange={v => {
+                        const item = itemById.get(v);
+                        updateRow(r.id, {
+                          itemId: v,
+                          price: kind === 'sell' ? (item?.sellPrice || 0) : (item?.buyPrice || 0),
+                          vatable: item ? item.vatable : true,
+                          vatRate: item?.vatable ? vatDefault : 0,
+                        });
+                      }} options={data.items.map(i => ({ value: i.id, label: `${i.code} — ${i.title}` }))} />
+                    </td>
+                    <td><NumberInput value={r.qty} onChange={v => updateRow(r.id, { qty: v })} /></td>
+                    <td><NumberInput value={r.price} onChange={v => updateRow(r.id, { price: v })} /></td>
+                    <td><NumberInput value={r.discount} onChange={v => updateRow(r.id, { discount: v })} /></td>
+                    <td>
+                      {r.vatable ? (
+                        <Select value={String(r.vatRate)} onChange={v => updateRow(r.id, { vatRate: parseFloat(v) })}
+                          options={[{ value: String(vatDefault), label: `${faNumOpt(vatDefault)}٪` }, { value: '7', label: '۷٪' }, { value: '9', label: '۹٪' }, { value: '18', label: '۱۸٪' }, { value: '25', label: '۲۵٪' }]} />
+                      ) : <Badge kind="dim">معاف</Badge>}
+                    </td>
+                    <td className="num">{faNum(c.total)}</td>
+                    <td><MetalButton size="icon" icon="x" variant="danger" onClick={() => removeRow(r.id)} /></td>
+                  </tr>
+                );
+              })}
+              {!form.rows.length && <tr><td colSpan={8} className="muted">با دکمه زیر ردیف کالا اضافه کنید</td></tr>}
+            </tbody>
+          </table>
+          <div className="toolbar">
+            <MetalButton icon="plus" onClick={addItemRow}>افزودن کالا</MetalButton>
+          </div>
+
+          <div className="grid-2" style={{ marginTop: 12 }}>
+            <div className="hint-box">
+              محاسبات طبق قانون ۱۴۰۵: مالیات = (مبلغ ردیف − تخفیف) × نرخ٪؛ جمع کل = خالص + مالیات.
+              <br />سند خودکار: {kind === 'sell' ? 'بدهکار دریافتنی (مبلغ کل) / بستانکار فروش (خالص) + مالیات فروش'
+                : 'بدهکار خرید (خالص) + مالیات خرید / بستانکار پرداختنی (مبلغ کل)'}
+              {kind === 'sell' && settings.perpetual && <><br />+ حسابداری معکوس: بدهکار بهای تمام‌شده فروش‌رفته / بستانکار موجودی کالا (بهای خرید)</>}
+              {settings.lockSanads && <><br />افزونه LOCK_SANADS فعال است: سند خودکار مستقیماً «قفل‌شده» ثبت می‌شود.</>}
+            </div>
+            <table className="table glass" style={{ borderRadius: 12 }}>
+              <tbody>
+                <tr><td>جمع کل (قبل از تخفیف)</td><td className="num">{faNum(total.gross)}</td></tr>
+                <tr><td>تخفیف</td><td className="num">{faNum(total.discount)}</td></tr>
+                <tr><td>مبلغ خالص</td><td className="num">{faNum(total.net)}</td></tr>
+                <tr><td>مالیات و عوارض ارزش افزوده</td><td className="num">{faNum(total.vat)}</td></tr>
+                <tr><td><b>مبلغ کل قابل پرداخت</b></td><td className="num diff-ok">{faNum(total.total)}</td></tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div className="toolbar" style={{ marginTop: 12 }}>
+            <MetalButton icon="save" variant="gold" size="lg" onClick={save}>ذخیره و صدور سند</MetalButton>
+            <MetalButton icon="x" variant="dark" onClick={() => setOpen(false)}>انصراف</MetalButton>
+          </div>
+        </Panel>
+      )}
+
+      <Panel icon="journal" title={`فهرست ${KIND_LABEL[kind]}`}>
+        <table className="table">
+          <thead>
+            <tr><th>شماره</th><th>تاریخ</th><th>{kind === 'sell' ? 'خریدار' : 'فروشنده'}</th><th style={{ width: 120, textAlign: 'left' }}>خالص</th><th style={{ width: 120, textAlign: 'left' }}>مالیات</th><th style={{ width: 130, textAlign: 'left' }}>مبلغ کل</th><th>سند</th><th style={{ width: 100 }} /></tr>
+          </thead>
+          <tbody>
+            {list.map(inv => {
+              const t2 = invoiceTotals(inv);
+              return (
+                <tr key={inv.id}>
+                  <td className="mono">{inv.no}</td>
+                  <td className="mono">{inv.date}</td>
+                  <td>{partnerById.get(inv.partnerId)?.title}</td>
+                  <td className="num">{faNum(t2.net)}</td>
+                  <td className="num">{faNum(t2.vat)}</td>
+                  <td className="num">{faNum(t2.total)}</td>
+                  <td>
+                    {inv.sanadId && sanadById.get(inv.sanadId) ? (
+                      <MetalButton size="sm" onClick={() => openModule('sanad', 'سند دستی', { viewSanadId: inv.sanadId })}>سند {sanadById.get(inv.sanadId)!.no}</MetalButton>
+                    ) : '—'}
+                  </td>
+                  <td>
+                    <div className="toolbar" style={{ gap: 5 }}>
+                      <MetalButton size="icon" icon="print" title="خروجی رسمی با سربرگ" onClick={() => setPrintInv(inv.id)} />
+                      <MetalButton size="icon" icon="trash" variant="danger" onClick={() => delInv(inv)} />
+                    </div>
+                  </td>
+                </tr>
+              );
+            })}
+            {!list.length && <tr><td colSpan={8} className="muted">فاکتوری ثبت نشده است</td></tr>}
+          </tbody>
+        </table>
+      </Panel>
+
+      {printInv && (
+        <Modal title="خروجی رسمی صورتحساب" onClose={() => setPrintInv(null)} wide>
+          <PrintInvoice invoiceId={printInv} onClose={() => setPrintInv(null)} />
+        </Modal>
+      )}
+    </div>
+  );
+}

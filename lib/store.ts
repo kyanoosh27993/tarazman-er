@@ -1,0 +1,407 @@
+'use client';
+
+import { create } from 'zustand';
+import { persist } from 'zustand/middleware';
+import {
+  Account, Sanad, TreasuryDoc, Item, Partner, Invoice, CheckDoc, PettyDoc,
+  Employee, PayrollRun, Proforma, InvCount, MoadianDoc, Reminder,
+  FloatGroup, FloatAccount, Verifier, Role, User, CompanyInfo,
+  uid, newSanadNo, sanadFromDraft, RowDraft, AccMap, DEFAULT_CODES, findAccByCode,
+} from './rules';
+import { todayStr, todayJ, fmtJ } from './jalali';
+
+export type Settings = {
+  openMode: 'mdi' | 'single';
+  theme: 'dark' | 'light' | 'emerald';
+  bgId: string;
+  customBg: string;
+  blur: number;
+  dim: number;
+  animations: boolean;
+  vatRate: number;
+  eightLevel: boolean;
+  lockSanads: boolean;   // افزونه LOCK_SANADS بسته ۴ — قفل خودکار اسناد خودکار
+  perpetual: boolean;    // سیستم انبار دائمی — حسابداری معکوس فاکتور فروش
+  currentUserId: string; // کاربر فعال (مدل نقش‌ها و پرمیشن‌ها)
+  accent: string;        // رنگ اکستن قابل شخصی‌سازی
+  currency: 'ریال' | 'تومان';
+};
+
+export type WinState = {
+  id: string; module: string; title: string; params?: any;
+  x: number; y: number; w: number; h: number;
+  min: boolean; max: boolean; z: number;
+  prev?: { x: number; y: number; w: number; h: number };
+};
+
+export type SmsMsg = { id: string; date: string; phone: string; text: string; ok: boolean };
+export type WooCfg = { url: string; key: string; secret: string; enabled: boolean; lastSync: string };
+
+export type Data = {
+  accounts: Account[];
+  sanads: Sanad[];
+  treasuries: TreasuryDoc[];
+  items: Item[];
+  partners: Partner[];
+  invoices: Invoice[];
+  checks: CheckDoc[];
+  petty: PettyDoc[];
+  employees: Employee[];
+  payrolls: PayrollRun[];
+  proformas: Proforma[];
+  invCounts: InvCount[];
+  moadian: MoadianDoc[];
+  reminders: Reminder[];
+  smsLog: SmsMsg[];
+  wooCfg: WooCfg;
+  /* فاز ۳ */
+  floatGroups: FloatGroup[];   // گروه‌های تفصیلی دوگانه
+  floats: FloatAccount[];      // تفصیلی‌های شناور (ابعاد ۵ تا ۸)
+  verifiers: Verifier[];       // تأییدکنندگان خروجی (FORM_VERIFIERS)
+  roles: Role[];               // نقش‌ها (ROLES)
+  users: User[];               // کاربران
+  company: CompanyInfo;        // مشخصات کسب‌وکار برای سربرگ خروجی رسمی
+  counters: { sanad: number; sell: number; buy: number; treasury: number; petty: number; proforma: number; invCount: number; moadian: number; sms: number };
+};
+
+export type Toast = { msg: string; kind: 'ok' | 'bad' | 'info' } | null;
+
+type Store = {
+  ready: boolean;
+  settings: Settings;
+  data: Data;
+  windows: WinState[];
+  zTop: number;
+  activeWinId: string | null;
+  single: { module: string; params?: any } | null;
+  toast: Toast;
+  setSetting: (k: Partial<Settings>) => void;
+  showToast: (msg: string, kind?: 'ok' | 'bad' | 'info') => void;
+  openModule: (module: string, title: string, params?: any) => void;
+  closeWindow: (id: string) => void;
+  focusWindow: (id: string) => void;
+  minimize: (id: string) => void;
+  toggleMax: (id: string) => void;
+  moveWindow: (id: string, x: number, y: number) => void;
+  resizeWindow: (id: string, w: number, h: number) => void;
+  setSingle: (module: string, params?: any) => void;
+  setData: (d: Partial<Data>) => void;
+  resetData: (empty: boolean) => void;
+};
+
+/* ---------- seed ---------- */
+
+function acc(id: string, code: string, title: string, level: number, parentId: string | null, group: Account['group'], kind: Account['kind'] = 'both'): Account {
+  return { id, code, title, level, parentId, group, kind, isLeaf: level >= 4 };
+}
+
+export function seedAccounts(): Account[] {
+  // گروه‌ها (سطح ۱) و کل‌ها (سطح ۲) مطابق کدینگ استاندارد سبحان
+  const a = (id: string, code: string, title: string, level: number, parentId: string | null, group: Account['group'], kind: Account['kind'] = 'both') =>
+    ({ id, code, title, level, parentId, group, kind, isLeaf: false } as Account);
+  const g1 = a('g1', '1', 'دارایی‌ها', 1, null, 'asset', 'debtor');
+  const g2 = a('g2', '2', 'بدهی‌ها', 1, null, 'liability', 'creditor');
+  const g3 = a('g3', '3', 'حقوق صاحبان سرمایه', 1, null, 'equity', 'creditor');
+  const g4 = a('g4', '4', 'درآمدها', 1, null, 'income', 'creditor');
+  const g5 = a('g5', '5', 'هزینه‌ها', 1, null, 'expense', 'debtor');
+  const k11 = a('k11', '11', 'دارایی‌های جاری', 2, 'g1', 'asset', 'debtor');
+  const k12 = a('k12', '12', 'دارایی‌های غیرجاری', 2, 'g1', 'asset', 'debtor');
+  const k21 = a('k21', '21', 'بدهی‌های جاری', 2, 'g2', 'liability', 'creditor');
+  const k31 = a('k31', '31', 'سرمایه', 2, 'g3', 'equity', 'creditor');
+  const k41 = a('k41', '41', 'درآمدهای عملیاتی', 2, 'g4', 'income', 'creditor');
+  const k51 = a('k51', '51', 'بهای تمام شده و هزینه‌های عملیاتی', 2, 'g5', 'expense', 'debtor');
+  const m = (id: string, code: string, title: string, pid: string, group: Account['group'], kind: Account['kind']) =>
+    ({ id, code, title, level: 3, parentId: pid, group, kind, isLeaf: false } as Account);
+  const m1101 = m('m1101', '1101', 'صندوق', 'k11', 'asset', 'debtor');
+  const m1102 = m('m1102', '1102', 'بانک', 'k11', 'asset', 'debtor');
+  const m1103 = m('m1103', '1103', 'تنخواه‌گردان', 'k11', 'asset', 'debtor');
+  const m1104 = m('m1104', '1104', 'حساب‌های دریافتنی تجاری', 'k11', 'asset', 'debtor');
+  const m1105 = m('m1105', '1105', 'اسناد دریافتنی (چک‌های دریافتی)', 'k11', 'asset', 'debtor');
+  const m1201 = m('m1201', '1201', 'موجودی کالا', 'k11', 'asset', 'debtor');
+  const m2101 = m('m2101', '2101', 'حساب‌های پرداختنی تجاری', 'k21', 'liability', 'creditor');
+  const m2102 = m('m2102', '2102', 'اسناد پرداختنی (چک‌های پرداختی)', 'k21', 'liability', 'creditor');
+  const m2103 = m('m2103', '2103', 'مالیات و عوارض ارزش افزوده خرید', 'k21', 'liability', 'creditor');
+  const m2104 = m('m2104', '2104', 'مالیات و عوارض ارزش افزوده فروش', 'k21', 'liability', 'creditor');
+  const m2105 = m('m2105', '2105', 'مالیات حقوق پرداختنی', 'k21', 'liability', 'creditor');
+  const m2106 = m('m2106', '2106', 'بیمه پرداختنی', 'k21', 'liability', 'creditor');
+  const m3101 = m('m3101', '3101', 'سرمایه', 'k31', 'equity', 'creditor');
+  const m4101 = m('m4101', '4101', 'فروش کالا و خدمات', 'k41', 'income', 'creditor');
+  const m5101 = m('m5101', '5101', 'خرید کالا', 'k51', 'expense', 'debtor');
+  const m5102 = m('m5102', '5102', 'بهای تمام شده کالای فروش رفته', 'k51', 'expense', 'debtor');
+  const m5201 = m('m5201', '5201', 'حقوق و دستمزد', 'k51', 'expense', 'debtor');
+  const m5202 = m('m5202', '5202', 'بیمه تامین اجتماعی', 'k51', 'expense', 'debtor');
+  const m5203 = m('m5203', '5203', 'هزینه‌های اداری و عمومی', 'k51', 'expense', 'debtor');
+  const leaf = (id: string, code: string, title: string, pid: string, group: Account['group'], kind: Account['kind']) =>
+    ({ id, code, title, level: 4, parentId: pid, group, kind, isLeaf: true } as Account);
+  const L: Account[] = [
+    leaf('l1101', '110101', 'صندوق شماره ۱', 'm1101', 'asset', 'debtor'),
+    leaf('l1102', '110201', 'بانک ملی — جاری ۱', 'm1102', 'asset', 'debtor'),
+    leaf('l1102b', '110202', 'بانک ملت — جاری ۲', 'm1102', 'asset', 'debtor'),
+    leaf('l1103', '110301', 'تنخواه‌گردان مرکزی', 'm1103', 'asset', 'debtor'),
+    leaf('l1104', '110401', 'حساب دریافتنی تجاری', 'm1104', 'asset', 'debtor'),
+    leaf('l1105', '110501', 'چک‌های دریافتی در جریان وصول', 'm1105', 'asset', 'debtor'),
+    leaf('l1201', '120101', 'موجودی کالای انبار مرکزی', 'm1201', 'asset', 'debtor'),
+    leaf('l2101', '210101', 'حساب پرداختنی تجاری', 'm2101', 'liability', 'creditor'),
+    leaf('l2102', '210201', 'چک‌های پرداختی در جریان', 'm2102', 'liability', 'creditor'),
+    leaf('l2103', '210301', 'اعتبار مالیاتی ارزش افزوده', 'm2103', 'liability', 'creditor'),
+    leaf('l2104', '210401', 'مالیات فروش پرداختنی', 'm2104', 'liability', 'creditor'),
+    leaf('l2105', '210501', 'مالیات حقوق پرداختنی', 'm2105', 'liability', 'creditor'),
+    leaf('l2106', '210601', 'بیمه پرداختنی', 'm2106', 'liability', 'creditor'),
+    leaf('l3101', '310101', 'سرمایه ثبت شده', 'm3101', 'equity', 'creditor'),
+    leaf('l4101', '410101', 'فروش کالا', 'm4101', 'income', 'creditor'),
+    leaf('l5101', '510101', 'خرید کالا', 'm5101', 'expense', 'debtor'),
+    leaf('l5102', '510201', 'بهای تمام شده کالای فروش رفته و خدمات ارائه شده', 'm5102', 'expense', 'debtor'),
+    leaf('l5201', '520101', 'حقوق و دستمزد', 'm5201', 'expense', 'debtor'),
+    leaf('l5202', '520201', 'بیمه تامین اجتماعی', 'm5202', 'expense', 'debtor'),
+    leaf('l5203', '520301', 'هزینه‌های اداری', 'm5203', 'expense', 'debtor'),
+  ];
+  return [g1, g2, g3, g4, g5, k11, k12, k21, k31, k41, k51,
+    m1101, m1102, m1103, m1104, m1105, m1201, m2101, m2102, m2103, m2104, m2105, m2106, m3101, m4101, m5101, m5102, m5201, m5202, m5203, ...L];
+}
+
+export function seedData(): Data {
+  const accounts = seedAccounts();
+  const { jy, jm, jd } = todayJ();
+  const d1 = fmtJ(jy, jm, Math.max(1, jd - 4));
+  const d2 = fmtJ(jy, jm, Math.max(1, jd - 2));
+  const today = fmtJ(jy, jm, jd);
+  const items: Item[] = [
+    { id: uid(), code: 'K-101', title: 'روغن موتور ۴ لیتری', unit: 'عدد', buyPrice: 1_800_000, sellPrice: 2_100_000, vatable: true },
+    { id: uid(), code: 'K-102', title: 'فیلتر هوا', unit: 'عدد', buyPrice: 350_000, sellPrice: 450_000, vatable: true },
+    { id: uid(), code: 'K-103', title: 'خدمات سرویس دوره‌ای', unit: 'خدمت', buyPrice: 0, sellPrice: 3_500_000, vatable: true },
+  ];
+  const partners: Partner[] = [
+    { id: uid(), code: 'P-01', title: 'شرکت پخش البرز', type: 'supplier', phone: '02133445566', nationalId: '10101234567' },
+    { id: uid(), code: 'P-02', title: 'تعمیرگاه مرکزی رضایی', type: 'customer', phone: '09121112233', nationalId: '14009876543' },
+    { id: uid(), code: 'P-03', title: 'فروشگاه بین‌المللی خودرو', type: 'both', phone: '03133557799', nationalId: '10502233445' },
+  ];
+  const employees: Employee[] = [
+    { id: uid(), code: 'E-01', title: 'علی محمدی', nationalId: '0079123456', personnelNo: '۱۰۱', baseSalary: 220_000_000, kids: 1, married: true, shiftType: 'none', accountNo: 'IR120190000012345678901', active: true },
+    { id: uid(), code: 'E-02', title: 'سارا کریمی', nationalId: '4870123459', personnelNo: '۱۰۲', baseSalary: 180_000_000, kids: 0, married: false, shiftType: 'me', accountNo: 'IR580190000098765432102', active: true },
+  ];
+  // سند افتتاحیه: سرمایه اولیه ۵ میلیارد ریال به بانک
+  const capital = accounts.find(a => a.code === '310101')!;
+  const bank = accounts.find(a => a.code === '110201')!;
+  const sanads: Sanad[] = [
+    sanadFromDraft(1, d1, 'سند افتتاحیه — سرمایه اولیه', [
+      { accountId: bank.id, desc: 'ورود سرمایه به بانک', bed: 5_000_000_000 },
+      { accountId: capital.id, desc: 'سرمایه ثبت شده', bes: 5_000_000_000 },
+    ], false),
+  ];
+  /* فاز ۳: تفصیلی دوگانه، نقش‌ها، کاربران، شرکت، تأییدکنندگان خروجی */
+  const floatGroups: FloatGroup[] = [
+    { id: uid(), title: 'مرکز هزینه', isCostCenter: true },
+    { id: uid(), title: 'پروژه / شعبه', isCostCenter: false },
+  ];
+  const floats: FloatAccount[] = [
+    { id: uid(), groupId: floatGroups[0].id, code: '1', title: 'هزینه‌های فروش و بازاریابی' },
+    { id: uid(), groupId: floatGroups[0].id, code: '2', title: 'هزینه‌های اداری و ستادی' },
+    { id: uid(), groupId: floatGroups[0].id, code: '3', title: 'تولید و خدمات' },
+    { id: uid(), groupId: floatGroups[1].id, code: '01', title: 'شعبه مرکزی' },
+    { id: uid(), groupId: floatGroups[1].id, code: '02', title: 'پروژه فروشگاه بین‌المللی' },
+  ];
+  const roles: Role[] = [
+    { id: uid(), title: 'مدیر سیستم', perms: ['*.*'] },
+    { id: uid(), title: 'حسابدار', perms: ['get.*', 'create.sanad', 'update.sanad', 'define.sanad', 'create.invoice', 'update.invoice', 'create.proforma', 'update.proforma', 'convert.proforma', 'create.treasury', 'update.treasury', 'create.checks', 'update.checks', 'create.items', 'update.items', 'create.partners', 'update.partners'] },
+    { id: uid(), title: 'کاربر مشاهده‌گر', perms: ['get.*'] },
+  ];
+  const users: User[] = [
+    { id: uid(), username: 'admin', fullName: 'مدیر سیستم', roleId: roles[0].id, active: true },
+    { id: uid(), username: 'hesabdar', fullName: 'حسابدار شرکت', roleId: roles[1].id, active: true },
+  ];
+  const company: CompanyInfo = {
+    title: 'شرکت نمونه ترازمان', nationalId: '14005556677', economicCode: '411223344',
+    address: 'تهران، خیابان ولیعصر، پلاک ۱۰۰', phone: '02188776655', moadianSellerId: '',
+  };
+  const verifiers: Verifier[] = [
+    { id: uid(), form: 'sanad', name: 'واحد حسابداری', position: 'حسابدار' },
+    { id: uid(), form: 'sanad', name: 'مدیریت مالی', position: 'مدیر مالی' },
+    { id: uid(), form: 'invoiceSell', name: 'واحد فروش', position: 'کارشناس فروش' },
+    { id: uid(), form: 'invoiceSell', name: 'مدیریت مالی', position: 'مدیر مالی' },
+  ];
+  return { accounts, sanads, treasuries: [], items, partners, invoices: [], checks: [], petty: [],
+    employees, payrolls: [], proformas: [], invCounts: [], moadian: [], reminders: [],
+    smsLog: [], wooCfg: { url: '', key: '', secret: '', enabled: false, lastSync: '' },
+    floatGroups, floats, verifiers, roles, users, company,
+    counters: { sanad: 2, sell: 1, buy: 1, treasury: 1, petty: 1, proforma: 1, invCount: 1, moadian: 1, sms: 1 } };
+}
+
+const defaultSettings: Settings = {
+  openMode: 'mdi', theme: 'dark', bgId: 'dark', customBg: '',
+  blur: 16, dim: 0.5, animations: true, vatRate: 10, eightLevel: false,
+  lockSanads: false, perpetual: false, currentUserId: '', accent: '', currency: 'ریال',
+};
+
+const emptyData: Data = { accounts: [], sanads: [], treasuries: [], items: [], partners: [], invoices: [], checks: [], petty: [],
+  employees: [], payrolls: [], proformas: [], invCounts: [], moadian: [], reminders: [],
+  smsLog: [], wooCfg: { url: '', key: '', secret: '', enabled: false, lastSync: '' },
+  floatGroups: [], floats: [], verifiers: [], roles: [], users: [],
+  company: { title: '', nationalId: '', economicCode: '', address: '', phone: '', moadianSellerId: '' },
+  counters: { sanad: 1, sell: 1, buy: 1, treasury: 1, petty: 1, proforma: 1, invCount: 1, moadian: 1, sms: 1 } };
+
+/** پرکردن فیلدهای جدید داده برای نسخه‌های ذخیره‌شده قبلی */
+function fillMissing(d: Partial<Data> | undefined): Data {
+  const base = JSON.parse(JSON.stringify(emptyData)) as Data;
+  if (!d) return base;
+  const out = {
+    ...base, ...d,
+    counters: { ...base.counters, ...(d.counters || {}) },
+    wooCfg: { ...base.wooCfg, ...(d.wooCfg || {}) },
+    company: { ...base.company, ...(d.company || {}) },
+    floatGroups: d.floatGroups || [],
+    floats: d.floats || [],
+    verifiers: d.verifiers || [],
+    roles: d.roles || [],
+    users: d.users || [],
+  } as Data;
+  out.accounts = ensureDefaultAccounts(out.accounts);
+  return out;
+}
+
+/** افزودن حساب‌های پیش‌فرض فازهای بعدی به داده‌های نسخه‌های قبل
+ *  (مثال: 5102 بهای تمام‌شده فروش‌رفته — فاز ۳) */
+function ensureDefaultAccounts(accounts: Account[]): Account[] {
+  const out = [...accounts];
+  const has = (code: string) => out.some(a => a.code === code || a.code.startsWith(code));
+  if (!has('5102')) {
+    const k51 = out.find(a => a.code === '51');
+    if (k51) {
+      out.push(
+        { id: 'm5102', code: '5102', title: 'بهای تمام شده کالای فروش رفته', level: 3, parentId: k51.id, group: 'expense', kind: 'debtor', isLeaf: false },
+        { id: 'l5102', code: '510201', title: 'بهای تمام شده کالای فروش رفته و خدمات ارائه شده', level: 4, parentId: 'm5102', group: 'expense', kind: 'debtor', isLeaf: true },
+      );
+    }
+  }
+  return out;
+}
+
+export const useStore = create<Store>()(
+  persist(
+    (set, get) => ({
+      ready: false,
+      settings: defaultSettings,
+      data: emptyData,
+      windows: [],
+      zTop: 10,
+      activeWinId: null,
+      single: { module: 'dashboard' },
+      toast: null,
+      setSetting: (k) => set(s => ({ settings: { ...s.settings, ...k } })),
+      showToast: (msg, kind = 'ok') => {
+        set({ toast: { msg, kind } });
+        setTimeout(() => set(s => (s.toast?.msg === msg ? { toast: null } : {})), 2600);
+      },
+      openModule: (module, title, params) => {
+        const st = get();
+        if (st.settings.openMode === 'single') {
+          set({ single: { module, params } });
+          return;
+        }
+        const existing = st.windows.find(w => w.module === module && JSON.stringify(w.params || {}) === JSON.stringify(params || {}));
+        if (existing) {
+          set(s => ({
+            windows: s.windows.map(w => (w.id === existing.id ? { ...w, min: false, z: s.zTop + 1 } : w)),
+            zTop: s.zTop + 1, activeWinId: existing.id,
+          }));
+          return;
+        }
+        const n = st.windows.length;
+        const vw = typeof window !== 'undefined' ? window.innerWidth : 1400;
+        const vh = typeof window !== 'undefined' ? window.innerHeight : 800;
+        const w = Math.min(960, vw - 320);
+        const h = Math.min(620, vh - 130);
+        const x = Math.max(8, (vw - 274) / 2 - w / 2 + (n % 6) * 34);
+        const y = Math.max(8, (vh - 92) / 2 - h / 2 + (n % 6) * 28);
+        const id = uid();
+        set(s => ({
+          windows: [...s.windows, { id, module, title, params, x, y, w, h, min: false, max: false, z: s.zTop + 1 }],
+          zTop: s.zTop + 1, activeWinId: id,
+        }));
+      },
+      closeWindow: (id) => set(s => ({ windows: s.windows.filter(w => w.id !== id), activeWinId: s.activeWinId === id ? null : s.activeWinId })),
+      focusWindow: (id) => set(s => ({
+        windows: s.windows.map(w => (w.id === id ? { ...w, z: s.zTop + 1, min: false } : w)),
+        zTop: s.zTop + 1, activeWinId: id,
+      })),
+      minimize: (id) => set(s => ({
+        windows: s.windows.map(w => (w.id === id ? { ...w, min: true } : w)),
+        activeWinId: s.activeWinId === id ? null : s.activeWinId,
+      })),
+      toggleMax: (id) => set(s => ({
+        windows: s.windows.map(w => {
+          if (w.id !== id) return w;
+          if (w.max) {
+            const p = w.prev || { x: 40, y: 30, w: 900, h: 560 };
+            return { ...w, max: false, ...p };
+          }
+          return { ...w, max: true, prev: { x: w.x, y: w.y, w: w.w, h: w.h } };
+        }),
+      })),
+      moveWindow: (id, x, y) => set(s => ({ windows: s.windows.map(w => (w.id === id ? { ...w, x, y } : w)) })),
+      resizeWindow: (id, w, h) => set(s => ({ windows: s.windows.map(win => (win.id === id ? { ...win, w: Math.max(380, w), h: Math.max(240, h) } : win)) })),
+      setSingle: (module, params) => set({ single: { module, params } }),
+      setData: (d) => set(s => ({ data: { ...s.data, ...d } })),
+      resetData: (empty) => set({ data: empty ? JSON.parse(JSON.stringify(emptyData)) : seedData() }),
+    }),
+    {
+      name: 'tarazman-er-v1',
+      version: 3,
+      migrate: (persisted: any) => {
+        // نسخه ۱: بدون ماژول‌های قدرتمند؛ نسخه ۲: بدون فیلدهای فاز ۳
+        if (persisted?.data) persisted.data = fillMissing(persisted.data);
+        return persisted as any;
+      },
+      onRehydrateStorage: () => (state) => {
+        if (state) {
+          state.data = fillMissing(state.data);
+          if (!state.data.accounts.length) state.data = seedData();
+          // کاربر پیش‌فرض: اولین کاربر (مدیر سیستم) — سازگاری با داده‌های نسخه‌های قبل
+          if (!state.settings.currentUserId && state.data.users.length) {
+            state.settings.currentUserId = state.data.users[0].id;
+          }
+          state.ready = true;
+        }
+      },
+    }
+  )
+);
+
+/** نقشه حساب‌های پیش‌فرض بر اساس کدینگ */
+export function accMap(accounts: Account[]): AccMap {
+  return {
+    cash: findAccByCode(accounts, DEFAULT_CODES.cash),
+    bank: findAccByCode(accounts, DEFAULT_CODES.bank),
+    petty: findAccByCode(accounts, DEFAULT_CODES.petty),
+    ar: findAccByCode(accounts, DEFAULT_CODES.ar),
+    ap: findAccByCode(accounts, DEFAULT_CODES.ap),
+    sales: findAccByCode(accounts, DEFAULT_CODES.sales),
+    purchases: findAccByCode(accounts, DEFAULT_CODES.purchases),
+    vatIn: findAccByCode(accounts, DEFAULT_CODES.vatIn),
+    vatOut: findAccByCode(accounts, DEFAULT_CODES.vatOut),
+    checksIn: findAccByCode(accounts, DEFAULT_CODES.checksIn),
+    checksOut: findAccByCode(accounts, DEFAULT_CODES.checksOut),
+    inventory: findAccByCode(accounts, DEFAULT_CODES.inventory),
+    salaryExp: findAccByCode(accounts, DEFAULT_CODES.salaryExp),
+    insEmpExp: findAccByCode(accounts, DEFAULT_CODES.insEmpExp),
+    adminExp: findAccByCode(accounts, DEFAULT_CODES.adminExp),
+    salaryTaxPay: findAccByCode(accounts, DEFAULT_CODES.salaryTaxPay),
+    insPayable: findAccByCode(accounts, DEFAULT_CODES.insPayable),
+    cogs: findAccByCode(accounts, DEFAULT_CODES.cogs),
+  };
+}
+
+export function addSanadAuto(data: Data, drafts: RowDraft[], date: string, desc: string, ref: string, opts?: { locked?: boolean; createdBy?: string }): { sanads: Sanad[]; counters: Data['counters']; sanad: Sanad } {
+  const no = newSanadNo(data.sanads);
+  const s = sanadFromDraft(no, date, desc, drafts, true, ref, opts);
+  return { sanads: [...data.sanads, s], counters: { ...data.counters, sanad: no + 1 }, sanad: s };
+}
+
+/** پرمیشن‌های کاربر فعال بر اساس نقش او
+ *  اگر کاربری تعریف نشده باشد (داده نسخه‌های قبل) همه‌چیز باز است */
+export function currentPerms(s: { settings: Settings; data: Data }): { perms: string[]; userId: string; fullName: string } {
+  const uid2 = s.settings.currentUserId;
+  const u = s.data.users.find(x => x.id === uid2);
+  if (!u) return { perms: ['*.*'], userId: '', fullName: 'مدیر سیستم' };
+  const r = s.data.roles.find(x => x.id === u.roleId);
+  return { perms: r?.perms || [], userId: u.id, fullName: u.fullName };
+}

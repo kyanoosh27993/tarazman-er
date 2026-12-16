@@ -1,0 +1,208 @@
+'use client';
+
+import React, { useMemo, useState } from 'react';
+import { useStore } from '@/lib/store';
+import {
+  MoadianDoc, MoadianKind, MoadianSubject, MoadianStatus,
+  MOADIAN_LABELS, draftTaxNo, moadianJson, invoiceTotals, uid,
+} from '@/lib/rules';
+import { faNum, faNumOpt } from '@/lib/format';
+import { todayStr, todayJ, parseJ, jToG } from '@/lib/jalali';
+import { MetalButton, Panel, Field, TextInput, DateInput, Select, Badge, Modal, downloadText } from '@/components/ui';
+
+const KIND_OPTIONS: { value: MoadianKind; label: string }[] = [
+  { value: 'first', label: MOADIAN_LABELS.kind.first },
+  { value: 'second', label: MOADIAN_LABELS.kind.second },
+  { value: 'third', label: MOADIAN_LABELS.kind.third },
+];
+const SUBJECT_OPTIONS: { value: MoadianSubject; label: string }[] = [
+  { value: 'main', label: 'اصلی' }, { value: 'edit', label: 'اصلاحی' },
+  { value: 'cancel', label: 'ابطالی' }, { value: 'return', label: 'برگشت از فروش' },
+];
+const STATUS_KIND: Record<MoadianStatus, 'ok' | 'warn' | 'bad' | 'info' | 'dim'> = {
+  draft: 'dim', sent: 'info', pending: 'warn', accepted: 'ok', rejected: 'bad', canceled: 'dim',
+};
+
+export default function Moadian() {
+  const { data, setData, showToast, openModule } = useStore();
+  const partnerById = useMemo(() => new Map(data.partners.map(p => [p.id, p])), [data.partners]);
+  const invById = useMemo(() => new Map(data.invoices.map(i => [i.id, i])), [data.invoices]);
+  const t = todayJ();
+
+  const sellInvoices = data.invoices.filter(i => i.kind === 'sell').sort((a, b) => b.no - a.no);
+
+  const [form, setForm] = useState<{ invoiceId: string; kind: MoadianKind; subject: MoadianSubject; date: string; note: string }>(
+    { invoiceId: '', kind: 'second', subject: 'main', date: todayStr(), note: '' });
+  const [jsonView, setJsonView] = useState<{ doc: MoadianDoc; text: string } | null>(null);
+
+  const issue = () => {
+    const inv = invById.get(form.invoiceId);
+    if (!inv) { showToast('فاکتور فروش را انتخاب کنید', 'bad'); return; }
+    const no = data.counters.moadian;
+    const doc: MoadianDoc = {
+      id: uid(), no, invoiceId: inv.id, kind: form.kind, subject: form.subject,
+      date: form.date, status: 'draft', note: form.note,
+    };
+    setData({ moadian: [...data.moadian, doc], counters: { ...data.counters, moadian: no + 1 } });
+    showToast(`صورتحساب الکترونیکی شماره ${no} به‌صورت پیش‌نویس ثبت شد`);
+    setForm({ invoiceId: '', kind: 'second', subject: 'main', date: todayStr(), note: '' });
+  };
+
+  /** ارسال به سامانه: صدور شماره مالیاتی پیش‌نویس و انتظار واکنش خریدار */
+  const send = (d: MoadianDoc) => {
+    const inv = invById.get(d.invoiceId);
+    const p = inv ? partnerById.get(inv.partnerId) : undefined;
+    const taxNo = draftTaxNo(p?.nationalId || '', t.jy, d.no);
+    setData({
+      moadian: data.moadian.map(x => (x.id === d.id
+        ? { ...x, status: 'pending' as MoadianStatus, taxNo, sentAt: todayStr() }
+        : x)),
+    });
+    showToast(`صورتحساب ${d.no} ارسال شد — شماره مالیاتی پیش‌نویس صادر شد`);
+  };
+
+  const respond = (d: MoadianDoc, status: MoadianStatus) => {
+    setData({ moadian: data.moadian.map(x => (x.id === d.id ? { ...x, status, buyerRespAt: todayStr() } : x)) });
+    showToast(`وضعیت کارپوشه: ${MOADIAN_LABELS.status[status]}`, status === 'rejected' ? 'bad' : 'ok');
+  };
+
+  const showJson = (d: MoadianDoc) => {
+    const inv = invById.get(d.invoiceId);
+    if (!inv) { showToast('فاکتور یافت نشد', 'bad'); return; }
+    const text = JSON.stringify(moadianJson(d, inv, partnerById.get(inv.partnerId), invoiceTotals(inv)), null, 2);
+    setJsonView({ doc: d, text });
+  };
+
+  const downloadJson = (d: MoadianDoc) => {
+    const inv = invById.get(d.invoiceId);
+    if (!inv) return;
+    downloadText(`moadian-${d.no}.json`, JSON.stringify(moadianJson(d, inv, partnerById.get(inv.partnerId), invoiceTotals(inv)), null, 2), 'application/json');
+    showToast('فایل JSON دانلود شد');
+  };
+
+  const del = (d: MoadianDoc) => {
+    if (!window.confirm(`صورتحساب الکترونیکی شماره ${d.no} حذف شود؟`)) return;
+    setData({ moadian: data.moadian.filter(x => x.id !== d.id) });
+    showToast('حذف شد');
+  };
+
+  /** روزهای باقی‌مانده تا پایان مهلت ۳۰ روزه واکنش خریدار */
+  const daysLeft = (d: MoadianDoc): number | null => {
+    if (d.status !== 'pending' || !d.sentAt) return null;
+    const p = parseJ(d.sentAt);
+    if (!p) return null;
+    const sent = jToG(p.jy, p.jm, p.jd);
+    const today = jToG(t.jy, t.jm, t.jd);
+    const diff = Math.round((today.getTime() - sent.getTime()) / 86400000);
+    return 30 - diff;
+  };
+
+  const list = data.moadian.slice().sort((a, b) => b.no - a.no);
+  const stats = {
+    draft: data.moadian.filter(d => d.status === 'draft').length,
+    pending: data.moadian.filter(d => d.status === 'pending').length,
+    accepted: data.moadian.filter(d => d.status === 'accepted').length,
+    rejected: data.moadian.filter(d => d.status === 'rejected').length,
+  };
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+      <div className="toolbar">
+        <span className="muted">
+          پیش‌نویس: {faNum(stats.draft)} — در انتظار خریدار: {faNum(stats.pending)} — تأییدشده: {faNum(stats.accepted)} — ردشده: {faNum(stats.rejected)}
+        </span>
+      </div>
+
+      <Panel icon="globe" title="صدور صورتحساب الکترونیکی (ماده ۱۷ قانون پایانه‌های فروشگاهی)">
+        <div className="form-row">
+          <div style={{ gridColumn: 'span 2' }}>
+            <Field label="فاکتور فروش">
+              <Select value={form.invoiceId} onChange={v => setForm({ ...form, invoiceId: v })}
+                options={sellInvoices.map(i => {
+                  const p = partnerById.get(i.partnerId);
+                  return { value: i.id, label: `فاکتور ${i.no} — ${p?.title || ''} — ${faNum(invoiceTotals(i).total)} ریال` };
+                })} />
+            </Field>
+          </div>
+          <Field label="نوع صورتحساب">
+            <Select value={form.kind} onChange={v => setForm({ ...form, kind: v as MoadianKind })} options={KIND_OPTIONS} />
+          </Field>
+          <Field label="موضوع">
+            <Select value={form.subject} onChange={v => setForm({ ...form, subject: v as MoadianSubject })} options={SUBJECT_OPTIONS} />
+          </Field>
+          <Field label="تاریخ"><DateInput value={form.date} onChange={v => setForm({ ...form, date: v })} /></Field>
+          <div style={{ gridColumn: 'span 2' }}>
+            <Field label="یادداشت (اختیاری)"><TextInput value={form.note} onChange={e => setForm({ ...form, note: e.target.value })} /></Field>
+          </div>
+        </div>
+        <div className="toolbar" style={{ marginTop: 10 }}>
+          <MetalButton icon="plus" variant="gold" onClick={issue}>ثبت پیش‌نویس صورتحساب</MetalButton>
+        </div>
+        <div className="hint-box" style={{ marginTop: 10 }}>
+          چرخه کارپوشه: پیش‌نویس ← ارسال به سامانه (شماره مالیاتی پیش‌نویس با الگوی ۷.۹ ماده ۹۶) ← خریدار ۳۰ روز فرصت واکنش دارد
+          (تأیید / رد)؛ پس از آن صورتحساب بدون واکنش، تأیید‌شده تلقی می‌شود. صورتحساب اصلاحی به صورت اصلی مرتبط می‌شود و ابطالی کل مبلغ را صفر می‌کند.
+          <br />در این نسخه اتصال واقعی به سرور سامانه مودیان شبیه‌سازی شده است؛ خروجی JSON طبق اسکیمای سامانه برای ارسال دستی آماده می‌شود.
+        </div>
+      </Panel>
+
+      <Panel icon="journal" title="صورتحساب‌های الکترونیکی">
+        <table className="table">
+          <thead>
+            <tr>
+              <th>شماره</th><th>فاکتور</th><th>نوع</th><th>موضوع</th><th>تاریخ</th><th>شماره مالیاتی</th><th>وضعیت کارپوشه</th><th>مهلت خریدار</th><th style={{ width: 230 }} />
+            </tr>
+          </thead>
+          <tbody>
+            {list.map(d => {
+              const inv = invById.get(d.invoiceId);
+              const dl = daysLeft(d);
+              return (
+                <tr key={d.id} className="row-hover">
+                  <td className="mono">{d.no}</td>
+                  <td>
+                    {inv ? (
+                      <MetalButton size="sm" onClick={() => openModule('sanad', 'سند دستی', { viewSanadId: inv.sanadId })}>
+                        فاکتور {inv.no}
+                      </MetalButton>
+                    ) : '—'}
+                  </td>
+                  <td>{d.kind === 'first' ? 'نوع اول' : d.kind === 'second' ? 'نوع دوم' : 'نوع سوم'}</td>
+                  <td>{MOADIAN_LABELS.subject[d.subject]}</td>
+                  <td className="mono">{d.date}</td>
+                  <td className="mono" style={{ fontSize: 10 }}>{d.taxNo ? faNumOpt(d.taxNo) : '—'}</td>
+                  <td><Badge kind={STATUS_KIND[d.status]}>{MOADIAN_LABELS.status[d.status]}</Badge></td>
+                  <td>
+                    {dl === null ? '—' : dl < 0
+                      ? <Badge kind="ok">پایان مهلت</Badge>
+                      : <Badge kind={dl <= 7 ? 'warn' : 'info'}>{faNum(dl)} روز باقی</Badge>}
+                  </td>
+                  <td>
+                    {d.status === 'draft' && <MetalButton size="sm" icon="send" variant="gold" onClick={() => send(d)}>ارسال</MetalButton>}
+                    {d.status === 'pending' && <MetalButton size="sm" icon="check" variant="green" onClick={() => respond(d, 'accepted')}>تأیید خریدار</MetalButton>}
+                    {d.status === 'pending' && <MetalButton size="sm" icon="x" variant="danger" onClick={() => respond(d, 'rejected')}>رد خریدار</MetalButton>}
+                    <MetalButton size="sm" icon="download" title="خروجی JSON" onClick={() => downloadJson(d)}>JSON</MetalButton>
+                    <MetalButton size="sm" icon="search" title="نمایش JSON" onClick={() => showJson(d)} />
+                    <MetalButton size="icon" icon="trash" variant="danger" title="حذف" onClick={() => del(d)} />
+                  </td>
+                </tr>
+              );
+            })}
+            {!list.length && <tr><td colSpan={9} className="muted">صورتحسابی ثبت نشده است — از فاکتورهای فروش شروع کنید</td></tr>}
+          </tbody>
+        </table>
+      </Panel>
+
+      {jsonView && (
+        <Modal title={`JSON صورتحساب شماره ${jsonView.doc.no} (اسکیمای سامانه مودیان)`} onClose={() => setJsonView(null)} wide>
+          <pre dir="ltr" style={{ textAlign: 'left', maxHeight: 420, overflow: 'auto', fontSize: 11.5, background: 'rgba(0,0,0,.35)', borderRadius: 10, padding: 12 }}>
+            {jsonView.text}
+          </pre>
+          <div className="toolbar" style={{ marginTop: 10 }}>
+            <MetalButton icon="download" variant="gold" onClick={() => downloadJson(jsonView.doc)}>دانلود فایل JSON</MetalButton>
+            <MetalButton icon="x" variant="dark" onClick={() => setJsonView(null)}>بستن</MetalButton>
+          </div>
+        </Modal>
+      )}
+    </div>
+  );
+}

@@ -1,0 +1,10 @@
+node_modules/
+.next/
+out/
+*.log
+*.tsbuildinfo
+.DS_Store
+bg-gen.log
+dev.log
+npm-install.log
+node_modules/
