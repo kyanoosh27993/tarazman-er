@@ -2,7 +2,9 @@
 
 import React, { useEffect, useMemo, useState } from 'react';
 import { useStore, currentPerms } from '@/lib/store';
-import { Sanad, SanadRow, SanadStatus, uid, newSanadNo, hasPerm, FloatAccount } from '@/lib/rules';
+import { Sanad, SanadRow, SanadStatus, uid, newSanadNo, hasPerm, FloatAccount,
+  newAatf, cmpSanadBook, freeSanadNos, sortSanads, canCreateSanadOnDate } from '@/lib/rules';
+import { printTablePdf } from '@/lib/export';
 import { faNum } from '@/lib/format';
 import { parseJ, fmtJDate, todayStr, longDate, cmpDate } from '@/lib/jalali';
 import { MetalButton, Panel, Field, TextInput, DateInput, Select, Badge, Modal } from '@/components/ui';
@@ -21,6 +23,7 @@ export default function SanadModule({ params }: { params?: any }) {
   const canDelete = hasPerm(me.perms, 'delete', 'sanad');
   const canDefine = hasPerm(me.perms, 'define', 'sanad');
   const canLock = hasPerm(me.perms, 'lock', 'sanad');
+  const canUnlock = hasPerm(me.perms, 'unlock', 'sanad'); // بند ۹ — بازگشت قطعی/قفل به پیش‌نویس
   const showFloats = settings.eightLevel && data.floatGroups.length > 0;
 
   const [editing, setEditing] = useState<Sanad | null>(null);
@@ -28,6 +31,9 @@ export default function SanadModule({ params }: { params?: any }) {
   const [head, setHead] = useState({ date: todayStr(), desc: '' });
   const [filter, setFilter] = useState('');
   const [viewSanad, setViewSanad] = useState<Sanad | null>(null);
+  const [sortDlg, setSortDlg] = useState<{ mode: 'date' | 'no'; value: string } | null>(null);
+
+  const gaps = useMemo(() => freeSanadNos(data.sanads), [data.sanads]);
 
   const leafAccounts = useMemo(() => data.accounts.filter(a => a.isLeaf), [data.accounts]);
   const accById = useMemo(() => new Map(data.accounts.map(a => [a.id, a])), [data.accounts]);
@@ -44,7 +50,7 @@ export default function SanadModule({ params }: { params?: any }) {
   }, [params?.viewSanadId]);
 
   const startNew = () => {
-    setEditing({ id: '', no: newSanadNo(data.sanads), date: todayStr(), desc: '', rows: [], status: 'draft', auto: false });
+    setEditing({ id: '', no: newSanadNo(data.sanads), date: todayStr(), desc: '', rows: [], status: 'draft', auto: false, aatf: newAatf(data.sanads) });
     setDrafts([
       { id: uid(), accountId: '', desc: '', bed: 0, bes: 0 },
       { id: uid(), accountId: '', desc: '', bed: 0, bes: 0 },
@@ -52,7 +58,7 @@ export default function SanadModule({ params }: { params?: any }) {
     setHead({ date: todayStr(), desc: '' });
   };
   const startEdit = (s: Sanad) => {
-    if (s.status === 'locked') { showToast('سند قفل شده است و قابل ویرایش نیست (LOCK_SANADS)', 'bad'); return; }
+    if (s.status !== 'draft') { showToast('فقط پیش‌نویس قابل ویرایش است — برای بازگشت سند قطعی/قفل به پیش‌نویس، دکمه «بازگشت به پیش‌نویس» را بزنید (بند ۹)', 'bad'); return; }
     if (s.auto) { showToast('سند خودکار قابل ویرایش نیست — مبدأ آن را ویرایش کنید', 'bad'); return; }
     if (!canUpdate) { showToast('پرمیشن ویرایش سند را ندارید', 'bad'); return; }
     setEditing(s);
@@ -82,16 +88,21 @@ export default function SanadModule({ params }: { params?: any }) {
     if (!canCreate && !editing?.id) { showToast('پرمیشن ایجاد سند را ندارید', 'bad'); return; }
     if (editing?.id && !canUpdate) { showToast('پرمیشن ویرایش سند را ندارید', 'bad'); return; }
     if (!validate()) return;
+    if (!editing?.id && !canCreateSanadOnDate(data.sanads, head.date)) {
+      showToast('این تاریخ داخل بازه مرتب‌شده اسناد است — سند جدید فقط از تاریخ آخرین سند قطعی به بعد ثبت می‌شود (بند ۵)', 'bad'); return;
+    }
     const rows: SanadRow[] = drafts.filter(r => (r.bed || r.bes) && r.accountId)
       .map(r => ({ id: r.id || uid(), accountId: r.accountId, desc: r.desc, bed: r.bed, bes: r.bes, float1Id: r.float1Id, float2Id: r.float2Id }));
     if (editing?.id) {
       setData({ sanads: data.sanads.map(s => s.id === editing.id ? { ...s, date: head.date, desc: head.desc, rows, status } : s) });
       showToast('سند ویرایش شد');
     } else {
-      const no = newSanadNo(data.sanads);
-      const s: Sanad = { id: uid(), no, date: head.date, desc: head.desc, rows, status, auto: false, createdBy: me.userId || undefined };
+      const proposed = newSanadNo(data.sanads);
+      const no = Number.isFinite(editing!.no) && editing!.no > 0 ? editing!.no : proposed;
+      if (data.sanads.some(s => s.no === no)) { showToast(`شماره سند ${faNum(no)} قبلاً استفاده شده — شماره دیگری انتخاب کنید یا از شماره‌های جاافتاده استفاده کنید`, 'bad'); return; }
+      const s: Sanad = { id: uid(), no, date: head.date, desc: head.desc, rows, status, auto: false, aatf: newAatf(data.sanads), createdBy: me.userId || undefined };
       setData({ sanads: [...data.sanads, s], counters: { ...data.counters, sanad: no + 1 } });
-      showToast(`سند شماره ${no} ثبت شد`);
+      showToast(`سند شماره ${faNum(no)} با عطف ${faNum(s.aatf)} ثبت شد`);
     }
     setEditing(null);
   };
@@ -107,19 +118,64 @@ export default function SanadModule({ params }: { params?: any }) {
     if (viewSanad?.id === s.id) setViewSanad({ ...s, status });
   };
 
+  const unsortSanad = (s: Sanad) => {
+    if (!canUnlock) { showToast('پرمیشن بازگشت سند را ندارید (unlock.sanad)', 'bad'); return; }
+    if (!window.confirm(`سند شماره ${faNum(s.no)} به پیش‌نویس بازگردد؟ بازه مرتب‌سازی به قبل از تاریخ این سند کوچک می‌شود (بند ۹).`)) return;
+    setData({ sanads: data.sanads.map(x => x.id === s.id ? { ...x, status: 'draft' as SanadStatus } : x) });
+    showToast('سند به پیش‌نویس بازگشت — بازه مرتب‌شده به قبل از تاریخ آن کوچک شد');
+    if (viewSanad?.id === s.id) setViewSanad({ ...s, status: 'draft' });
+  };
+
+  const runSort = () => {
+    if (!canDefine) { showToast('پرمیشن مرتب‌سازی اسناد را ندارید (define)', 'bad'); return; }
+    if (!sortDlg) return;
+    const v = sortDlg.value.trim();
+    if (!v) { showToast('مقدار بازه مرتب‌سازی را وارد کنید', 'bad'); return; }
+    if (sortDlg.mode === 'date' && !parseJ(v)) { showToast('تاریخ نامعتبر است (نمونه: ۱۴۰۵/۰۹/۲۴)', 'bad'); return; }
+    const range = sortDlg.mode === 'date' ? { untilDate: v } : { untilNo: parseInt(v, 10) };
+    if (sortDlg.mode === 'no' && (!Number.isFinite(range.untilNo) || range.untilNo! < 1)) { showToast('شماره نامعتبر است', 'bad'); return; }
+    if (!window.confirm('شماره‌گذاری مجدد اسناد پیش‌نویس این بازه بر اساس (تاریخ ثبت، عطف) انجام شود؟ اسناد مرتب‌شده قطعی می‌شوند و ویرایش/حذف آن‌ها تنها با بازگشت به پیش‌نویس ممکن است.')) return;
+    const res = sortSanads(data.sanads, range);
+    if (!res.count) { showToast('در این بازه سند پیش‌نویس برای مرتب‌سازی نیست', 'bad'); return; }
+    setData({ sanads: res.sanads });
+    showToast(`${faNum(res.count)} سند بر اساس (تاریخ، عطف) مرتب و قطعی شد — شماره‌های ثابت مانده‌ها حفظ شد`);
+    setSortDlg(null);
+  };
+
+  const printSanad = (s: Sanad) => {
+    const rows = s.rows.map(r => {
+      const a = accById.get(r.accountId);
+      const base = [a?.code || '', a?.title || '', r.desc];
+      if (showFloats) {
+        const f1 = floatById.get(r.float1Id || ''), f2 = floatById.get(r.float2Id || '');
+        base.push(f1 ? `${f1.code} — ${f1.title}` : '', f2 ? `${f2.code} — ${f2.title}` : '');
+      }
+      base.push(r.bed ? faNum(r.bed) : '', r.bes ? faNum(r.bes) : '');
+      return base;
+    });
+    const bed = s.rows.reduce((x, r) => x + r.bed, 0), bes = s.rows.reduce((x, r) => x + r.bes, 0);
+    rows.push(['', '', 'جمع', ...(showFloats ? ['', ''] : []), faNum(bed), faNum(bes)]);
+    const headers = ['کد حساب', 'عنوان حساب', 'شرح ردیف', ...(showFloats ? [data.floatGroups[0]?.title || '', data.floatGroups[1]?.title || ''] : []), 'بدهکار', 'بستانکار'];
+    printTablePdf(
+      s.status === 'draft' ? 'پیش‌نویس سند حسابداری' : 'سند حسابداری',
+      `شماره سند: ${faNum(s.no)} — شماره عطف: ${faNum(s.aatf)} — تاریخ: ${s.date} — وضعیت: ${STATUS_LABEL[s.status]}`,
+      headers, rows as any,
+    );
+  };
+
   const delSanad = (s: Sanad) => {
     if (s.auto) { showToast('سند خودکار — حذف آن فقط با حذف سند مبدأ امکان‌پذیر است', 'bad'); return; }
-    if (s.status === 'locked') { showToast('سند قفل شده است', 'bad'); return; }
+    if (s.status !== 'draft') { showToast('سند قطعی/قفل حذف نمی‌شود — ابتدا با پرمیشن unlock به پیش‌نویس بازگردانید (بند ۹)', 'bad'); return; }
     if (!canDelete) { showToast('پرمیشن حذف سند را ندارید', 'bad'); return; }
-    if (!window.confirm(`سند شماره ${s.no} حذف شود؟`)) return;
+    if (!window.confirm(`سند شماره ${faNum(s.no)} حذف شود؟ عطف ${faNum(s.aatf)} نیز با حذف سند حذف می‌شود.`)) return;
     setData({ sanads: data.sanads.filter(x => x.id !== s.id) });
     showToast('سند حذف شد');
   };
 
   const list = useMemo(() => {
     const f = filter.trim();
-    let arr = [...data.sanads].sort((a, b) => cmpDate(b.date, a.date) || b.no - a.no);
-    if (f) arr = arr.filter(s => s.desc.includes(f) || String(s.no).includes(f) || s.date.includes(f));
+    let arr = [...data.sanads].sort((a, b) => cmpSanadBook(b, a)); // جدیدترین ورود بالا — ترتیب (تاریخ، عطف)
+    if (f) arr = arr.filter(s => s.desc.includes(f) || String(s.no).includes(f) || s.date.includes(f) || String(s.aatf).includes(f));
     return arr;
   }, [data.sanads, filter]);
 
@@ -133,6 +189,7 @@ export default function SanadModule({ params }: { params?: any }) {
           actions={
             <div className="toolbar">
               <input className="input" style={{ width: 180 }} placeholder="جستجو..." value={filter} onChange={e => setFilter(e.target.value)} />
+              {canDefine && <MetalButton icon="sort" onClick={() => setSortDlg({ mode: 'date', value: '' })}>مرتب‌سازی اسناد</MetalButton>}
               {canCreate && <MetalButton icon="docplus" variant="gold" onClick={startNew}>سند جدید</MetalButton>}
             </div>
           }
@@ -140,38 +197,62 @@ export default function SanadModule({ params }: { params?: any }) {
           <div className="scroll-y" style={{ maxHeight: '56vh' }}>
             <table className="table">
               <thead>
-                <tr><th style={{ width: 60 }}>شماره</th><th style={{ width: 100 }}>تاریخ</th><th>شرح</th><th style={{ width: 130, textAlign: 'left' }}>جمع بدهکار</th><th style={{ width: 90 }}>وضعیت</th><th style={{ width: 130 }}>عملیات</th></tr>
+                <tr><th style={{ width: 60 }}>شماره</th><th style={{ width: 70 }}>عطف</th><th style={{ width: 100 }}>تاریخ</th><th>شرح</th><th style={{ width: 130, textAlign: 'left' }}>جمع بدهکار</th><th style={{ width: 90 }}>وضعیت</th><th style={{ width: 150 }}>عملیات</th></tr>
               </thead>
               <tbody>
                 {list.map(s => (
                   <tr key={s.id}>
                     <td className="mono">{s.no}</td>
+                    <td className="mono muted" title="شماره عطف — اختصاص سیستمی، غیرقابل تغییر">{s.aatf}</td>
                     <td className="mono">{s.date}</td>
                     <td>{s.desc} {s.auto && <Badge kind="info">خودکار — {s.ref}</Badge>}</td>
                     <td className="num">{faNum(s.rows.reduce((x, r) => x + r.bed, 0))}</td>
                     <td><Badge kind={STATUS_KIND[s.status]}>{STATUS_LABEL[s.status]}</Badge></td>
                     <td>
                       <div className="toolbar" style={{ gap: 5 }}>
-                        <MetalButton size="icon" icon="search" title="مشاهده" onClick={() => setViewSanad(s)} />
-                        {!s.auto && canUpdate && <MetalButton size="icon" icon="edit" title="ویرایش" disabled={s.status === 'locked'} onClick={() => startEdit(s)} />}
+                        <MetalButton size="icon" icon="search" title="مشاهده و چاپ" onClick={() => setViewSanad(s)} />
+                        {!s.auto && canUpdate && s.status === 'draft' && <MetalButton size="icon" icon="edit" title="ویرایش" onClick={() => startEdit(s)} />}
                         {s.status === 'draft' && canDefine && <MetalButton size="sm" variant="green" onClick={() => setStatus(s, 'final')}>قطعی</MetalButton>}
                         {s.status === 'final' && canLock && <MetalButton size="sm" icon="lock" title="قفل سند (LOCK_SANADS)" onClick={() => setStatus(s, 'locked')} />}
-                        {!s.auto && canDelete && <MetalButton size="icon" icon="trash" variant="danger" title="حذف" onClick={() => delSanad(s)} />}
+                        {s.status !== 'draft' && canUnlock && <MetalButton size="sm" icon="undo" title="بازگشت به پیش‌نویس (بند ۹ — پرمیشن unlock.sanad)" onClick={() => unsortSanad(s)}>بازگشت</MetalButton>}
+                        {!s.auto && s.status === 'draft' && canDelete && <MetalButton size="icon" icon="trash" variant="danger" title="حذف" onClick={() => delSanad(s)} />}
                       </div>
                     </td>
                   </tr>
                 ))}
-                {!list.length && <tr><td colSpan={6} className="muted">سندی یافت نشد</td></tr>}
+                {!list.length && <tr><td colSpan={7} className="muted">سندی یافت نشد</td></tr>}
               </tbody>
             </table>
           </div>
+          {gaps.length > 0 && <div className="hint-box">شماره‌های جاافتاده اسناد (بند ۸): {gaps.slice(0, 10).map(faNum).join('، ')}{gaps.length > 10 ? ` … (جمعاً ${faNum(gaps.length)} شماره)` : ''} — هنگام ثبت سند جدید می‌توانید از آن‌ها استفاده کنید.</div>}
           {settings.lockSanads && <div className="hint-box">افزونه LOCK_SANADS فعال است — اسناد خودکار پس از صدور، «قفل‌شده» ثبت می‌شوند و فقط با حذف مبدأ حذف می‌شوند.</div>}
         </Panel>
+
+        {sortDlg && (
+          <Modal title="مرتب‌سازی اسناد (بندهای ۵ و ۶)" onClose={() => setSortDlg(null)}>
+            <div className="muted" style={{ marginBottom: 10 }}>
+              اسناد پیش‌نویسِ بازه انتخابی، بر اساس کلید (تاریخ ثبت، شماره عطف) شماره‌گذاری مجدد می‌شوند؛ شماره اسناد قطعی/قفل ثابت می‌ماند و شماره‌گذاری مجدد فقط در شماره‌های آزاد انجام می‌شود. اسناد مرتب‌شده قطعی می‌شوند.
+            </div>
+            <div className="form-row">
+              <Field label="نوع بازه">
+                <Select value={sortDlg.mode} onChange={v => setSortDlg({ ...sortDlg, mode: v as 'date' | 'no' })}
+                  options={[{ value: 'date', label: 'تا تاریخ ثبت' }, { value: 'no', label: 'تا شماره سند' }]} />
+              </Field>
+              <Field label={sortDlg.mode === 'date' ? 'تاریخ (نمونه: ۱۴۰۵/۰۹/۲۴)' : 'شماره سند'}>
+                <TextInput value={sortDlg.value} onChange={e => setSortDlg({ ...sortDlg, value: e.target.value })} />
+              </Field>
+            </div>
+            <div className="toolbar" style={{ marginTop: 12 }}>
+              <MetalButton variant="green" icon="check" onClick={runSort}>اجرای مرتب‌سازی</MetalButton>
+              <MetalButton variant="dark" icon="x" onClick={() => setSortDlg(null)}>انصراف</MetalButton>
+            </div>
+          </Modal>
+        )}
 
         {viewSanad && (
           <Modal title={`سند شماره ${viewSanad.no}`} onClose={() => setViewSanad(null)} wide>
             <div className="muted" style={{ marginBottom: 8 }}>
-              {longDate(parseJ(viewSanad.date)!)} — {STATUS_LABEL[viewSanad.status]} {viewSanad.auto ? '— سند خودکار از ' + (viewSanad.ref || '') : ''}
+              {longDate(parseJ(viewSanad.date)!)} — عطف: {viewSanad.aatf} — {STATUS_LABEL[viewSanad.status]} {viewSanad.auto ? '— سند خودکار از ' + (viewSanad.ref || '') : ''}
             </div>
             <table className="table">
               <thead>
@@ -209,8 +290,10 @@ export default function SanadModule({ params }: { params?: any }) {
               </tfoot>
             </table>
             <div className="toolbar" style={{ marginTop: 12 }}>
+              <MetalButton icon="print" onClick={() => printSanad(viewSanad)}>{viewSanad.status === 'draft' ? 'چاپ با سربرگ پیش‌نویس' : 'چاپ سند'}</MetalButton>
               {viewSanad.status === 'draft' && <MetalButton variant="green" icon="check" onClick={() => setStatus(viewSanad, 'final')}>ثبت قطعی</MetalButton>}
               {viewSanad.status === 'final' && <MetalButton variant="dark" icon="lock" onClick={() => setStatus(viewSanad, 'locked')}>قفل سند</MetalButton>}
+              {viewSanad.status !== 'draft' && canUnlock && <MetalButton icon="undo" onClick={() => unsortSanad(viewSanad)}>بازگشت به پیش‌نویس</MetalButton>}
             </div>
           </Modal>
         )}
@@ -222,8 +305,12 @@ export default function SanadModule({ params }: { params?: any }) {
   return (
     <Panel icon="docplus" title={`سند حسابداری — شماره ${editing.no}`}>
       <div className="form-row">
-        <Field label="شماره سند">
-          <TextInput className="input mono" value={String(editing.no)} disabled style={{ background: 'rgba(255,255,255,.04)' }} />
+        <Field label="شماره سند (پیشنهاد برنامه — قابل تغییر)">
+          <TextInput className="input mono" value={String(editing.no)} disabled={!!editing.id}
+            onChange={e => { const v = parseInt(e.target.value.replace(/[۰-۹]/g, d => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(d))), 10); setEditing({ ...editing, no: Number.isFinite(v) ? v : 0 }); }} />
+        </Field>
+        <Field label="شماره عطف (اختصاص سیستمی — غیرقابل تغییر)">
+          <TextInput className="input mono" value={String(editing.aatf)} disabled style={{ background: 'rgba(255,255,255,.04)' }} />
         </Field>
         <Field label="تاریخ سند">
           <DateInput value={head.date} onChange={v => setHead({ ...head, date: v })} />
@@ -234,6 +321,9 @@ export default function SanadModule({ params }: { params?: any }) {
           </Field>
         </div>
       </div>
+      {!editing.id && gaps.length > 0 && (
+        <div className="hint-box">پیشنهاد (بند ۸): می‌توانید به‌جای شماره پیشنهادی، یکی از شماره‌های جاافتاده را وارد کنید: {gaps.slice(0, 8).map(faNum).join('، ')}{gaps.length > 8 ? ' …' : ''}</div>
+      )}
 
       <table className="table">
         <thead>
@@ -304,7 +394,7 @@ export default function SanadModule({ params }: { params?: any }) {
         <MetalButton icon="plus" onClick={() => setDrafts(ds => [...ds, { id: uid(), accountId: '', desc: '', bed: 0, bes: 0 }])}>افزودن ردیف</MetalButton>
         <div className="spacer" />
         <MetalButton icon="save" variant="green" onClick={() => save('final')}>ذخیره و ثبت قطعی</MetalButton>
-        <MetalButton icon="save" onClick={() => save('draft')}>ذخیره پیش‌نویس</MetalButton>
+        <MetalButton icon="save" onClick={() => save('draft')}>ثبت (پیش‌نویس)</MetalButton>
         <MetalButton icon="x" variant="dark" onClick={() => setEditing(null)}>انصراف</MetalButton>
       </div>
       {showFloats && (

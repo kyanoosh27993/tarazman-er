@@ -8,6 +8,7 @@ import {
   FloatGroup, FloatAccount, Verifier, Role, User, CompanyInfo,
   Warehouse, WareMove, CurrencyRate, SmsCfg,
   uid, newSanadNo, sanadFromDraft, RowDraft, AccMap, DEFAULT_CODES, findAccByCode,
+  newAatf, ensureAatf,
 } from './rules';
 import { todayStr, todayJ, fmtJ } from './jalali';
 
@@ -196,7 +197,7 @@ export function seedData(): Data {
     sanadFromDraft(1, d1, 'سند افتتاحیه — سرمایه اولیه', [
       { accountId: bank.id, desc: 'ورود سرمایه به بانک', bed: 5_000_000_000 },
       { accountId: capital.id, desc: 'سرمایه ثبت شده', bes: 5_000_000_000 },
-    ], false),
+    ], false, undefined, { aatf: 1 }),
   ];
   /* فاز ۳: تفصیلی دوگانه، نقش‌ها، کاربران، شرکت، تأییدکنندگان خروجی */
   const floatGroups: FloatGroup[] = [
@@ -279,6 +280,7 @@ function fillMissing(d: Partial<Data> | undefined): Data {
     smsCfg: { ...base.smsCfg, ...(d.smsCfg || {}) },
   } as Data;
   out.accounts = ensureDefaultAccounts(out.accounts);
+  out.sanads = ensureAatf(out.sanads || []); // مهاجرت شماره عطف (موج ۲ — بند ۴)
   return out;
 }
 
@@ -425,7 +427,7 @@ export function accMap(accounts: Account[]): AccMap {
 
 export function addSanadAuto(data: Data, drafts: RowDraft[], date: string, desc: string, ref: string, opts?: { locked?: boolean; createdBy?: string }): { sanads: Sanad[]; counters: Data['counters']; sanad: Sanad } {
   const no = newSanadNo(data.sanads);
-  const s = sanadFromDraft(no, date, desc, drafts, true, ref, opts);
+  const s = sanadFromDraft(no, date, desc, drafts, true, ref, { ...opts, aatf: newAatf(data.sanads) });
   return { sanads: [...data.sanads, s], counters: { ...data.counters, sanad: no + 1 }, sanad: s };
 }
 

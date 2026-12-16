@@ -3,7 +3,7 @@
 import React from 'react';
 import { useStore } from '@/lib/store';
 import { accMap } from '@/lib/store';
-import { accountBalance, invoiceTotals } from '@/lib/rules';
+import { accountBalance, invoiceTotals, freeSanadNos, sortedUntilDate, cmpSanadBook } from '@/lib/rules';
 import { faNum } from '@/lib/format';
 import { lastMonths, parseJ, todayJ, MONTHS } from '@/lib/jalali';
 import { MetalButton, Panel, StatCard2 } from '@/components/ui';
@@ -32,7 +32,10 @@ export default function Dashboard() {
   });
   const maxV = Math.max(...series.map(s => Math.max(s.sell, s.buy)), 1);
 
-  const recent = [...data.sanads].sort((a, b) => b.no - a.no).slice(0, 6);
+  const recent = [...data.sanads].sort((a, b) => cmpSanadBook(b, a)).slice(0, 6); // ترتیب (تاریخ، عطف) — بند ۶
+
+  const gaps = freeSanadNos(data.sanads);
+  const sortedUntil = sortedUntilDate(data.sanads);
 
   const checksFlow = data.checks.filter(c => c.status === 'flow');
   const checksSum = checksFlow.reduce((s, c) => s + c.amount, 0);
@@ -87,12 +90,13 @@ export default function Dashboard() {
       <Panel icon="journal" title="آخرین اسناد حسابداری">
         <table className="table">
           <thead>
-            <tr><th>شماره</th><th>تاریخ</th><th>شرح</th><th style={{ textAlign: 'left' }}>جمع بدهکار</th><th>وضعیت</th></tr>
+            <tr><th>شماره</th><th>عطف</th><th>تاریخ</th><th>شرح</th><th style={{ textAlign: 'left' }}>جمع بدهکار</th><th>وضعیت</th></tr>
           </thead>
           <tbody>
             {recent.map(s => (
               <tr key={s.id}>
                 <td className="mono">{s.no}</td>
+                <td className="mono muted">{s.aatf}</td>
                 <td className="mono">{s.date}</td>
                 <td>{s.desc}</td>
                 <td className="num">{faNum(s.rows.reduce((x, r) => x + r.bed, 0))}</td>
@@ -104,10 +108,21 @@ export default function Dashboard() {
                 </td>
               </tr>
             ))}
-            {!recent.length && <tr><td colSpan={5} className="muted">سندی ثبت نشده است</td></tr>}
+            {!recent.length && <tr><td colSpan={6} className="muted">سندی ثبت نشده است</td></tr>}
           </tbody>
         </table>
       </Panel>
+
+      {gaps.length > 0 && (
+        <Panel icon="warn" title="سلامت شماره‌گذاری اسناد — شماره‌های جاافتاده (بند ۸)">
+          <div className="hint-box" style={{ marginTop: 0 }}>
+            شماره‌های جاافتاده ({faNum(gaps.length)} شماره): <b className="mono">{gaps.slice(0, 15).map(faNum).join('، ')}{gaps.length > 15 ? ' …' : ''}</b>
+            {sortedUntil && <> — بازه مرتب‌شده اسناد تا تاریخ <b className="mono">{sortedUntil}</b> بسته است؛ ثبت سند جدید از این تاریخ به بعد مجاز است (بند ۵).</>
+            }
+            {' '}هنگام ثبت سند جدید می‌توانید یکی از این شماره‌ها را جایگزین شماره پیشنهادی کنید.
+          </div>
+        </Panel>
+      )}
     </div>
   );
 }

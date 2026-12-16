@@ -2,7 +2,7 @@
 
 import React, { useMemo, useState } from 'react';
 import { useStore } from '@/lib/store';
-import { trialBalance } from '@/lib/rules';
+import { trialBalance, cmpSanadBook } from '@/lib/rules';
 import { downloadCsv, printTablePdf } from '@/lib/export';
 import { faNum } from '@/lib/format';
 import { parseJ, fmtJDate, cmpDate, todayJ } from '@/lib/jalali';
@@ -44,7 +44,7 @@ export default function Reports({ params }: { params?: any }) {
     return [...agg.values()].sort((a, b) => b.bed - a.bed);
   }, [data.sanads, onlyFinal, floatById]);
 
-  const sortedSanads = useMemo(() => [...data.sanads].sort((a, b) => cmpDate(a.date, b.date) || a.no - b.no), [data.sanads]);
+  const sortedSanads = useMemo(() => [...data.sanads].sort(cmpSanadBook), [data.sanads]); // کلید مرتب‌سازی کتاب: (تاریخ ثبت، عطف) — بند ۶
 
   const tb = useMemo(() => trialBalance(data.sanads, data.accounts, parseInt(level) as any, onlyFinal), [data.sanads, data.accounts, level, onlyFinal]);
   const tbTotals = tb.reduce((s, r) => ({ bed: s.bed + r.bed, bes: s.bes + r.bes, balBed: s.balBed + r.balBed, balBes: s.balBes + r.balBes }), { bed: 0, bes: 0, balBed: 0, balBes: 0 });

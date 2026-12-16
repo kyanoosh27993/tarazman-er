@@ -1,4 +1,4 @@
-import { todayStr, todayJ, parseJ, fmtJ, fmtJDate, gToJ, jToG, monthLength, MONTHS, JDate } from './jalali';
+import { todayStr, todayJ, parseJ, fmtJ, fmtJDate, gToJ, jToG, monthLength, MONTHS, JDate, cmpDate } from './jalali';
 import { faNum } from './format';
 
 /* ============================================================
@@ -81,6 +81,9 @@ export type SanadStatus = 'draft' | 'final' | 'locked';
 export type Sanad = {
   id: string; no: number; date: string; desc: string;
   rows: SanadRow[]; status: SanadStatus; auto: boolean; ref?: string;
+  /** شماره عطف — اختصاص سیستمی با صدور سند؛ کاربر اجازه تغییر ندارد؛ با حذف سند حذف می‌شود؛
+   *  مبنای ترتیب اسناد در دفتر روزنامه (بعد از تاریخ ثبت) — مأخذ: docs/CORRECTIONS-PLAN-01.md §۱-۲ */
+  aatf: number;
   createdBy?: string; // صادرکننده سند (برای پرمیشن‌های Own)
 };
 
@@ -156,13 +159,86 @@ export function newSanadNo(sanads: Sanad[]): number {
   return sanads.reduce((m, s) => Math.max(m, s.no), 0) + 1;
 }
 
+/* ---------------- موتور شماره عطف و چرخه سند (موج ۲ — بندهای ۴ تا ۹) ----------------
+   مأخذ: docs/CORRECTIONS-PLAN-01.md §۱-۲ (الگوی سپیدار) و §بخش ۲
+   - عطف: سیستمی، غیرقابل تغییر، حذف با سند، مبنای ترتیب در (تاریخ، عطف)
+   - مرتب‌سازی: شماره‌گذاری مجدد فقط اسناد پیش‌نویس، فقط در شماره‌های آزاد؛
+     اسناد قطعی/قفل نقطه ثابت هستند و شماره‌شان نمی‌ماند
+   - بازه مرتب‌شده: ثبت سند با تاریخ قبل از آخرین سند قطعی ممنوع است
+     (ترتیب دفتر حفظ می‌ماند)؛ باز شدن با پرمیشن unlock.sanad */
+
+/** عطف بعدی — اختصاص سیستمی (بند ۴ و ۷) */
+export function newAatf(sanads: Sanad[]): number {
+  return sanads.reduce((m, s) => Math.max(m, s.aatf || 0), 0) + 1;
+}
+
+/** مقایسه ترتیب کتاب اسناد: اول تاریخ ثبت، بعد عطف (بند ۶) */
+export function cmpSanadBook(a: Sanad, b: Sanad): number {
+  return cmpDate(a.date, b.date) || (a.aatf || 0) - (b.aatf || 0);
+}
+
+/** مهاجرت: عطف نداشتن اسناد نسخه‌های قبل — تخصیص قطعی بر اساس (تاریخ، شماره) */
+export function ensureAatf(sanads: Sanad[]): Sanad[] {
+  if (!sanads.some(s => !s.aatf)) return sanads;
+  let k = 0;
+  const ordered = [...sanads].map((s, i) => ({ s, i }))
+    .sort((x, y) => cmpDate(x.s.date, y.s.date) || x.s.no - y.s.no || x.i - y.i);
+  const aatfById = new Map<string, number>();
+  for (const { s } of ordered) aatfById.set(s.id, ++k);
+  return sanads.map(s => ({ ...s, aatf: s.aatf || aatfById.get(s.id) || 0 }));
+}
+
+/** شماره‌های جاافتاده از ۱ تا بزرگ‌ترین شماره (بند ۸) */
+export function freeSanadNos(sanads: Sanad[]): number[] {
+  const used = new Set(sanads.map(s => s.no));
+  const max = sanads.reduce((m, s) => Math.max(m, s.no), 0);
+  const out: number[] = [];
+  for (let n = 1; n <= max; n++) if (!used.has(n)) out.push(n);
+  return out;
+}
+
+/** آخرین تاریخِ اسناد قطعی/قفل = انتهای بازه مرتب‌شده (زنده از داده محاسبه می‌شود تا هیچ ناهماهنگی حالت رخ ندهد) */
+export function sortedUntilDate(sanads: Sanad[]): string | null {
+  let last: string | null = null;
+  for (const s of sanads) {
+    if (s.status === 'draft') continue;
+    if (!last || cmpDate(s.date, last) > 0) last = s.date;
+  }
+  return last;
+}
+
+/** آیا ثبت سند با این تاریخ مجاز است؟ (بند ۵ — هیچ سند جدیدی داخل بازه مرتب‌شده قرار نمی‌گیرد) */
+export function canCreateSanadOnDate(sanads: Sanad[], date: string): boolean {
+  const last = sortedUntilDate(sanads);
+  if (!last) return true;
+  return cmpDate(date, last) >= 0;
+}
+
+/** عملیات مرتب‌سازی (بند ۵ و ۶): تا تاریخ X یا تا شماره Y —
+ *  اسناد پیش‌نویسِ بازه بر اساس (تاریخ، عطف) در «شماره‌های آزاد» شماره‌گذاری مجدد و قطعی می‌شوند؛
+ *  اسناد قطعی/قفل نقطه ثابت‌اند و شماره‌شان حفظ می‌شود */
+export function sortSanads(sanads: Sanad[], range: { untilDate?: string; untilNo?: number }): { sanads: Sanad[]; count: number } {
+  const inRange = sanads.filter(s => range.untilDate ? cmpDate(s.date, range.untilDate) <= 0 : (range.untilNo !== undefined && s.no <= range.untilNo));
+  const toSort = inRange.filter(s => s.status === 'draft').sort(cmpSanadBook);
+  if (!toSort.length) return { sanads, count: 0 };
+  // شماره‌های اشغال‌شده توسط همه اسنادِ غیر از پیش‌نویس‌های بازه (کل کتاب)
+  const toSortIds = new Set(toSort.map(s => s.id));
+  const occupied = new Set(sanads.filter(s => !toSortIds.has(s.id)).map(s => s.no));
+  let n = 0;
+  const nextFree = () => { do { n++; } while (occupied.has(n)); occupied.add(n); return n; };
+  const noMap = new Map<string, number>();
+  for (const s of toSort) noMap.set(s.id, nextFree());
+  const out = sanads.map(s => toSortIds.has(s.id) ? { ...s, no: noMap.get(s.id)!, status: 'final' as SanadStatus } : s);
+  return { sanads: out, count: toSort.length };
+}
+
 export type RowDraft = { accountId: string; desc: string; bed?: number; bes?: number; float1Id?: string; float2Id?: string };
 
-export function sanadFromDraft(no: number, date: string, desc: string, drafts: RowDraft[], auto: boolean, ref?: string, opts?: { locked?: boolean; createdBy?: string }): Sanad {
+export function sanadFromDraft(no: number, date: string, desc: string, drafts: RowDraft[], auto: boolean, ref?: string, opts?: { locked?: boolean; createdBy?: string; aatf?: number }): Sanad {
   return {
     id: uid(), no, date, desc,
     rows: drafts.filter(d => d.bed || d.bes).map(d => ({ id: uid(), accountId: d.accountId, desc: d.desc, bed: d.bed || 0, bes: d.bes || 0, float1Id: d.float1Id, float2Id: d.float2Id })),
-    status: opts?.locked ? 'locked' : 'final', auto, ref, createdBy: opts?.createdBy,
+    status: opts?.locked ? 'locked' : 'final', auto, ref, aatf: opts?.aatf ?? 0, createdBy: opts?.createdBy,
   };
 }
 
@@ -650,7 +726,7 @@ export function verifiersOf(verifiers: Verifier[], form: VerifierForm): Verifier
 
 /* ---------------- نقش‌ها و پرمیشن‌ها ---------------- */
 
-export type PermAction = 'get' | 'create' | 'update' | 'delete' | 'define' | 'lock' | 'verify' | 'convert';
+export type PermAction = 'get' | 'create' | 'update' | 'delete' | 'define' | 'lock' | 'verify' | 'convert' | 'unlock';
 
 export type Role = { id: string; title: string; perms: string[] };
 export type User = { id: string; username: string; fullName: string; roleId: string; active: boolean };
