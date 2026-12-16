@@ -1,0 +1,10 @@
+/**
+ * ترازمان_ERP — پل امن preload (بند ۱۳)
+ * فقط توابع مشخص و محدود به renderer داده می‌شود؛ contextIsolation حفظ می‌شود.
+ */
+const { contextBridge, ipcRenderer } = require('electron');
+
+contextBridge.exposeInMainWorld('tarazmanPDF', {
+  /** ذخیره PDF: main پنجره مخفی را رندر، printToPDF و با دیالوگ ویندوز محل ذخیره را می‌پرسد */
+  save: (payload) => ipcRenderer.invoke('pdf:save', payload),
+});

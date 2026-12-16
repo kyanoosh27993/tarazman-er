@@ -3,7 +3,7 @@
  * اجرای کاملاً مستقل و آفلاین: محتوای export ایستا (پوشه out/) از طریق
  * پروتکل داخلی app:// سرو می‌شود تا localStorage و مسیرهای مطلق Next کار کنند.
  */
-const { app, BrowserWindow, protocol, net, shell, Menu } = require('electron');
+const { app, BrowserWindow, protocol, net, shell, Menu, ipcMain, dialog } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const { pathToFileURL } = require('url');
@@ -30,6 +30,7 @@ function createWindow() {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
+      preload: path.join(__dirname, 'preload.cjs'),
     },
   });
 
@@ -43,6 +44,40 @@ function createWindow() {
     return { action: 'deny' };
   });
 }
+
+/**
+ * بند ۱۳ — ذخیره PDF با انتخاب محل ذخیره
+ * renderer با پل preload امن (window.tarazmanPDF.save) HTML چاپی را می‌فرستد؛
+ * اینجا در پنجره مخفی رندر و با printToPDF تبدیل و با دیالوگ ویندوز ذخیره می‌شود.
+ */
+ipcMain.handle('pdf:save', async (_e, payload) => {
+  let pw = null;
+  let tmpFile = null;
+  try {
+    const html = String(payload?.html || '');
+    const filename = String(payload?.filename || 'گزارش');
+    if (!html) return { ok: false, error: 'محتوای چاپ خالی است' };
+    tmpFile = path.join(app.getPath('temp'), `tarazman-print-${Date.now()}.html`);
+    fs.writeFileSync(tmpFile, html, 'utf8');
+    pw = new BrowserWindow({ show: false, webPreferences: { sandbox: true, contextIsolation: true } });
+    await pw.loadFile(tmpFile);
+    const pdf = await pw.webContents.printToPDF({ printBackground: true, pageSize: 'A4', margins: { marginType: 'default' } });
+    const parent = BrowserWindow.getFocusedWindow() || win;
+    const res = await dialog.showSaveDialog(parent, {
+      title: 'ذخیره PDF — بند ۱۳',
+      defaultPath: path.join(app.getPath('documents'), `${filename}.pdf`),
+      filters: [{ name: 'PDF', extensions: ['pdf'] }],
+    });
+    if (res.canceled || !res.filePath) return { ok: false, canceled: true };
+    fs.writeFileSync(res.filePath, pdf);
+    return { ok: true, path: res.filePath };
+  } catch (err) {
+    return { ok: false, error: String(err && err.message || err) };
+  } finally {
+    if (pw) { try { pw.destroy(); } catch {} }
+    if (tmpFile) { try { fs.unlinkSync(tmpFile); } catch {} }
+  }
+});
 
 app.whenReady().then(() => {
   // سرو فایل‌های export ایستا از پوشه out/

@@ -9,7 +9,8 @@
 import React, { useMemo, useState } from 'react';
 import { useStore } from '@/lib/store';
 import { trialBalance, cmpSanadBook, Sanad, SanadRow, FloatAccount } from '@/lib/rules';
-import { downloadCsv, printTablePdf } from '@/lib/export';
+import { downloadCsv } from '@/lib/export';
+import { saveTablePdf } from '@/lib/pdf';
 import { faNum } from '@/lib/format';
 import { cmpDate, todayJ } from '@/lib/jalali';
 import { MetalButton, Panel, Select, Badge, Modal } from '@/components/ui';
@@ -19,6 +20,7 @@ import Icon from '@/components/Icon';
 const TABS = [
   { id: 'trial', label: 'تراز آزمایشی', icon: 'scale' },
   { id: 'journal', label: 'دفتر روزنامه', icon: 'journal' },
+  { id: 'monthly', label: 'روزنامه تجمیعی ماهانه', icon: 'calendar' },
   { id: 'ledger', label: 'گردش حساب', icon: 'tree' },
   { id: 'float', label: 'تراز تفصیلی دوگانه', icon: 'layers' },
 ];
@@ -62,6 +64,8 @@ export default function Reports({ params }: { params?: any }) {
   const [ledgerAcc, setLedgerAcc] = useState(params?.accId || '');
   /* جزئیات بعد شناور (drill-down تفصیلی دوگانه) */
   const [floatDetail, setFloatDetail] = useState<{ dim: 1 | 2; fid: string } | null>(null);
+  /* بند ۱۲ — ماه انتخابی روزنامه تجمیعی ('all' = خلاصه همه ماه‌ها) */
+  const [monthlyMonth, setMonthlyMonth] = useState<string>('latest');
 
   const accById = useMemo(() => new Map(data.accounts.map(a => [a.id, a])), [data.accounts]);
   const floatById = useMemo(() => new Map(data.floats.map((f: FloatAccount) => [f.id, f])), [data.floats]);
@@ -69,6 +73,52 @@ export default function Reports({ params }: { params?: any }) {
 
   const rangedSanads = useMemo(() => data.sanads.filter(s => passRange(s, rng)), [data.sanads, rng]);
   const sortedSanads = useMemo(() => [...rangedSanads].sort(cmpSanadBook), [rangedSanads]); // کلید کتاب: (تاریخ ثبت، عطف) — بند ۶
+
+  /* بند ۱۲ — روزنامه تجمیعی ماهانه: ردیف‌های همه اسناد هر ماه بر اساس حساب تجمیع می‌شوند
+     (یک ردیف به‌ازای هر حساب با جمع بدهکار/بستانکار ماه + تعداد اسناد مبدأ) — مبنای تحریر دفاتر قانونی */
+  const monthlyMonths = useMemo(() => {
+    const set = new Set(rangedSanads.map(s => s.date.slice(0, 7)));
+    return [...set].sort();
+  }, [rangedSanads]);
+
+  const monthlyRows = useMemo(() => {
+    if (monthlyMonths.length === 0) return [];
+    if (monthlyMonth === 'all') {
+      /* خلاصه ماهانه — یک ردیف به‌ازای هر ماه */
+      const agg = new Map<string, { month: string; sanadIds: Set<string>; bed: number; bes: number }>();
+      for (const s of rangedSanads) {
+        const m = s.date.slice(0, 7);
+        const cur = agg.get(m) || { month: m, sanadIds: new Set<string>(), bed: 0, bes: 0 };
+        cur.sanadIds.add(s.id); cur.bed += s.rows.reduce((x, r) => x + r.bed, 0); cur.bes += s.rows.reduce((x, r) => x + r.bes, 0);
+        agg.set(m, cur);
+      }
+      return [...agg.values()].map(v => ({
+        key: 'm:' + v.month, month: v.month, accId: '', n: v.sanadIds.size, acc: '— همه حساب‌های ماه —',
+        bed: v.bed, bes: v.bes, balBed: 0, balBes: 0,
+      })).sort((a, b) => a.month.localeCompare(b.month));
+    }
+    const month = monthlyMonth === 'latest' ? monthlyMonths[monthlyMonths.length - 1] : monthlyMonth;
+    /* تجمیع حساب‌های ماه انتخابی */
+    const agg = new Map<string, { accId: string; sanadIds: Set<string>; bed: number; bes: number }>();
+    for (const s of rangedSanads) {
+      if (s.date.slice(0, 7) !== month) continue;
+      for (const r of s.rows) {
+        const cur = agg.get(r.accountId) || { accId: r.accountId, sanadIds: new Set<string>(), bed: 0, bes: 0 };
+        cur.sanadIds.add(s.id); cur.bed += r.bed; cur.bes += r.bes;
+        agg.set(r.accountId, cur);
+      }
+    }
+    return [...agg.values()].map(v => {
+      const a = accById.get(v.accId);
+      const bal = v.bed - v.bes;
+      return {
+        key: 'a:' + v.accId, month, accId: v.accId, acc: a ? `${a.code} — ${a.title}` : '؟',
+        n: v.sanadIds.size, bed: v.bed, bes: v.bes, balBed: bal > 0 ? bal : 0, balBes: bal < 0 ? -bal : 0,
+      };
+    }).sort((a, b) => a.acc.localeCompare(b.acc, 'fa'));
+  }, [rangedSanads, monthlyMonth, monthlyMonths, accById]);
+
+  const monthlyTotals = monthlyRows.reduce((s, r) => ({ bed: s.bed + r.bed, bes: s.bes + r.bes }), { bed: 0, bes: 0 });
 
   const openSanad = (sanadId: string, no: number) => openModule('sanad', `سند شماره ${no}`, { viewSanadId: sanadId });
 
@@ -157,6 +207,23 @@ export default function Reports({ params }: { params?: any }) {
     return { key: r.id, sanadId: s.id, no: s.no, aatf: s.aatf, date: s.date, acc: a ? `${a.code} — ${a.title}` : '؟', desc: r.desc, bed: r.bed, bes: r.bes, status: s.status };
   })), [sortedSanads, accById]);
 
+  /* ستون‌های روزنامه تجمیعی ماهانه (بند ۱۲) — دو حالت: تجمیع حساب ماه / خلاصه همه ماه‌ها */
+  const monthlyAccCols: DataCol<(typeof monthlyRows)[number]>[] = [
+    { key: 'acc', label: 'حساب' },
+    { key: 'n', label: 'تعداد اسناد مبدأ', kind: 'num', width: 130 },
+    { key: 'bed', label: 'گردش بدهکار ماه', kind: 'money', total: true },
+    { key: 'bes', label: 'گردش بستانکار ماه', kind: 'money', total: true },
+    { key: 'balBed', label: 'مانده بدهکار', kind: 'money', total: true },
+    { key: 'balBes', label: 'مانده بستانکار', kind: 'money', total: true },
+  ];
+  const monthlySumCols: DataCol<(typeof monthlyRows)[number]>[] = [
+    { key: 'month', label: 'ماه', kind: 'text', width: 110 },
+    { key: 'n', label: 'تعداد اسناد', kind: 'num', width: 110 },
+    { key: 'acc', label: 'دامنه' },
+    { key: 'bed', label: 'گردش بدهکار', kind: 'money', total: true },
+    { key: 'bes', label: 'گردش بستانکار', kind: 'money', total: true },
+  ];
+
   const ledgerCols: DataCol<(typeof ledgerRows)[number]>[] = [
     { key: 'date', label: 'تاریخ', kind: 'text', width: 92 },
     { key: 'no', label: 'سند', kind: 'num', width: 58 },
@@ -194,22 +261,40 @@ export default function Reports({ params }: { params?: any }) {
 
   const trialRowsX = () => tb.map(r => [r.code, r.title, r.bed, r.bes, r.balBed, r.balBes]);
   const journalRowsX = () => journalRows.map(r => [r.date, r.no, r.acc, r.desc, r.bed || '', r.bes || '']);
+  const monthlyRowsX = () => monthlyRows.map(r => [r.month, r.acc, r.n, r.bed, r.bes]);
   const ledgerRowsX = () => ledgerRows.map(r => [r.date, r.no, r.desc, r.bed, r.bes, r.bal]);
   const floatRowsX = () => floatRows.map(r => [r.fcode, r.ftitle, r.fgroup, r.bed, r.bes, r.bed - r.bes]);
 
   const expExcel = () => {
     if (tab === 'trial') downloadCsv(`تراز-آزمایشی-${todayFa}`, ['کد', 'عنوان حساب', 'گردش بدهکار', 'گردش بستانکار', 'مانده بدهکار', 'مانده بستانکار'], trialRowsX());
     else if (tab === 'journal') downloadCsv(`دفتر-روزنامه-${todayFa}`, ['تاریخ', 'سند', 'حساب', 'شرح', 'بدهکار', 'بستانکار'], journalRowsX());
+    else if (tab === 'monthly') downloadCsv(`روزنامه-تجمیعی-${monthlyLabel()}-${todayFa}`, ['ماه', 'حساب', 'تعداد اسناد مبدأ', 'بدهکار', 'بستانکار'], monthlyRowsX());
     else if (tab === 'ledger') downloadCsv(`گردش-حساب-${todayFa}`, ['تاریخ', 'سند', 'شرح', 'بدهکار', 'بستانکار', 'مانده'], ledgerRowsX());
     else downloadCsv(`تراز-تفصیلی-دوگانه-${todayFa}`, ['کد', 'عنوان', 'گروه', 'گردش بدهکار', 'گردش بستانکار', 'مانده'], floatRowsX());
     showToast('فایل Excel (CSV) دانلود شد');
   };
-  const expPdf = () => {
-    if (tab === 'trial') printTablePdf('تراز آزمایشی', `تاریخ گزارش: ${todayFa} — واحد: ریال`, ['کد', 'عنوان حساب', 'گردش بدهکار', 'گردش بستانکار', 'مانده بدهکار', 'مانده بستانکار'], trialRowsX(), [{ label: 'جمع کل', value: faNum(tbTotals.bed) }]);
-    else if (tab === 'journal') printTablePdf('دفتر روزنامه', `تاریخ گزارش: ${todayFa} — واحد: ریال`, ['تاریخ', 'سند', 'حساب', 'شرح', 'بدهکار', 'بستانکار'], journalRowsX());
-    else if (tab === 'ledger') printTablePdf('گردش حساب', `تاریخ گزارش: ${todayFa} — واحد: ریال`, ['تاریخ', 'سند', 'شرح', 'بدهکار', 'بستانکار', 'مانده'], ledgerRowsX());
-    else printTablePdf('تراز تفصیلی دوگانه', `تاریخ گزارش: ${todayFa} — واحد: ریال`, ['کد', 'عنوان', 'گروه', 'گردش بدهکار', 'گردش بستانکار', 'مانده'], floatRowsX());
+
+  /* بند ۱۳ — چاپ/ذخیره PDF با انتخاب محل ذخیره (الکترون: دیالوگ ویندوز — وب: پنجره چاپ + راهنما) */
+  const expPdf = async () => {
+    try {
+      let res: 'saved' | 'printed' | 'canceled';
+      if (tab === 'trial') res = await saveTablePdf({ title: 'تراز آزمایشی', subtitle: `تاریخ گزارش: ${todayFa} — واحد: ریال — سطح: ${level === '3' ? 'کل' : level === '4' ? 'معین' : 'تفصیلی'}`, headers: ['کد', 'عنوان حساب', 'گردش بدهکار', 'گردش بستانکار', 'مانده بدهکار', 'مانده بستانکار'], rows: trialRowsX(), foot: [{ label: 'جمع کل', value: faNum(tbTotals.bed) }], filename: 'تراز-آزمایشی' });
+      else if (tab === 'journal') res = await saveTablePdf({ title: 'دفتر روزنامه', subtitle: `تاریخ گزارش: ${todayFa} — واحد: ریال — مرتب بر اساس (تاریخ ثبت، عطف)`, headers: ['تاریخ', 'سند', 'حساب', 'شرح', 'بدهکار', 'بستانکار'], rows: journalRowsX(), filename: 'دفتر-روزنامه' });
+      else if (tab === 'monthly') res = await saveTablePdf({ title: 'دفتر روزنامه تجمیعی ماهانه', subtitle: `ماه: ${monthlyLabel()} — تاریخ گزارش: ${todayFa} — واحد: ریال — مبنای تحریر دفاتر قانونی (بند ۱۲)`, headers: ['ماه', 'حساب', 'تعداد اسناد مبدأ', 'گردش بدهکار', 'گردش بستانکار'], rows: monthlyRowsX(), foot: [{ label: 'جمع کل', value: faNum(monthlyTotals.bed) }], filename: 'روزنامه-تجمیعی-ماهانه' });
+      else if (tab === 'ledger') res = await saveTablePdf({ title: 'گردش حساب', subtitle: `تاریخ گزارش: ${todayFa} — واحد: ریال`, headers: ['تاریخ', 'سند', 'شرح', 'بدهکار', 'بستانکار', 'مانده'], rows: ledgerRowsX(), filename: 'گردش-حساب' });
+      else res = await saveTablePdf({ title: 'تراز تفصیلی دوگانه', subtitle: `تاریخ گزارش: ${todayFa} — واحد: ریال`, headers: ['کد', 'عنوان', 'گروه', 'گردش بدهکار', 'گردش بستانکار', 'مانده'], rows: floatRowsX(), filename: 'تراز-تفصیلی-دوگانه' });
+      if (res === 'saved') showToast('PDF ذخیره شد — محل ذخیره از شما پرسیده شد (بند ۱۳)');
+      else if (res === 'printed') showToast('پنجره چاپ باز شد — در دیالوگ چاپ «ذخیره به‌صورت PDF» را انتخاب کنید (بند ۱۳)');
+    } catch (err: any) {
+      showToast(String(err?.message || 'چاپ PDF ناموفق بود'));
+    }
   };
+
+  function monthlyLabel(): string {
+    if (monthlyMonth === 'all') return 'همه ماه‌ها (خلاصه ماهانه)';
+    const m = monthlyMonth === 'latest' ? monthlyMonths[monthlyMonths.length - 1] : monthlyMonth;
+    return m || '—';
+  }
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
@@ -271,6 +356,41 @@ export default function Reports({ params }: { params?: any }) {
             )}
           />
           <div className="hint-box">کلیک هر ردیف، پنجره خود سند را باز می‌کند (مشاهده/چاپ — بند ۳).</div>
+        </Panel>
+      )}
+
+      {tab === 'monthly' && (
+        <Panel icon="calendar" title="دفتر روزنامه تجمیعی ماهانه — مبنای تحریر دفاتر قانونی (بند ۱۲)"
+          actions={
+            <Select value={monthlyMonth} onChange={v => setMonthlyMonth(v as any)} options={[
+              { value: 'latest', label: 'آخرین ماه' },
+              ...monthlyMonths.map(m => ({ value: m, label: `ماه ${m}` })),
+              { value: 'all', label: 'همه ماه‌ها (خلاصه)' },
+            ]} />
+          }
+        >
+          <RangeBar f={rng} setF={setRng} />
+          <DataList
+            rows={monthlyRows}
+            columns={monthlyMonth === 'all' ? monthlySumCols : monthlyAccCols}
+            rowKey={r => r.key}
+            selectable={false}
+            storageKey="reports-monthly"
+            emptyText="در این بازه سندی ثبت نشده است"
+            /* بند ۳ — کلیک ردیف حساب تجمیعی → مرور حساب‌ها روی همان حساب */
+            onRowClick={r => { if (r.accId) openModule('accreview', 'مرور حساب‌ها', { accId: r.accId }); }}
+            renderActions={r => r.accId ? (
+              <MetalButton size="icon" icon="tree" title="مرور حساب‌ها — این حساب" onClick={e => { e.stopPropagation(); openModule('accreview', 'مرور حساب‌ها', { accId: r.accId }); }} />
+            ) : undefined}
+          />
+          <div className={monthlyTotals.bed === monthlyTotals.bes ? 'diff-ok' : 'diff-bad'}>
+            {monthlyTotals.bed === monthlyTotals.bes
+              ? `${monthlyMonth === 'all' ? 'خلاصه ماهانه' : `تجمیع ماه ${monthlyLabel()}`} تراز است — جمع بدهکار و بستانکار برابر است`
+              : `عدم تراز تجمیع: اختلاف ${faNum(monthlyTotals.bed - monthlyTotals.bes)} ریال`}
+          </div>
+          <div className="hint-box">
+            در پایان هر ماه، ردیف‌های همه اسناد آن ماه بر اساس حساب تجمیع می‌شوند: یک ردیف به‌ازای هر حساب با جمع بدهکار/بستانکار ماه و تعداد اسناد مبدأ (بند ۱۲). جزئیات هر حساب همچنان در تب «دفتر روزنامه» موجود است. کلیک ردیف هر حساب = پنجره مرور حساب‌ها (بند ۳). خروجی PDF این گزارش «مبنای تحریر دفاتر قانونی» است (بند ۱۳).
+          </div>
         </Panel>
       )}
 

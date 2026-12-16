@@ -46,6 +46,7 @@ npm run dist:win
 
 - `next.config.mjs` با `output: "export"` → خروجی ایستا در `out/` (~۱.۹MB)
 - `electron/main.cjs` → پنجره دسکتاپ + سرو فایل‌های `out/` از پروتکل داخلی `app://local/…` تا مسیرهای مطلق Next (`/_next/...`) و localStorage روی origin پایدار کار کنند
+- `electron/preload.cjs` → پل امن `contextBridge` (بند ۱۳): فقط `window.tarazmanPDF.save` در دسترس renderer است؛ ذخیره PDF با IPC `pdf:save` در main انجام می‌شود (پنجره مخفی + `printToPDF` + دیالوگ ذخیره ویندوز) — `contextIsolation: true` و `sandbox: true` حفظ شده‌اند
 - `electron-builder` (کانفیگ در `package.json` کلید `build`) → asar فقط شامل `out/` + `electron/` + `package.json` (بدون node_modules — اپ کاملاً ایستا است)
 - آیکون: `build/icon.ico` (حرف «ت» روی گرادیان بنفش شیشه‌ای با فونت وزیرمتن)
 

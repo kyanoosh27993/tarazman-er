@@ -4,7 +4,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { useStore, currentPerms } from '@/lib/store';
 import { Sanad, SanadRow, SanadStatus, uid, newSanadNo, hasPerm, FloatAccount,
   newAatf, cmpSanadBook, freeSanadNos, sortSanads, canCreateSanadOnDate } from '@/lib/rules';
-import { printTablePdf } from '@/lib/export';
+import { saveTablePdf } from '@/lib/pdf';
 import { faNum } from '@/lib/format';
 import { parseJ, fmtJDate, todayStr, longDate, cmpDate } from '@/lib/jalali';
 import { MetalButton, Panel, Field, TextInput, DateInput, Select, Badge, Modal } from '@/components/ui';
@@ -156,11 +156,17 @@ export default function SanadModule({ params }: { params?: any }) {
     const bed = s.rows.reduce((x, r) => x + r.bed, 0), bes = s.rows.reduce((x, r) => x + r.bes, 0);
     rows.push(['', '', 'جمع', ...(showFloats ? ['', ''] : []), faNum(bed), faNum(bes)]);
     const headers = ['کد حساب', 'عنوان حساب', 'شرح ردیف', ...(showFloats ? [data.floatGroups[0]?.title || '', data.floatGroups[1]?.title || ''] : []), 'بدهکار', 'بستانکار'];
-    printTablePdf(
-      s.status === 'draft' ? 'پیش‌نویس سند حسابداری' : 'سند حسابداری',
-      `شماره سند: ${faNum(s.no)} — شماره عطف: ${faNum(s.aatf)} — تاریخ: ${s.date} — وضعیت: ${STATUS_LABEL[s.status]}`,
-      headers, rows as any,
-    );
+    /* بند ۱۳ — چاپ PDF با انتخاب محل ذخیره */
+    saveTablePdf({
+      title: s.status === 'draft' ? 'پیش‌نویس سند حسابداری' : 'سند حسابداری',
+      subtitle: `شماره سند: ${faNum(s.no)} — شماره عطف: ${faNum(s.aatf)} — تاریخ: ${s.date} — وضعیت: ${STATUS_LABEL[s.status]}`,
+      headers, rows: rows as any,
+      headerLines: [`شرکت: ${data.company?.title || ''} — شناسه ملی: ${data.company?.nationalId || ''}`],
+      filename: `سند-${faNum(s.no)}`,
+    }).then(res => {
+      if (res === 'saved') showToast('PDF سند ذخیره شد — محل ذخیره از شما پرسیده شد (بند ۱۳)');
+      else if (res === 'printed') showToast('پنجره چاپ باز شد — «ذخیره به‌صورت PDF» را انتخاب کنید (بند ۱۳)');
+    }).catch(err => showToast(String(err?.message || 'چاپ سند ناموفق بود'), 'bad'));
   };
 
   const delSanad = (s: Sanad) => {
