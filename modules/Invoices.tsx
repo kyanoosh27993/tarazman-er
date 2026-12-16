@@ -2,7 +2,7 @@
 
 import React, { useMemo, useState } from 'react';
 import { useStore, accMap, addSanadAuto, currentPerms } from '@/lib/store';
-import { Invoice, InvoiceRow, uid, invoiceTotals, rowCalc, sanadRowsInvoiceSell, sanadRowsInvoiceBuy, sanadRowsCogs, hasPerm } from '@/lib/rules';
+import { Invoice, InvoiceRow, uid, invoiceTotals, rowCalc, sanadRowsInvoiceSell, sanadRowsInvoiceBuy, sanadRowsCogs, hasPerm, weightedAvgCost } from '@/lib/rules';
 import { faNum, faNumOpt } from '@/lib/format';
 import { todayStr, parseJ } from '@/lib/jalali';
 import { MetalButton, Panel, Field, TextInput, NumberInput, DateInput, Select, Badge, Modal } from '@/components/ui';
@@ -64,7 +64,8 @@ export default function Invoices({ params }: { params?: any }) {
        بدهکار بهای تمام‌شده فروش‌رفته / بستانکار موجودی کالا (بهای خرید) */
     let cogsNote = '';
     if (kind === 'sell' && settings.perpetual) {
-      const cogs = sanadRowsCogs(inv, data.items, { cogs: am.cogs, inventory: am.inventory });
+      const cogs = sanadRowsCogs(inv, data.items, { cogs: am.cogs, inventory: am.inventory },
+        settings.cogsMethod === 'avg' ? (itemId) => weightedAvgCost(data, itemId, itemById.get(itemId)?.buyPrice || 0) : undefined);
       if (cogs.length) {
         drafts = [...drafts, ...cogs];
         const cogsSum = cogs[0].bed || 0;

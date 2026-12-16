@@ -6,6 +6,7 @@ import {
   Account, Sanad, TreasuryDoc, Item, Partner, Invoice, CheckDoc, PettyDoc,
   Employee, PayrollRun, Proforma, InvCount, MoadianDoc, Reminder,
   FloatGroup, FloatAccount, Verifier, Role, User, CompanyInfo,
+  Warehouse, WareMove, CurrencyRate, SmsCfg,
   uid, newSanadNo, sanadFromDraft, RowDraft, AccMap, DEFAULT_CODES, findAccByCode,
 } from './rules';
 import { todayStr, todayJ, fmtJ } from './jalali';
@@ -25,6 +26,7 @@ export type Settings = {
   currentUserId: string; // کاربر فعال (مدل نقش‌ها و پرمیشن‌ها)
   accent: string;        // رنگ اکستن قابل شخصی‌سازی
   currency: 'ریال' | 'تومان';
+  cogsMethod: 'avg' | 'last'; // میانگین موزون یا آخرین بهای خرید
 };
 
 export type WinState = {
@@ -36,6 +38,7 @@ export type WinState = {
 
 export type SmsMsg = { id: string; date: string; phone: string; text: string; ok: boolean };
 export type WooCfg = { url: string; key: string; secret: string; enabled: boolean; lastSync: string };
+export type SmsMsgBase = { id: string; date: string; phone: string; text: string; ok: boolean };
 
 export type Data = {
   accounts: Account[];
@@ -61,7 +64,12 @@ export type Data = {
   roles: Role[];               // نقش‌ها (ROLES)
   users: User[];               // کاربران
   company: CompanyInfo;        // مشخصات کسب‌وکار برای سربرگ خروجی رسمی
-  counters: { sanad: number; sell: number; buy: number; treasury: number; petty: number; proforma: number; invCount: number; moadian: number; sms: number };
+  /* فاز ۴ */
+  warehouses: Warehouse[];     // انبارهای متعدد
+  wareMoves: WareMove[];       // رسید/حواله مصرفی/انتقال انبار
+  currencies: CurrencyRate[];  // نرخ ارزها (ثبات ارزی)
+  smsCfg: SmsCfg;              // تنظیمات وب‌سرویس پیامک
+  counters: { sanad: number; sell: number; buy: number; treasury: number; petty: number; proforma: number; invCount: number; moadian: number; sms: number; ware: number };
 };
 
 export type Toast = { msg: string; kind: 'ok' | 'bad' | 'info' } | null;
@@ -219,17 +227,26 @@ export function seedData(): Data {
     { id: uid(), form: 'invoiceSell', name: 'واحد فروش', position: 'کارشناس فروش' },
     { id: uid(), form: 'invoiceSell', name: 'مدیریت مالی', position: 'مدیر مالی' },
   ];
+  const warehouses: Warehouse[] = [
+    { id: uid(), code: 'W1', title: 'انبار مرکزی', keeper: 'انباردار مرکزی' },
+  ];
+  const currencies: CurrencyRate[] = [
+    { id: uid(), code: 'USD', title: 'دلار آمریکا', rate: 0, date: today },
+    { id: uid(), code: 'EUR', title: 'یورو', rate: 0, date: today },
+    { id: uid(), code: 'AED', title: 'درهم امارات', rate: 0, date: today },
+  ];
   return { accounts, sanads, treasuries: [], items, partners, invoices: [], checks: [], petty: [],
     employees, payrolls: [], proformas: [], invCounts: [], moadian: [], reminders: [],
     smsLog: [], wooCfg: { url: '', key: '', secret: '', enabled: false, lastSync: '' },
     floatGroups, floats, verifiers, roles, users, company,
-    counters: { sanad: 2, sell: 1, buy: 1, treasury: 1, petty: 1, proforma: 1, invCount: 1, moadian: 1, sms: 1 } };
+    warehouses, wareMoves: [], currencies, smsCfg: { provider: 'sim', apiKey: '', sender: '', origin: '' },
+    counters: { sanad: 2, sell: 1, buy: 1, treasury: 1, petty: 1, proforma: 1, invCount: 1, moadian: 1, sms: 1, ware: 1 } };
 }
 
 const defaultSettings: Settings = {
   openMode: 'mdi', theme: 'dark', bgId: 'dark', customBg: '',
   blur: 16, dim: 0.5, animations: true, vatRate: 10, eightLevel: false,
-  lockSanads: false, perpetual: false, currentUserId: '', accent: '', currency: 'ریال',
+  lockSanads: false, perpetual: false, currentUserId: '', accent: '', currency: 'ریال', cogsMethod: 'avg',
 };
 
 const emptyData: Data = { accounts: [], sanads: [], treasuries: [], items: [], partners: [], invoices: [], checks: [], petty: [],
@@ -237,7 +254,8 @@ const emptyData: Data = { accounts: [], sanads: [], treasuries: [], items: [], p
   smsLog: [], wooCfg: { url: '', key: '', secret: '', enabled: false, lastSync: '' },
   floatGroups: [], floats: [], verifiers: [], roles: [], users: [],
   company: { title: '', nationalId: '', economicCode: '', address: '', phone: '', moadianSellerId: '' },
-  counters: { sanad: 1, sell: 1, buy: 1, treasury: 1, petty: 1, proforma: 1, invCount: 1, moadian: 1, sms: 1 } };
+  warehouses: [], wareMoves: [], currencies: [], smsCfg: { provider: 'sim', apiKey: '', sender: '', origin: '' },
+  counters: { sanad: 1, sell: 1, buy: 1, treasury: 1, petty: 1, proforma: 1, invCount: 1, moadian: 1, sms: 1, ware: 1 } };
 
 /** پرکردن فیلدهای جدید داده برای نسخه‌های ذخیره‌شده قبلی */
 function fillMissing(d: Partial<Data> | undefined): Data {
@@ -245,7 +263,7 @@ function fillMissing(d: Partial<Data> | undefined): Data {
   if (!d) return base;
   const out = {
     ...base, ...d,
-    counters: { ...base.counters, ...(d.counters || {}) },
+    counters: { ...base.counters, ware: 1, ...(d.counters || {}) },
     wooCfg: { ...base.wooCfg, ...(d.wooCfg || {}) },
     company: { ...base.company, ...(d.company || {}) },
     floatGroups: d.floatGroups || [],
@@ -253,6 +271,10 @@ function fillMissing(d: Partial<Data> | undefined): Data {
     verifiers: d.verifiers || [],
     roles: d.roles || [],
     users: d.users || [],
+    warehouses: d.warehouses?.length ? d.warehouses : [{ id: 'wh-main', code: 'W1', title: 'انبار مرکزی', keeper: '' }],
+    wareMoves: d.wareMoves || [],
+    currencies: d.currencies?.length ? d.currencies : base.currencies,
+    smsCfg: { ...base.smsCfg, ...(d.smsCfg || {}) },
   } as Data;
   out.accounts = ensureDefaultAccounts(out.accounts);
   return out;
@@ -345,7 +367,7 @@ export const useStore = create<Store>()(
     }),
     {
       name: 'tarazman-er-v1',
-      version: 3,
+      version: 4,
       migrate: (persisted: any) => {
         // نسخه ۱: بدون ماژول‌های قدرتمند؛ نسخه ۲: بدون فیلدهای فاز ۳
         if (persisted?.data) persisted.data = fillMissing(persisted.data);

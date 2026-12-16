@@ -118,12 +118,25 @@ export default function Payroll() {
   };
 
   const wpwhFiles = (r: PayrollRun) => {
-    // فایل wp: پرداخت‌ها / فایل wh: کسورات — سازگار با سامانه مالیات حقوق
-    const wp = r.lines.map(l => `${l.nationalId}|${l.gross}|${l.net}|${r.yearMonth.replace('-', '/')}`).join('\n');
-    const wh = r.lines.map(l => `${l.nationalId}|${l.tax}|${l.insWorker}|${l.otherDed}|${r.yearMonth.replace('-', '/')}`).join('\n');
+    /* فایل wp/wh سامانه جامع مالیات‌های مستقیم (my.tax.gov.ir)
+       wp = مشخصات و پرداخت‌های مشمول / wh = کسورات قانونی — جدول‌بندی semicolon با سطر عنوان
+       مبنای محاسبه: ماده ۸۴ (پله‌های مالیات حقوق ۱۴۰۵) و قانون تامین اجتماعی */
+    const ym = r.yearMonth.replace('-', '/');
+    const wpHead = ['کد ملی', 'نام و نام خانوادگی', 'شماره پرسنلی', 'حقوق پایه', 'اضافه‌کاری', 'شب‌کاری', 'نوبت‌کاری', 'مزایای مستمر مشمول', 'پایه سنوات', 'حق مسکن', 'بن کارگری', 'مزایای غیرمستمر', 'جمع درآمد مشمول بیمه', 'جمع مزایا', 'سهم بیمه بیمه‌شده (۷٪)', 'مالیات حقوق (ماده ۸۴)', 'خالص پرداختی', 'سال/ماه'];
+    const wpRows = r.lines.map(l => [
+      l.nationalId, l.title, l.empId.slice(0, 6), l.base, l.overtime, l.nightAdd, l.shiftAdd,
+      l.fixedAllow, l.seniors, l.housing, l.basket, l.bonus, l.insBase, l.gross,
+      l.insWorker, l.tax, l.net, ym,
+    ].join(';'));
+    const wp = wpHead.join(';') + '\n' + wpRows.join('\n');
+    const whHead = ['کد ملی', 'مالیات حقوق پرداختنی', 'بیمه سهم بیمه‌شده', 'سایر کسورات (مساعده/وام)', 'جمع کسورات', 'سال/ماه'];
+    const whRows = r.lines.map(l => [
+      l.nationalId, l.tax, l.insWorker, l.otherDed, l.tax + l.insWorker + l.otherDed, ym,
+    ].join(';'));
+    const wh = whHead.join(';') + '\n' + whRows.join('\n');
     downloadText(`wp-${r.yearMonth}.txt`, wp);
     downloadText(`wh-${r.yearMonth}.txt`, wh);
-    showToast('فایل‌های wp و wh دانلود شد');
+    showToast('فایل‌های wp/wh سامانه مالیات حقوق دانلود شد (جدول‌بندی semicolon — قابل باز شدن در Excel)');
   };
 
   const payrolls = data.payrolls.slice().sort((a, b) => b.yearMonth.localeCompare(a.yearMonth));

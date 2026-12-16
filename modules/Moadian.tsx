@@ -4,7 +4,7 @@ import React, { useMemo, useState } from 'react';
 import { useStore } from '@/lib/store';
 import {
   MoadianDoc, MoadianKind, MoadianSubject, MoadianStatus,
-  MOADIAN_LABELS, draftTaxNo, moadianJson, invoiceTotals, uid,
+  MOADIAN_LABELS, draftTaxNo, moadianJson, invoiceTotals, uid, moadianSimResponse,
 } from '@/lib/rules';
 import { faNum, faNumOpt } from '@/lib/format';
 import { todayStr, todayJ, parseJ, jToG } from '@/lib/jalali';
@@ -66,6 +66,21 @@ export default function Moadian() {
     showToast(`وضعیت کارپوشه: ${MOADIAN_LABELS.status[status]}`, status === 'rejected' ? 'bad' : 'ok');
   };
 
+  /** استعلام ابری: پاسخ شبیه‌ساز سرور برای همه صورتحساب‌های در انتظار */
+  const inquireAll = () => {
+    const pending = data.moadian.filter(d => d.status === 'pending');
+    if (!pending.length) { showToast('صورتحسابی در انتظار نیست', 'info'); return; }
+    let ok = 0, rej = 0;
+    const next = data.moadian.map(x => {
+      if (x.status !== 'pending') return x;
+      const sim = moadianSimResponse(x);
+      if (sim.status === 'accepted') ok++; else rej++;
+      return { ...x, status: sim.status, buyerRespAt: todayStr() };
+    });
+    setData({ moadian: next });
+    showToast(`استعلام انجام شد — تأیید: ${faNum(ok)} — رد: ${faNum(rej)}`, rej ? 'bad' : 'ok');
+  };
+
   const showJson = (d: MoadianDoc) => {
     const inv = invById.get(d.invoiceId);
     if (!inv) { showToast('فاکتور یافت نشد', 'bad'); return; }
@@ -112,6 +127,15 @@ export default function Moadian() {
           پیش‌نویس: {faNum(stats.draft)} — در انتظار خریدار: {faNum(stats.pending)} — تأییدشده: {faNum(stats.accepted)} — ردشده: {faNum(stats.rejected)}
         </span>
       </div>
+
+      <Panel icon="plug" title="اتصال ابری به سامانه مودیان (شبیه‌ساز سرور مرکز مودیان)">
+        <div className="toolbar">
+          <MetalButton icon="refresh" variant="gold" onClick={inquireAll}
+            disabled={!data.moadian.some(d => d.status === 'pending')}>استعلام وضعیت همه در انتظار</MetalButton>
+          <span className="muted">شبیه‌ساز: پاسخ سامانه (تأیید/رد خریدار + قطعی شدن شماره مالیاتی) طبق رفتار کارپوشه واقعی؛ در اتصال واقعی، این دکمه به API سامانه وصل می‌شود.</span>
+        </div>
+        <div className="hint-box">جریان ابری: ارسال ← شماره مالیاتی پیش‌نویس (ماده ۹۶ الگوی ۷.۹) ← ورود به کارپوشه خریدار ← استعلام ← تأیید/رد. خروجی JSON همان اسکیمای سامانه است.</div>
+      </Panel>
 
       <Panel icon="globe" title="صدور صورتحساب الکترونیکی (ماده ۱۷ قانون پایانه‌های فروشگاهی)">
         <div className="form-row">

@@ -91,6 +91,8 @@ export type TreasuryDoc = {
   treasuryAccId: string; // حساب خزانه (صندوق/بانک/تنخواه)
   counterAccId: string;  // طرف حساب
   amount: number; desc: string; sanadId?: string;
+  currencyCode?: string; // ارز سند (ثبات ارزی — فاز ۴)
+  rate?: number;         // نرخ ارز لحظه سند — مبلغ به معادل ریالی ذخیره می‌شود
 };
 
 export type Item = {
@@ -687,12 +689,12 @@ export const ADMIN_PERMS = ['*.*'];
 /** سند بهای تمام‌شده فروش‌رفته — سیستم انبار دائمی سبحان:
  *  بدهکار «بهای تمام شده کالای فروش رفته و خدمات ارائه شده» / بستانکار «موجودی کالا»
  *  مبنا: بهای خرید کالا (میانگین در نسخه‌های بعد) */
-export function sanadRowsCogs(inv: Invoice, items: Item[], codes: { cogs: string; inventory: string }): RowDraft[] {
+export function sanadRowsCogs(inv: Invoice, items: Item[], codes: { cogs: string; inventory: string }, costOf?: (itemId: string) => number): RowDraft[] {
   const itemById = new Map(items.map(i => [i.id, i]));
   let cost = 0;
   for (const r of inv.rows) {
-    const it = itemById.get(r.itemId);
-    cost += (it?.buyPrice || 0) * r.qty;
+    const c = costOf ? costOf(r.itemId) : (itemById.get(r.itemId)?.buyPrice || 0);
+    cost += c * r.qty;
   }
   if (!cost) return [];
   return [
@@ -705,4 +707,150 @@ export function sanadRowsCogs(inv: Invoice, items: Item[], codes: { cogs: string
 export function invoiceTaxNo(company: CompanyInfo, inv: Invoice): string {
   const jy = parseJ(inv.date)?.jy ?? todayJ().jy;
   return draftTaxNo(company.nationalId, jy, inv.no);
+}
+
+/* ============================================================
+   فاز ۴ — نسخه ۳.۰: انبار و پیشرفته
+   - انبارهای متعدد + رسید/حواله مصرفی/انتقال انبار (docs/19)
+   - میانگین موزون بهای تمام‌شده (FIRST_IN_FIRST_OUT_PRICING جایگزین)
+   - ثبات ارزی: نرخ ارز لحظه سند + معادل ریالی
+   ============================================================ */
+
+/* ---------------- انبارها ---------------- */
+
+export type Warehouse = { id: string; code: string; title: string; keeper: string };
+export type WareMoveKind = 'in' | 'consume' | 'transfer';
+export type WareMove = {
+  id: string; no: number; date: string; kind: WareMoveKind;
+  warehouseId: string; toWarehouseId?: string;
+  itemId: string; qty: number; unitPrice: number;
+  desc: string; sanadId?: string; createdBy?: string;
+};
+
+/** موجودی دفتری هر کالا در همه انبارها: خرید (+) فروش (−) رسید (+) مصرف (−) */
+export function bookStock(data: { invoices: Invoice[]; wareMoves: WareMove[] }, itemId: string): number {
+  let q = 0;
+  for (const inv of data.invoices) {
+    if (inv.kind === 'buy') for (const r of inv.rows) if (r.itemId === itemId) q += r.qty;
+    if (inv.kind === 'sell') for (const r of inv.rows) if (r.itemId === itemId) q -= r.qty;
+  }
+  for (const m of data.wareMoves) {
+    if (m.itemId !== itemId) continue;
+    if (m.kind === 'in') q += m.qty;
+    if (m.kind === 'consume') q -= m.qty;
+    if (m.kind === 'transfer') { q += 0; } // انتقال، موجودی کل را عوض نمی‌کند
+  }
+  return q;
+}
+
+/** موجودی کالا در یک انبار مشخص: فاکتورها به انبار اول (مرکزی) می‌روند + جابجایی‌ها */
+export function warehouseStock(data: { warehouses: Warehouse[]; invoices: Invoice[]; wareMoves: WareMove[] }, whId: string, itemId: string): number {
+  const mainWh = data.warehouses[0];
+  let q = 0;
+  const isMain = whId === mainWh?.id;
+  for (const inv of data.invoices) {
+    if (inv.kind === 'buy' && isMain) for (const r of inv.rows) if (r.itemId === itemId) q += r.qty;
+    if (inv.kind === 'sell' && isMain) for (const r of inv.rows) if (r.itemId === itemId) q -= r.qty;
+  }
+  for (const m of data.wareMoves) {
+    if (m.itemId !== itemId) continue;
+    if (m.kind === 'in' && m.warehouseId === whId) q += m.qty;
+    if (m.kind === 'consume' && m.warehouseId === whId) q -= m.qty;
+    if (m.kind === 'transfer') {
+      if (m.warehouseId === whId) q -= m.qty;
+      if (m.toWarehouseId === whId) q += m.qty;
+      if (isMain && m.warehouseId === mainWh?.id && m.toWarehouseId !== mainWh?.id) q -= m.qty; // خروج از مرکزی
+    }
+  }
+  return q;
+}
+
+/** میانگین موزون بهای تمام‌شده — مبنا: خریدها و رسیدهای انبار (Σqty×price ÷ Σqty) */
+export function weightedAvgCost(data: { invoices: Invoice[]; wareMoves: WareMove[] }, itemId: string, fallback = 0): number {
+  let qty = 0, val = 0;
+  for (const inv of data.invoices) {
+    if (inv.kind !== 'buy') continue;
+    for (const r of inv.rows) {
+      if (r.itemId !== itemId) continue;
+      qty += r.qty; val += r.qty * r.price;
+    }
+  }
+  for (const m of data.wareMoves) {
+    if (m.itemId !== itemId || m.kind !== 'in') continue;
+    qty += m.qty; val += m.qty * m.unitPrice;
+  }
+  return qty > 0 ? Math.round(val / qty) : fallback;
+}
+
+/** سند خودکار حواله انبار */
+export function sanadRowsWareMove(m: WareMove, acc: AccMap, counterAccId: string): RowDraft[] {
+  if (m.kind === 'in') {
+    return [
+      { accountId: acc.inventory, desc: `رسید انبار شماره ${m.no}`, bed: m.qty * m.unitPrice },
+      { accountId: counterAccId, desc: m.desc || `طرف حساب رسید انبار ${m.no}`, bes: m.qty * m.unitPrice },
+    ];
+  }
+  if (m.kind === 'consume') {
+    return [
+      { accountId: counterAccId || acc.adminExp, desc: `حواله مصرفی شماره ${m.no}`, bed: m.qty * m.unitPrice },
+      { accountId: acc.inventory, desc: `کاهش موجودی حواله مصرفی ${m.no}`, bes: m.qty * m.unitPrice },
+    ];
+  }
+  return []; // انتقال بین انبارها سند حسابداری ندارد (فقط جابجایی انباری — مطابق سبحان)
+}
+
+/* ---------------- ارز (ثبات ارزی) ---------------- */
+
+export type CurrencyRate = { id: string; code: string; title: string; rate: number; date: string };
+
+/** معادل ریالی مبلغ ارزی با نرخ لحظه سند */
+export function toRial(amount: number, rate: number): number {
+  return Math.round(amount * rate);
+}
+
+/* ---------------- پیامک واقعی ---------------- */
+
+export type SmsProvider = 'kavenegar' | 'melipayamak' | 'sim';
+export type SmsCfg = { provider: SmsProvider; apiKey: string; sender: string; origin: string };
+export const SMS_PROVIDER_LABEL: Record<SmsProvider, string> = {
+  kavenegar: 'کاوه‌نگار (REST v1)',
+  melipayamak: 'ملی‌پیامک (REST)',
+  sim: 'شبیه‌ساز داخلی',
+};
+
+/** ارسال واقعی با وب‌سرویس — در محیط مرورگر ممکن است CORS مسدود کند؛ خطا لاگ می‌شود */
+export async function smsRealSend(cfg: SmsCfg, phone: string, text: string): Promise<{ ok: boolean; detail: string }> {
+  try {
+    if (cfg.provider === 'kavenegar') {
+      const url = `https://api.kavenegar.com/v1/${encodeURIComponent(cfg.apiKey)}/sms/send.json?receptor=${encodeURIComponent(phone)}&message=${encodeURIComponent(text)}${cfg.sender ? `&sender=${encodeURIComponent(cfg.sender)}` : ''}`;
+      const res = await fetch(url, { method: 'GET' });
+      const j = await res.json().catch(() => null);
+      return { ok: res.ok, detail: j ? JSON.stringify(j).slice(0, 200) : `HTTP ${res.status}` };
+    }
+    if (cfg.provider === 'melipayamak') {
+      const res = await fetch(`https://rest.payamak-panel.com/api/SendSMS/SendSMS`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username: cfg.apiKey.split(':')[0] || '', password: cfg.apiKey.split(':')[1] || '', to: phone, from: cfg.sender, text }),
+      });
+      const j = await res.json().catch(() => null);
+      return { ok: res.ok, detail: j ? JSON.stringify(j).slice(0, 200) : `HTTP ${res.status}` };
+    }
+    return { ok: true, detail: 'شبیه‌ساز داخلی' };
+  } catch (e: any) {
+    return { ok: false, detail: e?.message || 'خطای شبکه (احتمال CORS در مرورگر)' };
+  }
+}
+
+/* ---------------- شبیه‌ساز ابری سامانه مودیان ---------------- */
+
+/** پاسخ سامانه شبیه‌سازی‌شده: استعلام وضعیت کارپوشه
+ *  سمت سرور واقعی: submit → pending → accepted/rejected؛ شماره مالیاتی نهایی سرور صادر می‌کند */
+export function moadianSimResponse(doc: MoadianDoc): { status: MoadianStatus; taxNoFinal?: string; note: string } {
+  if (doc.status !== 'pending') return { status: doc.status, note: 'برای استعلام، صورتحساب باید ارسال‌شده باشد' };
+  // شبیه‌سازی: ۸۰٪ تأیید خریدار، ۲۰٪ رد
+  const accepted = Math.random() < 0.8;
+  if (accepted) {
+    return { status: 'accepted', taxNoFinal: doc.taxNo, note: 'صورتحساب در کارپوشه خریدار تأیید شد — شماره مالیاتی قطعی شد' };
+  }
+  return { status: 'rejected', note: 'خریدار صورتحساب را رد کرده است — نسبت به اصلاحی/ابطالی اقدام کنید' };
 }

@@ -2,7 +2,7 @@
 
 import React, { useMemo, useState } from 'react';
 import { useStore, accMap, addSanadAuto } from '@/lib/store';
-import { TreasuryDoc, uid, sanadRowsTreasury } from '@/lib/rules';
+import { TreasuryDoc, uid, sanadRowsTreasury, toRial } from '@/lib/rules';
 import { faNum } from '@/lib/format';
 import { todayStr } from '@/lib/jalali';
 import { MetalButton, Panel, Field, TextInput, NumberInput, DateInput, Select, Badge } from '@/components/ui';
@@ -21,7 +21,12 @@ export default function Treasury({ params }: { params?: any }) {
     counterAccId: '',
     amount: 0,
     desc: '',
+    currencyId: '',
+    rate: 0,
   });
+  const curById = useMemo(() => new Map(data.currencies.map(c => [c.id, c])), [data.currencies]);
+  const cur = form.currencyId ? curById.get(form.currencyId) : null;
+  const rialAmount = cur && cur.rate > 0 ? toRial(form.amount, cur.rate) : form.amount;
 
   const leafAccounts = useMemo(() => data.accounts.filter(a => a.isLeaf), [data.accounts]);
   const treasuryOptions = leafAccounts.filter(a => ['1101', '1102', '1103'].some(c => a.code.startsWith(c)));
@@ -38,14 +43,15 @@ export default function Treasury({ params }: { params?: any }) {
       id: uid(), no, date: form.date, type: kind,
       method: form.method as TreasuryDoc['method'],
       treasuryAccId: form.treasuryAccId, counterAccId: form.counterAccId,
-      amount: form.amount, desc: form.desc,
+      amount: rialAmount, desc: form.desc,
+      currencyCode: cur?.code, rate: cur && cur.rate > 0 ? cur.rate : undefined,
     };
     const auto = addSanadAuto(data, sanadRowsTreasury(doc), doc.date, `${kind === 'receive' ? 'دریافت' : 'پرداخت'} شماره ${no} — ${form.desc || ''}`, `${kind === 'receive' ? 'دریافت' : 'پرداخت'} ${no}`);
     const sanadId = auto.sanad.id;
     setData({ treasuries: [...data.treasuries, { ...doc, sanadId }], sanads: auto.sanads, counters: { ...auto.counters, treasury: no + 1 } });
     showToast(`${kind === 'receive' ? 'دریافت' : 'پرداخت'} شماره ${no} ثبت و سند شماره ${auto.sanad.no} صادر شد`);
     setMode('list');
-    setForm({ date: todayStr(), method: 'cash', treasuryAccId: am.cash, counterAccId: '', amount: 0, desc: '' });
+    setForm({ date: todayStr(), method: 'cash', treasuryAccId: am.cash, counterAccId: '', amount: 0, desc: '', currencyId: '', rate: 0 });
   };
 
   const delDoc = (d: TreasuryDoc) => {
@@ -84,9 +90,22 @@ export default function Treasury({ params }: { params?: any }) {
             </Field>
           </div>
           <div className="form-row" style={{ marginTop: 12 }}>
-            <Field label="مبلغ (ریال)">
+            <Field label="ارز">
+              <Select value={form.currencyId} onChange={v => {
+                const c = curById.get(v);
+                setForm({ ...form, currencyId: v, rate: c?.rate || 0 });
+              }}
+                options={[{ value: '', label: 'ریال' }, ...data.currencies.map(c => ({ value: c.id, label: `${c.code} — ${c.title}` }))]} />
+            </Field>
+            {cur && (
+              <Field label="نرخ ارز (ریال) — نرخ لحظه سند">
+                <NumberInput value={form.rate} onChange={v => setForm({ ...form, rate: v })} />
+              </Field>
+            )}
+            <Field label={cur ? 'مبلغ (ارز)' : 'مبلغ (ریال)'}>
               <NumberInput value={form.amount} onChange={v => setForm({ ...form, amount: v })} />
             </Field>
+            {cur && <Field label="معادل ریالی (ثبت در سند)"><div className="input mono num" style={{ paddingTop: 8 }}>{faNum(rialAmount)}</div></Field>}
             <Field label="تاریخ">
               <DateInput value={form.date} onChange={v => setForm({ ...form, date: v })} />
             </Field>
@@ -123,7 +142,7 @@ export default function Treasury({ params }: { params?: any }) {
                     <td>{METHOD_LABEL[d.method]}</td>
                     <td>{tA?.title}</td>
                     <td>{cA?.title}</td>
-                    <td className="num">{faNum(d.amount)}</td>
+                    <td className="num">{faNum(d.amount)}{d.currencyCode && d.rate ? <span className="muted"> ({d.currencyCode} @{faNum(d.rate)})</span> : ''}</td>
                     <td>{s ? <Badge kind="info">سند {s.no}</Badge> : '—'}</td>
                     <td><MetalButton size="icon" icon="trash" variant="danger" onClick={() => delDoc(d)} /></td>
                   </tr>

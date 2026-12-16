@@ -21,6 +21,8 @@ import Reports from './Reports';
 import Settings from './Settings';
 import Verifiers from './Verifiers';
 import UsersRoles from './UsersRoles';
+import Warehouses from './Warehouses';
+import Currencies from './Currencies';
 import ComingSoon from './ComingSoon';
 
 export type ModuleComp = (props: { params?: any }) => React.ReactNode;
@@ -45,6 +47,8 @@ export const MODULES: Record<string, ModuleComp> = {
   reports: (p) => <Reports params={p} />,
   verifiers: () => <Verifiers />,
   users: () => <UsersRoles />,
+  warehouses: () => <Warehouses />,
+  currencies: () => <Currencies />,
   settings: () => <Settings />,
   soon: (p) => <ComingSoon params={p} />,
 };
@@ -83,6 +87,7 @@ export const MENU: MenuGroup[] = [
     label: 'خرید و فروش', icon: 'cart',
     items: [
       { label: 'کالا و خدمات', module: 'items', title: 'کالا و خدمات', icon: 'box' },
+      { label: 'انبارها و حواله', module: 'warehouses', title: 'انبارها و حواله انبار', icon: 'warehouse' },
       { label: 'طرف حساب‌ها', module: 'partners', title: 'طرف حساب‌ها', icon: 'users' },
       { label: 'فاکتور فروش', module: 'invoice', title: 'فاکتور فروش', icon: 'cart', params: { kind: 'sell' } },
       { label: 'فاکتور خرید', module: 'invoice', title: 'فاکتور خرید', icon: 'box', params: { kind: 'buy' } },
@@ -110,6 +115,7 @@ export const MENU: MenuGroup[] = [
   {
     label: 'سیستم', icon: 'gear',
     items: [
+      { label: 'ارز و ثبات ارزی', module: 'currencies', title: 'ارز و ثبات ارزی', icon: 'coins' },
       { label: 'تأییدکنندگان خروجی', module: 'verifiers', title: 'تأییدکنندگان خروجی', icon: 'stamp' },
       { label: 'کاربران و نقش‌ها', module: 'users', title: 'کاربران و نقش‌ها', icon: 'users' },
       { label: 'تنظیمات', module: 'settings', title: 'تنظیمات', icon: 'gear' },

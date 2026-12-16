@@ -2,10 +2,10 @@
 
 import React, { useMemo, useState } from 'react';
 import { useStore, SmsMsg } from '@/lib/store';
-import { uid } from '@/lib/rules';
+import { uid, SMS_PROVIDER_LABEL, smsRealSend } from '@/lib/rules';
 import { faNum, faNumOpt } from '@/lib/format';
 import { todayStr } from '@/lib/jalali';
-import { MetalButton, Panel, Field, Badge } from '@/components/ui';
+import { MetalButton, Panel, Field, Badge, Select, TextInput } from '@/components/ui';
 
 const CREDIT_TOTAL = 500;
 
@@ -21,17 +21,31 @@ export default function Sms() {
   const charCount = text.length;
   const smsCount = Math.max(1, Math.ceil(charCount / 70)); // هر ۷۰ کاراکتر = ۱ پیامک
 
-  const send = () => {
+  const [busy, setBusy] = useState(false);
+  const [cfgOpen, setCfgOpen] = useState(false);
+  const [cfg, setCfg] = useState(data.smsCfg);
+
+  /** ارسال — با وب‌سرویس واقعی (کاوه‌نگار/ملی‌پیامک) یا شبیه‌ساز داخلی */
+  const send = async () => {
     if (!selectedCount) { showToast('حداقل یک مخاطب انتخاب کنید', 'bad'); return; }
     if (!text.trim()) { showToast('متن پیام خالی است', 'bad'); return; }
-    if (selectedCount * smsCount > credit) { showToast('اعتبار پیامک کافی نیست', 'bad'); return; }
+    if (cfg.provider !== 'sim' && !cfg.apiKey) { showToast('کلید وب‌سرویس تنظیم نشده — از پنل اتصال تنظیم کنید', 'bad'); return; }
+    setBusy(true);
     const msgs: SmsMsg[] = [];
     for (const p of targets) {
       if (!sel[p.id]) continue;
-      msgs.push({ id: uid(), date: todayStr(), phone: p.phone, text: text.replace(/\{نام\}/g, p.title), ok: true });
+      const body = text.replace(/\{نام\}/g, p.title);
+      if (cfg.provider === 'sim') {
+        msgs.push({ id: uid(), date: todayStr(), phone: p.phone, text: body, ok: true });
+      } else {
+        const res = await smsRealSend(cfg, p.phone, body);
+        msgs.push({ id: uid(), date: todayStr(), phone: p.phone, text: body, ok: res.ok });
+        if (!res.ok) showToast(`خطای ارسال به ${p.phone}: ${res.detail}`, 'bad');
+      }
     }
-    setData({ smsLog: [...data.smsLog, ...msgs] });
-    showToast(`${faNum(msgs.length)} پیامک ارسال شد (${faNum(msgs.length * smsCount)} نرخ)`);
+    setData({ smsLog: [...data.smsLog, ...msgs], smsCfg: cfg });
+    setBusy(false);
+    showToast(`${faNum(msgs.filter(m => m.ok).length)} پیامک از ${faNum(msgs.length)} ارسال شد`);
     setSel({});
   };
 
@@ -41,8 +55,30 @@ export default function Sms() {
     <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
       <div className="toolbar">
         <Badge kind={credit > 50 ? 'ok' : 'warn'}>اعتبار: {faNum(credit)} پیامک از {faNum(CREDIT_TOTAL)}</Badge>
-        <span className="muted">این ماژول با وب‌سرویس پیامک شبیه‌سازی شده است؛ برای اتصال واقعی، خط خدماتی و کلید وب‌سرویس لازم است</span>
+        <MetalButton size="sm" icon="plug" onClick={() => setCfgOpen(o => !o)}>{cfgOpen ? 'بستن اتصال' : 'اتصال وب‌سرویس'}</MetalButton>
+        <Badge kind={data.smsCfg.provider === 'sim' ? 'info' : 'ok'}>{SMS_PROVIDER_LABEL[data.smsCfg.provider]}</Badge>
+        <span className="muted">در حالت وب‌سرویس واقعی، ارسال مستقیم از مرورگر ممکن است به CORS بخورد — کلید خط خدماتی را از پنل تنظیم کنید</span>
       </div>
+
+      {cfgOpen && (
+        <Panel icon="plug" title="اتصال وب‌سرویس پیامک">
+          <div className="form-row">
+            <Field label="سرویس‌دهنده">
+              <Select value={cfg.provider} onChange={v => setCfg({ ...cfg, provider: v as any })}
+                options={Object.entries(SMS_PROVIDER_LABEL).map(([value, label]) => ({ value, label }))} />
+            </Field>
+            <Field label={cfg.provider === 'melipayamak' ? 'نام کاربری:رمز عبور' : 'کلید API'}>
+              <TextInput value={cfg.apiKey} onChange={e => setCfg({ ...cfg, apiKey: e.target.value })} />
+            </Field>
+            <Field label="خط ارسال (اختیاری)">
+              <TextInput value={cfg.sender} onChange={e => setCfg({ ...cfg, sender: e.target.value })} />
+            </Field>
+            <div style={{ display: 'flex', alignItems: 'flex-end' }}>
+              <MetalButton icon="save" variant="gold" onClick={() => { setData({ smsCfg: cfg }); showToast('تنظیمات وب‌سرویس ذخیره شد'); }}>ذخیره اتصال</MetalButton>
+            </div>
+          </div>
+        </Panel>
+      )}
 
       <Panel icon="sms" title="ارسال گروهی پیامک">
         <div className="form-row">
@@ -75,7 +111,7 @@ export default function Sms() {
         </table>
 
         <div className="toolbar" style={{ marginTop: 12 }}>
-          <MetalButton icon="send" variant="gold" onClick={send}>ارسال به {faNum(selectedCount)} مخاطب</MetalButton>
+          <MetalButton icon="send" variant="gold" onClick={send} disabled={busy}>{busy ? 'در حال ارسال...' : `ارسال به ${faNum(selectedCount)} مخاطب`}</MetalButton>
           <MetalButton icon="check" variant="dark" onClick={() => setSel(Object.fromEntries(targets.map(p => [p.id, true])))}>انتخاب همه</MetalButton>
           <MetalButton icon="x" variant="dark" onClick={() => setSel({})}>لغو انتخاب</MetalButton>
         </div>

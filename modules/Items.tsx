@@ -2,7 +2,7 @@
 
 import React, { useState } from 'react';
 import { useStore } from '@/lib/store';
-import { Item, uid } from '@/lib/rules';
+import { Item, uid, bookStock, weightedAvgCost } from '@/lib/rules';
 import { faNum } from '@/lib/format';
 import { MetalButton, Panel, Field, TextInput, NumberInput, Select, Badge, Modal } from '@/components/ui';
 
@@ -47,7 +47,7 @@ export default function Items() {
       >
         <table className="table">
           <thead>
-            <tr><th>کد</th><th>عنوان</th><th>واحد</th><th style={{ width: 130, textAlign: 'left' }}>قیمت خرید</th><th style={{ width: 130, textAlign: 'left' }}>قیمت فروش</th><th>ارزش افزوده</th><th style={{ width: 100 }}>عملیات</th></tr>
+            <tr><th>کد</th><th>عنوان</th><th>واحد</th><th style={{ width: 120, textAlign: 'left' }}>قیمت خرید</th><th style={{ width: 120, textAlign: 'left' }}>میانگین موزون</th><th style={{ width: 120, textAlign: 'left' }}>قیمت فروش</th><th style={{ width: 90, textAlign: 'left' }}>موجودی</th><th>ارزش افزوده</th><th style={{ width: 100 }}>عملیات</th></tr>
           </thead>
           <tbody>
             {data.items.map(i => (
@@ -56,7 +56,9 @@ export default function Items() {
                 <td>{i.title}</td>
                 <td>{i.unit}</td>
                 <td className="num">{faNum(i.buyPrice)}</td>
+                <td className="num">{faNum(weightedAvgCost(data, i.id, i.buyPrice))}</td>
                 <td className="num">{faNum(i.sellPrice)}</td>
+                <td className={`num ${(bookStock(data, i.id)) < 0 ? 'diff-bad' : ''}`}>{faNum(bookStock(data, i.id))}</td>
                 <td>{i.vatable ? <Badge kind="ok">مشمول ۱۰٪</Badge> : <Badge kind="dim">معاف</Badge>}</td>
                 <td>
                   <div className="toolbar" style={{ gap: 5 }}>
@@ -66,10 +68,10 @@ export default function Items() {
                 </td>
               </tr>
             ))}
-            {!data.items.length && <tr><td colSpan={7} className="muted">کالایی ثبت نشده است</td></tr>}
+            {!data.items.length && <tr><td colSpan={9} className="muted">کالایی ثبت نشده است</td></tr>}
           </tbody>
         </table>
-        <div className="hint-box">نرخ مالیات ارزش افزوده پیش‌فرض هر ردیف فاکتور از تنظیمات (۱۰٪ — قانون ۱۴۰۵) خوانده می‌شود؛ کالای معاف نمی‌تواند مشمول باشد.</div>
+        <div className="hint-box">نرخ مالیات ارزش افزوده پیش‌فرض هر ردیف فاکتور از تنظیمات (۱۰٪ — قانون ۱۴۰۵) خوانده می‌شود. میانگین موزون بهاء = Σ(مقدار×بهای خرید)÷Σمقدار از فاکتورهای خرید و رسیدها — مبنای COGS سیستم انبار دائمی.</div>
       </Panel>
 
       {editing && (

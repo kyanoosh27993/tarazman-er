@@ -1,0 +1,258 @@
+'use client';
+
+/* انبارهای متعدد + حواله انبار — مأخذ سبحان docs/19:
+   رسید انبار (in) / حواله مصرفی (consume) / انتقال بین انبارها (transfer)
+   انتقال بین انبارها سند حسابداری ندارد (فقط جابجایی انباری) — مثل سبحان */
+
+import React, { useMemo, useState } from 'react';
+import { useStore, accMap, addSanadAuto, currentPerms } from '@/lib/store';
+import { Warehouse, WareMove, WareMoveKind, uid, bookStock, warehouseStock, weightedAvgCost, hasPerm } from '@/lib/rules';
+import { sanadRowsWareMove } from '@/lib/rules';
+import { faNum, faNumOpt } from '@/lib/format';
+import { todayStr } from '@/lib/jalali';
+import { MetalButton, Panel, Field, TextInput, NumberInput, DateInput, Select, Badge, Modal } from '@/components/ui';
+
+const KIND_LABEL: Record<WareMoveKind, string> = { in: 'رسید انبار', consume: 'حواله مصرفی', transfer: 'انتقال انبار' };
+const KIND_KIND: Record<WareMoveKind, 'ok' | 'warn' | 'info'> = { in: 'ok', consume: 'warn', transfer: 'info' };
+
+export default function Warehouses() {
+  const { data, setData, showToast, settings } = useStore();
+  const me = currentPerms({ settings, data });
+  const am = accMap(data.accounts);
+  const canCreate = hasPerm(me.perms, 'create', 'items');
+
+  const itemById = useMemo(() => new Map(data.items.map(i => [i.id, i])), [data.items]);
+  const whById = useMemo(() => new Map(data.warehouses.map(w => [w.id, w])), [data.warehouses]);
+  const sanadById = useMemo(() => new Map(data.sanads.map(s => [s.id, s])), [data.sanads]);
+
+  const [tab, setTab] = useState<'wh' | 'moves'>('wh');
+  const [whForm, setWhForm] = useState({ code: '', title: '', keeper: '' });
+  const [mvOpen, setMvOpen] = useState(false);
+  const [mvForm, setMvForm] = useState<{ date: string; kind: WareMoveKind; warehouseId: string; toWarehouseId: string; itemId: string; qty: number; unitPrice: number; counterAccId: string; desc: string }>({
+    date: todayStr(), kind: 'in', warehouseId: '', toWarehouseId: '', itemId: '', qty: 1, unitPrice: 0, counterAccId: '', desc: '',
+  });
+  const [stockWh, setStockWh] = useState('');
+
+  const addWh = () => {
+    if (!whForm.title.trim()) { showToast('عنوان انبار الزامی است', 'bad'); return; }
+    const code = whForm.code.trim() || 'W' + (data.warehouses.length + 1);
+    const w: Warehouse = { id: uid(), code, title: whForm.title.trim(), keeper: whForm.keeper.trim() };
+    setData({ warehouses: [...data.warehouses, w] });
+    setWhForm({ code: '', title: '', keeper: '' });
+    showToast(`انبار «${w.title}» ثبت شد`);
+  };
+
+  const delWh = (w: Warehouse) => {
+    if (w.id === data.warehouses[0]?.id) { showToast('انبار مرکزی (اول) قابل حذف نیست — موجودی فاکتورها به آن تعلق دارد', 'bad'); return; }
+    if (!window.confirm(`انبار «${w.title}» حذف شود؟`)) return;
+    setData({ warehouses: data.warehouses.filter(x => x.id !== w.id) });
+    showToast('انبار حذف شد');
+  };
+
+  const openMove = (kind: WareMoveKind) => {
+    if (!canCreate) { showToast('پرمیشن ایجاد حواله را ندارید', 'bad'); return; }
+    if (!data.warehouses.length) { showToast('ابتدا انبار تعریف کنید', 'bad'); return; }
+    setMvForm(f => ({ ...f, kind, warehouseId: f.warehouseId || data.warehouses[0].id, toWarehouseId: data.warehouses[1]?.id || '', unitPrice: 0 }));
+    setMvOpen(true);
+  };
+
+  const saveMove = () => {
+    if (!mvForm.itemId) { showToast('کالا الزامی است', 'bad'); return; }
+    if (!mvForm.warehouseId) { showToast('انبار مبدأ الزامی است', 'bad'); return; }
+    if (mvForm.kind === 'transfer' && (!mvForm.toWarehouseId || mvForm.toWarehouseId === mvForm.warehouseId)) { showToast('انبار مقصد باید متفاوت باشد', 'bad'); return; }
+    if (!mvForm.qty || mvForm.qty <= 0) { showToast('مقدار باید بزرگ‌تر از صفر باشد', 'bad'); return; }
+    if (mvForm.kind === 'consume' && !mvForm.counterAccId) { showToast('حساب هزینه مصرف الزامی است', 'bad'); return; }
+    const no = data.counters.ware;
+    const m: WareMove = {
+      id: uid(), no, date: mvForm.date, kind: mvForm.kind,
+      warehouseId: mvForm.warehouseId, toWarehouseId: mvForm.kind === 'transfer' ? mvForm.toWarehouseId : undefined,
+      itemId: mvForm.itemId, qty: mvForm.qty, unitPrice: mvForm.unitPrice,
+      desc: mvForm.desc, createdBy: me.userId || undefined,
+    };
+    let sanads = data.sanads;
+    let sanadId: string | undefined;
+    if (mvForm.kind !== 'transfer') {
+      const drafts = sanadRowsWareMove(m, am, mvForm.counterAccId);
+      if (drafts.some(d => !d.accountId)) { showToast('حساب موجودی/هزینه در کدینگ یافت نشد', 'bad'); return; }
+      const auto = addSanadAuto(data, drafts, m.date, `${KIND_LABEL[m.kind]} شماره ${no}`, `${KIND_LABEL[m.kind]} ${no}`,
+        { locked: settings.lockSanads, createdBy: me.userId || undefined });
+      sanads = auto.sanads;
+      sanadId = auto.sanad.id;
+      setData({ warehouses: data.warehouses, wareMoves: [...data.wareMoves, { ...m, sanadId }], sanads, counters: { ...auto.counters, ware: no + 1 } });
+      showToast(`${KIND_LABEL[m.kind]} شماره ${no} ثبت شد — سند ${auto.sanad.no} صادر شد`);
+    } else {
+      setData({ warehouses: data.warehouses, wareMoves: [...data.wareMoves, m], counters: { ...data.counters, ware: no + 1 } });
+      showToast(`انتقال انبار شماره ${no} ثبت شد (بدون سند حسابداری)`);
+    }
+    setMvOpen(false);
+  };
+
+  const delMove = (m: WareMove) => {
+    if (!window.confirm(`${KIND_LABEL[m.kind]} شماره ${m.no} حذف شود؟`)) return;
+    setData({
+      wareMoves: data.wareMoves.filter(x => x.id !== m.id),
+      sanads: m.sanadId ? data.sanads.filter(s => s.id !== m.sanadId) : data.sanads,
+    });
+    showToast('حذف شد');
+  };
+
+  const stockRows = useMemo(() => {
+    if (!stockWh) return [];
+    return data.items.map(i => ({
+      item: i,
+      whQty: warehouseStock(data, stockWh, i.id),
+      book: bookStock(data, i.id),
+      avg: weightedAvgCost(data, i.id, i.buyPrice),
+    }));
+  }, [stockWh, data]);
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+      <div className="tabbar">
+        <button className={`tab${tab === 'wh' ? ' active' : ''}`} onClick={() => setTab('wh')}>انبارها و موجودی</button>
+        <button className={`tab${tab === 'moves' ? ' active' : ''}`} onClick={() => setTab('moves')}>رسید و حواله انبار</button>
+      </div>
+
+      {tab === 'wh' && (
+        <>
+          <Panel icon="warehouse" title="انبارهای سازمان">
+            <div className="form-row">
+              <Field label="کد"><TextInput value={whForm.code} onChange={e => setWhForm({ ...whForm, code: e.target.value })} placeholder="خودکار" /></Field>
+              <Field label="عنوان انبار"><TextInput value={whForm.title} onChange={e => setWhForm({ ...whForm, title: e.target.value })} /></Field>
+              <Field label="انباردار"><TextInput value={whForm.keeper} onChange={e => setWhForm({ ...whForm, keeper: e.target.value })} /></Field>
+              <div style={{ display: 'flex', alignItems: 'flex-end' }}>
+                <MetalButton icon="plus" variant="gold" onClick={addWh}>افزودن انبار</MetalButton>
+              </div>
+            </div>
+            <table className="table" style={{ marginTop: 10 }}>
+              <thead><tr><th style={{ width: 80 }}>کد</th><th>عنوان</th><th>انباردار</th><th style={{ width: 170 }}>عملیات</th></tr></thead>
+              <tbody>
+                {data.warehouses.map((w, i) => (
+                  <tr key={w.id}>
+                    <td className="mono">{faNumOpt(w.code)}</td>
+                    <td>{w.title} {i === 0 && <Badge kind="info">مرکزی — انبار پیش‌فرض فاکتورها</Badge>}</td>
+                    <td className="muted">{w.keeper || '—'}</td>
+                    <td><MetalButton size="icon" icon="trash" variant="danger" onClick={() => delWh(w)} /></td>
+                  </tr>
+                ))}
+                {!data.warehouses.length && <tr><td colSpan={4} className="muted">انباری تعریف نشده است</td></tr>}
+              </tbody>
+            </table>
+          </Panel>
+
+          <Panel icon="layers" title="موجودی انبار به تفکیک کالا"
+            actions={
+              <Select value={stockWh} onChange={setStockWh}
+                options={data.warehouses.map(w => ({ value: w.id, label: w.title }))} />
+            }
+          >
+            {stockWh ? (
+              <div className="scroll-y" style={{ maxHeight: '40vh' }}>
+                <table className="table">
+                  <thead><tr><th>کالا</th><th style={{ width: 130, textAlign: 'left' }}>موجودی این انبار</th><th style={{ width: 130, textAlign: 'left' }}>موجودی کل دفتر</th><th style={{ width: 150, textAlign: 'left' }}>میانگین موزون بهاء</th></tr></thead>
+                  <tbody>
+                    {stockRows.map(r => (
+                      <tr key={r.item.id}>
+                        <td>{r.item.code} — {r.item.title}</td>
+                        <td className={`num ${r.whQty < 0 ? 'diff-bad' : ''}`}>{faNum(r.whQty)} {r.item.unit}</td>
+                        <td className={`num ${r.book < 0 ? 'diff-bad' : ''}`}>{faNum(r.book)}</td>
+                        <td className="num">{faNum(r.avg)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ) : <div className="muted">یک انبار انتخاب کنید</div>}
+            <div className="hint-box">موجودی کل دفتر = خرید − فروش ± رسید/مصرف؛ میانگین موزون بهاء = Σ(مقدار × بهاء خرید) ÷ Σمقدار — مبنای COGS در «سیستم انبار دائمی».</div>
+          </Panel>
+        </>
+      )}
+
+      {tab === 'moves' && (
+        <Panel icon="exchange" title="رسید و حواله انبار"
+          actions={
+            <div className="toolbar">
+              <MetalButton size="sm" icon="receive" variant="green" onClick={() => openMove('in')}>رسید انبار</MetalButton>
+              <MetalButton size="sm" icon="send" variant="gold" onClick={() => openMove('consume')}>حواله مصرفی</MetalButton>
+              <MetalButton size="sm" icon="exchange" onClick={() => openMove('transfer')}>انتقال انبار</MetalButton>
+            </div>
+          }
+        >
+          <div className="scroll-y" style={{ maxHeight: '50vh' }}>
+            <table className="table">
+              <thead><tr><th style={{ width: 60 }}>شماره</th><th style={{ width: 100 }}>تاریخ</th><th style={{ width: 110 }}>نوع</th><th>کالا</th><th style={{ width: 80 }}>مقدار</th><th>مبدأ → مقصد</th><th style={{ width: 120, textAlign: 'left' }}>مبلغ</th><th>سند</th><th style={{ width: 60 }} /></tr></thead>
+              <tbody>
+                {data.wareMoves.slice().sort((a, b) => b.no - a.no).map(m => (
+                  <tr key={m.id}>
+                    <td className="mono">{m.no}</td>
+                    <td className="mono">{m.date}</td>
+                    <td><Badge kind={KIND_KIND[m.kind]}>{KIND_LABEL[m.kind]}</Badge></td>
+                    <td>{itemById.get(m.itemId)?.title}</td>
+                    <td className="num">{faNum(m.qty)}</td>
+                    <td className="muted">{whById.get(m.warehouseId)?.title || '—'}{m.kind === 'transfer' ? ` → ${whById.get(m.toWarehouseId || '')?.title || '—'}` : ''}</td>
+                    <td className="num">{m.kind === 'transfer' ? '—' : faNum(m.qty * m.unitPrice)}</td>
+                    <td>
+                      {m.sanadId && sanadById.get(m.sanadId)
+                        ? <MetalButton size="sm" onClick={() => showToast(`سند شماره ${sanadById.get(m.sanadId!)!.no}`)}>سند {sanadById.get(m.sanadId!)!.no}</MetalButton>
+                        : m.kind === 'transfer' ? 'بدون سند' : '—'}
+                    </td>
+                    <td><MetalButton size="icon" icon="trash" variant="danger" onClick={() => delMove(m)} /></td>
+                  </tr>
+                ))}
+                {!data.wareMoves.length && <tr><td colSpan={9} className="muted">حواله‌ای ثبت نشده است</td></tr>}
+              </tbody>
+            </table>
+          </div>
+        </Panel>
+      )}
+
+      {mvOpen && (
+        <Modal title={`ثبت ${KIND_LABEL[mvForm.kind]}`} onClose={() => setMvOpen(false)} wide>
+          <div className="form-row">
+            <Field label="تاریخ"><DateInput value={mvForm.date} onChange={v => setMvForm({ ...mvForm, date: v })} /></Field>
+            <Field label="کالا">
+              <Select value={mvForm.itemId} onChange={v => {
+                const it = itemById.get(v);
+                setMvForm({ ...mvForm, itemId: v, unitPrice: mvForm.kind === 'in' ? (it?.buyPrice || 0) : weightedAvgCost(data, v, it?.buyPrice || 0) });
+              }} options={data.items.map(i => ({ value: i.id, label: `${i.code} — ${i.title}` }))} />
+            </Field>
+            <Field label="مقدار"><NumberInput value={mvForm.qty} onChange={v => setMvForm({ ...mvForm, qty: v })} /></Field>
+            <Field label={mvForm.kind === 'in' ? 'بهای واحد خرید' : 'بهای واحد (میانگین موزون)'}>
+              <NumberInput value={mvForm.unitPrice} onChange={v => setMvForm({ ...mvForm, unitPrice: v })} />
+            </Field>
+            <Field label="انبار مبدأ">
+              <Select value={mvForm.warehouseId} onChange={v => setMvForm({ ...mvForm, warehouseId: v })}
+                options={data.warehouses.map(w => ({ value: w.id, label: w.title }))} />
+            </Field>
+            {mvForm.kind === 'transfer' && (
+              <Field label="انبار مقصد">
+                <Select value={mvForm.toWarehouseId} onChange={v => setMvForm({ ...mvForm, toWarehouseId: v })}
+                  options={data.warehouses.filter(w => w.id !== mvForm.warehouseId).map(w => ({ value: w.id, label: w.title }))} />
+              </Field>
+            )}
+            {mvForm.kind !== 'transfer' && (
+              <Field label={mvForm.kind === 'in' ? 'طرف حساب رسید (حساب بستانکار)' : 'حساب هزینه مصرف'}>
+                <Select value={mvForm.counterAccId} onChange={v => setMvForm({ ...mvForm, counterAccId: v })}
+                  options={data.accounts.filter(a => a.isLeaf && !['1101', '1102', '1103', '1201'].some(c => a.code.startsWith(c))).map(a => ({ value: a.id, label: `${a.code} — ${a.title}` }))} />
+              </Field>
+            )}
+            <div style={{ gridColumn: 'span 2' }}>
+              <Field label="شرح"><TextInput value={mvForm.desc} onChange={e => setMvForm({ ...mvForm, desc: e.target.value })} /></Field>
+            </div>
+          </div>
+          <div className="hint-box">
+            {mvForm.kind === 'transfer'
+              ? 'انتقال بین انبارها سند حسابداری ندارد — فقط موجودی دو انبار جابجا می‌شود.'
+              : mvForm.kind === 'in'
+                ? 'سند رسید: بدهکار موجودی کالا (1201) / بستانکار طرف حساب.'
+                : 'سند حواله مصرفی: بدهکار حساب هزینه / بستانکار موجودی کالا.'}
+          </div>
+          <div className="toolbar" style={{ marginTop: 12 }}>
+            <MetalButton icon="save" variant="gold" onClick={saveMove}>ثبت</MetalButton>
+            <MetalButton icon="x" variant="dark" onClick={() => setMvOpen(false)}>انصراف</MetalButton>
+          </div>
+        </Modal>
+      )}
+    </div>
+  );
+}
