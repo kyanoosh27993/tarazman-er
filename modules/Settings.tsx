@@ -109,6 +109,8 @@ export default function Settings() {
           <Field label="تلفن"><TextInput value={comp.phone} onChange={e => setComp({ ...comp, phone: e.target.value })} /></Field>
           <Field label="آدرس"><TextInput value={comp.address} onChange={e => setComp({ ...comp, address: e.target.value })} /></Field>
           <Field label="شناسه فروشنده مودیان (اختیاری)"><TextInput value={comp.moadianSellerId} onChange={e => setComp({ ...comp, moadianSellerId: e.target.value })} /></Field>
+          <Field label="کدپستی فروشنده (صورتحساب رسمی — بند ۹)"><TextInput className="input mono" value={comp.postalCode || ''} onChange={e => setComp({ ...comp, postalCode: e.target.value })} /></Field>
+          <Field label="شناسه یکتای حافظه مالیاتی (۶ کاراکتر — بند ۹)"><TextInput className="input mono" value={comp.taxMemoryId || ''} onChange={e => setComp({ ...comp, taxMemoryId: e.target.value })} placeholder="مثال: B3X7K2" /></Field>
         </div>
         <div className="toolbar" style={{ marginTop: 10 }}>
           <MetalButton icon="save" variant="gold" onClick={() => { setData({ company: comp }); showToast('مشخصات کسب‌وکار ذخیره شد'); }}>ذخیره مشخصات</MetalButton>

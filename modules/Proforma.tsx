@@ -11,6 +11,7 @@ import { uid, invoiceTotals, rowCalc, proformaExpired, sanadRowsInvoiceSell, san
 import { faNum } from '@/lib/format';
 import { todayStr, parseJ, gToJ, jToG, fmtJDate } from '@/lib/jalali';
 import { MetalButton, Panel, Field, TextInput, NumberInput, DateInput, Select, Badge, Modal } from '@/components/ui';
+import PrintInvoice from './PrintInvoice';
 
 const STATUS_LABEL: Record<ProformaStatus, string> = {
   pending: 'در انتظار', accepted: 'تأیید طرف', canceled: 'ابطال‌شده', expired: 'منقضی', converted: 'تبدیل به فاکتور',
@@ -36,6 +37,7 @@ export default function Proforma({ params }: { params?: any }) {
   const [form, setForm] = useState<{ date: string; validUntil: string; partnerId: string; desc: string; rows: InvoiceRow[] }>({ date: todayStr(), validUntil: '', partnerId: '', desc: '', rows: [] });
   const [open, setOpen] = useState(false);
   const [detail, setDetail] = useState<ProformaDoc | null>(null);
+  const [printPf, setPrintPf] = useState<string | null>(null);
 
   const addRow = () => setForm(f => ({ ...f, rows: [...f.rows, { id: uid(), itemId: '', qty: 1, price: 0, discount: 0, vatRate: vatDefault, vatable: true }] }));
 
@@ -206,6 +208,7 @@ export default function Proforma({ params }: { params?: any }) {
                   </td>
                   <td>
                     <div className="toolbar" style={{ gap: 5 }}>
+                      <MetalButton size="icon" icon="print" title="خروجی رسمی پیش‌فاکتور با سربرگ اداره دارایی (بند ۹)" onClick={() => setPrintPf(p.id)} />
                       <MetalButton size="icon" icon="doc" title="مشاهده ردیف‌ها" onClick={() => setDetail(p)} />
                       {(p.status === 'pending' || p.status === 'accepted') && (
                         <MetalButton size="sm" icon="cart" title={`تبدیل به ${INV_LABEL[kind]}`} onClick={() => convert(p)}>تبدیل</MetalButton>
@@ -246,6 +249,24 @@ export default function Proforma({ params }: { params?: any }) {
           </table>
         </Modal>
       )}
+
+      {/* خروجی رسمی پیش‌فاکتور (بند ۹) — نیازمند ثبت در فاکتورها: پیش‌فاکتور تبدیل‌شده، فاکتور متناظر دارد */}
+      {printPf && (() => {
+        const pf = data.proformas.find(x => x.id === printPf);
+        const mirror = pf ? data.invoices.find(i => i.kind === (pf.kind as any) && i.partnerId === pf.partnerId && Math.abs(invoiceTotals(i).total - invoiceTotals(pf).total) < 1) : null;
+        return (
+          <Modal title="خروجی رسمی پیش‌فاکتور" onClose={() => setPrintPf(null)} wide>
+            {mirror ? (
+              <PrintInvoice invoiceId={mirror.id} onClose={() => setPrintPf(null)} preFactor />
+            ) : (
+              <div className="hint-box">
+                این پیش‌فاکتور هنوز به فاکتور تبدیل نشده است؛ خروجی رسمی «پیش فاکتور فروش کالا و خدمات» پس از تبدیل به فاکتور با دکمه «تبدیل» در دسترس است
+                (اطلاعات خریدار و فروشنده در فرم طرف حساب‌ها تکمیل شود — بند ۹).
+              </div>
+            )}
+          </Modal>
+        );
+      })()}
     </div>
   );
 }

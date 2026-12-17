@@ -1,8 +1,15 @@
 'use client';
 
-/* خروجی رسمی فاکتور — سربرگ کسب‌وکار + شماره مالیاتی (ماده ۹۶ الگوی ۷.۹)
-   + مبلغ به حروف + تأییدکنندگان خروجی (FORM_VERIFIERS)
-   چاپ با window.print و استایل @media print در globals.css */
+/* خروجی رسمی صورتحساب — موج ۵ پلن ۰۲ (بند ۹)
+ * بازطراحی کامل مطابق ساختار «صورتحساب فروش کالا و خدمات» مورد قبول سازمان امور مالیاتی:
+ *   سربرگ رسمی (عنوان قانونی + شناسه یکتای حافظه مالیاتی + شماره مالیاتی ماده ۹۶)
+ *   مشخصات کامل فروشنده و خریدار (نوع شخص، شناسه ملی، کد اقتصادی، نشانی، کدپستی، تلفن)
+ *   جدول ردیف‌ها: ردیف / شرح کالا-خدمت / شناسه مالیاتی کالا / مقدار / واحد / مبلغ واحد /
+ *     مبلغ ردیف / تخفیف / مبلغ پس از تخفیف / نرخ مالیات / مبلغ مالیات و عوارض / جمع کل ردیف
+ *   جمع‌های قانونی + مبلغ به حروف + امضاها
+ * حالت پیش‌فاکتور: عنوان «پیش فاکتور فروش کالا و خدمات» (بند ۹)
+ * چاپ با window.print و استایل @media print در globals.css
+ */
 
 import React, { useMemo } from 'react';
 import { useStore, currentPerms } from '@/lib/store';
@@ -12,7 +19,9 @@ import { faNum, faNumOpt } from '@/lib/format';
 import { parseJ, longDate } from '@/lib/jalali';
 import { MetalButton } from '@/components/ui';
 
-export default function PrintInvoice({ invoiceId, onClose }: { invoiceId: string; onClose: () => void }) {
+export default function PrintInvoice({ invoiceId, onClose, preFactor = false }: {
+  invoiceId: string; onClose: () => void; preFactor?: boolean;
+}) {
   const { data, settings, showToast } = useStore();
   const inv = data.invoices.find(i => i.id === invoiceId);
   const { fullName } = currentPerms({ settings, data });
@@ -22,6 +31,7 @@ export default function PrintInvoice({ invoiceId, onClose }: { invoiceId: string
   const verifiers = useMemo(() => verifiersOf(data.verifiers, inv?.kind === 'sell' ? 'invoiceSell' : 'invoiceBuy'), [data.verifiers, inv?.kind]);
   const totals = inv ? invoiceTotals(inv) : null;
   const taxNo = inv ? invoiceTaxNo(data.company, inv) : '';
+  const comp = data.company;
 
   if (!inv || !totals) {
     return <div className="muted">فاکتور یافت نشد</div>;
@@ -33,6 +43,26 @@ export default function PrintInvoice({ invoiceId, onClose }: { invoiceId: string
   };
 
   const isSell = inv.kind === 'sell';
+  /* عنوان قانونی دقیق (بند ۹): صورتحساب / پیش فاکتور فروش کالا و خدمات */
+  const docTitle = preFactor
+    ? `پیش فاکتور ${isSell ? 'فروش' : 'خرید'} کالا و خدمات`
+    : `صورتحساب ${isSell ? 'فروش' : 'خرید'} کالا و خدمات`;
+
+  /* فروشنده/خریدار — در فاکتور فروش، فروشنده = شرکت و خریدار = طرف حساب؛ در خرید برعکس */
+  const seller = isSell ? { ...comp } : {
+    title: partner?.title || '', nationalId: partner?.nationalId || '', economicCode: partner?.economicCode || '',
+    address: partner?.address || '', phone: partner?.phone || '', postalCode: partner?.postalCode || '',
+    personType: partner?.personType,
+  };
+  const buyer = isSell ? {
+    title: partner?.title || '', nationalId: partner?.nationalId || '', economicCode: partner?.economicCode || '',
+    address: partner?.address || '', phone: partner?.phone || '', postalCode: partner?.postalCode || '',
+    personType: partner?.personType,
+  } : { ...comp, personType: 'legal' as const };
+
+  const infoRow = (label: string, value: string, mono = false) => (
+    <tr><td className="pi-label">{label}:</td><td className={mono ? 'mono' : ''}>{value || '—'}</td></tr>
+  );
 
   return (
     <div>
@@ -44,44 +74,79 @@ export default function PrintInvoice({ invoiceId, onClose }: { invoiceId: string
       </div>
 
       <div id="print-area" className="print-doc" dir="rtl">
-        {/* سربرگ */}
+        {/* ===== سربرگ رسمی ===== */}
         <div className="print-head">
-          <div className="ph-title">{data.company.title || 'شرکت —'}</div>
-          <div className="ph-sub">
-            شناسه ملی: {faNumOpt(data.company.nationalId || '—')} &nbsp;|&nbsp;
-            کد اقتصادی: {faNumOpt(data.company.economicCode || '—')} &nbsp;|&nbsp;
-            تلفن: {faNumOpt(data.company.phone || '—')}
-          </div>
-          <div className="ph-sub">{data.company.address}</div>
-          <div className="ph-doc-line">
-            <b>{isSell ? 'صورتحساب فروش کالا و خدمات' : 'صورتحساب خرید کالا و خدمات'}</b>
-          </div>
+          <div className="ph-title">{comp.title || 'شرکت —'}</div>
+          <div className="ph-doc-line" style={{ fontSize: 16 }}><b>{docTitle}</b></div>
+          <div className="ph-sub">صورتحساب صادره بر اساس ماده ۱۶۹ قانون مالیات‌های مستقیم و نظام صورتحساب الکترونیکی</div>
         </div>
 
-        {/* مشخصات فاکتور */}
+        {/* ===== مشخصات سند ===== */}
         <table className="print-meta">
           <tbody>
             <tr>
-              <td>شماره فاکتور: <b>{faNum(inv.no)}</b></td>
-              <td>تاریخ: <b>{longDate(parseJ(inv.date)!)}</b></td>
+              <td>شماره {preFactor ? 'پیش‌فاکتور' : 'صورتحساب'}: <b>{faNum(inv.no)}</b></td>
+              <td>تاریخ صدور: <b>{longDate(parseJ(inv.date)!)}</b></td>
               <td>شماره مالیاتی: <b className="mono">{faNumOpt(taxNo)}</b></td>
             </tr>
+          </tbody>
+        </table>
+
+        {/* ===== مشخصات طرفین (بند ۹) ===== */}
+        <table className="pi-parties">
+          <tbody>
             <tr>
-              <td colSpan={3}>
-                {isSell ? 'مشخصات خریدار' : 'مشخصات فروشنده'}: <b>{partner?.title}</b>
-                {partner?.nationalId && <> — شناسه ملی: {faNumOpt(partner.nationalId)}</>}
-                {partner?.phone && <> — تلفن: {faNumOpt(partner.phone)}</>}
+              <th style={{ width: '50%' }}>مشخصات فروشنده</th>
+              <th>مشخصات خریدار</th>
+            </tr>
+            <tr>
+              <td>
+                <table className="pi-info">
+                  <tbody>
+                    {infoRow('نام فروشنده', seller.title)}
+                    {infoRow('نوع شخص', (seller as any).personType === 'legal' ? 'حقوقی' : 'حقیقی')}
+                    {infoRow('شناسه ملی / کد ملی', seller.nationalId, true)}
+                    {infoRow('کد اقتصادی', seller.economicCode, true)}
+                    {infoRow('نشانی', seller.address)}
+                    {infoRow('کدپستی', seller.postalCode, true)}
+                    {infoRow('تلفن', seller.phone, true)}
+                    {comp.taxMemoryId && infoRow('شناسه یکتای حافظه مالیاتی', comp.taxMemoryId, true)}
+                  </tbody>
+                </table>
+              </td>
+              <td>
+                <table className="pi-info">
+                  <tbody>
+                    {infoRow('نام خریدار', buyer.title)}
+                    {infoRow('نوع شخص', (buyer as any).personType === 'legal' ? 'حقوقی' : 'حقیقی')}
+                    {infoRow('شناسه ملی / کد ملی', buyer.nationalId, true)}
+                    {infoRow('کد اقتصادی', buyer.economicCode, true)}
+                    {infoRow('نشانی', buyer.address)}
+                    {infoRow('کدپستی', buyer.postalCode, true)}
+                    {infoRow('تلفن', buyer.phone, true)}
+                  </tbody>
+                </table>
               </td>
             </tr>
           </tbody>
         </table>
 
-        {/* ردیف‌های کالا */}
-        <table className="print-table">
+        {/* ===== ردیف‌های کالا و خدمات — ساختار صورتحساب رسمی ===== */}
+        <table className="print-table pi-table">
           <thead>
             <tr>
-              <th>#</th><th>شرح کالا/خدمت</th><th>مقدار</th><th>مبلغ واحد (ریال)</th>
-              <th>تخفیف</th><th>مالیات٪</th><th>جمع (ریال)</th>
+              <th>#</th>
+              <th>شرح کالا / خدمت</th>
+              <th>شناسه مالیاتی کالا</th>
+              <th>مقدار</th>
+              <th>واحد</th>
+              <th>مبلغ واحد (ریال)</th>
+              <th>مبلغ ردیف (ریال)</th>
+              <th>تخفیف (ریال)</th>
+              <th>مبلغ پس از تخفیف</th>
+              <th>نرخ مالیات ٪</th>
+              <th>مالیات و عوارض</th>
+              <th>جمع کل ردیف</th>
             </tr>
           </thead>
           <tbody>
@@ -92,20 +157,26 @@ export default function PrintInvoice({ invoiceId, onClose }: { invoiceId: string
                 <tr key={r.id}>
                   <td>{faNum(i + 1)}</td>
                   <td>{it?.title || '—'}</td>
-                  <td>{faNum(r.qty)} {it?.unit}</td>
+                  <td className="mono">{it?.itemTaxId ? faNumOpt(it.itemTaxId) : '—'}</td>
+                  <td>{faNum(r.qty)}</td>
+                  <td>{it?.unit}</td>
                   <td>{faNum(r.price)}</td>
+                  <td>{faNum(r.qty * r.price)}</td>
                   <td>{faNum(r.discount)}</td>
+                  <td>{faNum(c.net)}</td>
                   <td>{r.vatable ? faNumOpt(r.vatRate) : 'معاف'}</td>
+                  <td>{faNum(c.vat)}</td>
                   <td>{faNum(c.total)}</td>
                 </tr>
               );
             })}
           </tbody>
           <tfoot>
-            <tr><td colSpan={4}>جمع کل</td><td colSpan={3}>{faNum(totals.gross)}</td></tr>
-            <tr><td colSpan={4}>تخفیف</td><td colSpan={3}>{faNum(totals.discount)}</td></tr>
-            <tr><td colSpan={4}>مالیات و عوارض ارزش افزوده</td><td colSpan={3}>{faNum(totals.vat)}</td></tr>
-            <tr className="strong"><td colSpan={4}>مبلغ کل قابل پرداخت</td><td colSpan={3}>{faNum(totals.total)} ریال</td></tr>
+            <tr><td colSpan={6}>جمع کل (قبل از تخفیف)</td><td colSpan={6}>{faNum(totals.gross)} ریال</td></tr>
+            <tr><td colSpan={6}>جمع تخفیفات</td><td colSpan={6}>{faNum(totals.discount)} ریال</td></tr>
+            <tr><td colSpan={6}>جمع مبلغ پس از تخفیف</td><td colSpan={6}>{faNum(totals.net)} ریال</td></tr>
+            <tr><td colSpan={6}>جمع مالیات و عوارض ارزش افزوده</td><td colSpan={6}>{faNum(totals.vat)} ریال</td></tr>
+            <tr className="strong"><td colSpan={6}>مبلغ کل قابل پرداخت</td><td colSpan={6}>{faNum(totals.total)} ریال</td></tr>
           </tfoot>
         </table>
 
@@ -113,14 +184,19 @@ export default function PrintInvoice({ invoiceId, onClose }: { invoiceId: string
         <div className="print-words">
           مبلغ به حروف: <b>{amountToWords(totals.total, settings.currency || 'ریال')}</b>
         </div>
-        {inv.desc && <div className="print-desc">شرح: {inv.desc}</div>}
+        {inv.desc && <div className="print-desc">توضیحات: {inv.desc}</div>}
 
         {/* امضاها */}
         <div className="print-signs">
           <div className="ps-cell">
-            <div className="ps-head">مهر و امضای {isSell ? 'فروشنده' : 'خریدار'}</div>
+            <div className="ps-head">مهر و امضای فروشنده</div>
             <div className="ps-space" />
-            <div className="ps-name">{data.company.title}</div>
+            <div className="ps-name">{isSell ? comp.title : partner?.title}</div>
+          </div>
+          <div className="ps-cell">
+            <div className="ps-head">امضای خریدار</div>
+            <div className="ps-space" />
+            <div className="ps-name">{isSell ? partner?.title : comp.title}</div>
           </div>
           {verifiers.map((v, i) => (
             <div className="ps-cell" key={v.id}>
@@ -136,7 +212,7 @@ export default function PrintInvoice({ invoiceId, onClose }: { invoiceId: string
           </div>
         </div>
         <div className="print-foot">
-          این صورتحساب طبق ماده ۱۶۹ قانون مالیات‌های مستقیم و نظام صورتحساب الکترونیکی صادر شده است.
+          این صورتحساب مطابق ماده ۱۶۹ قانون مالیات‌های مستقیم و ساختار صورتحساب الکترونیکی سامانه مودیان طراحی شده است.
         </div>
       </div>
     </div>

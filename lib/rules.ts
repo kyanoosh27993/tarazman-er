@@ -358,6 +358,11 @@ export type Partner = {
   id: string; code: string; title: string;
   type: 'customer' | 'supplier' | 'both';
   phone: string; nationalId: string;
+  /* موج ۵ پلن ۰۲ — بند ۹: فیلدهای الزامی صورتحساب رسمی اداره دارایی */
+  personType?: 'real' | 'legal';   // نوع شخص: حقیقی / حقوقی
+  economicCode?: string;           // کد اقتصادی خریدار/فروشنده
+  address?: string;                // نشانی کامل
+  postalCode?: string;             // کدپستی
 };
 
 export type InvoiceRow = {
@@ -1487,6 +1492,9 @@ export type User = { id: string; username: string; fullName: string; roleId: str
 export type CompanyInfo = {
   title: string; nationalId: string; economicCode: string;
   address: string; phone: string; moadianSellerId: string;
+  /* موج ۵ پلن ۰۲ — بند ۹ */
+  postalCode?: string;      // کدپستی فروشنده
+  taxMemoryId?: string;     // شناسه یکتای حافظه مالیاتی (۶ کاراکتر)
 };
 
 /** موتور hasPerm — مطابق مدل مرجع پرمیشن (docs/15 §9):

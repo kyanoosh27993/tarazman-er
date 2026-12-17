@@ -427,3 +427,16 @@ body.no-anim *, body.no-anim *::before, body.no-anim *::after { transition: none
   .modal-back, .glass-strong { background: transparent !important; backdrop-filter: none !important; overflow: visible !important; }
   @page { size: A4; margin: 8mm; }
 }
+
+/* ===== موج ۵ پلن ۰۲ — بند ۹: صورتحساب رسمی اداره دارایی ===== */
+.pi-parties { width: 100%; border-collapse: collapse; margin: 10px 0; border: 1.5px solid #333; }
+.pi-parties th { background: #eee; border: 1px solid #333; padding: 5px 8px; font-size: 12.5px; }
+.pi-parties td { border: 1px solid #333; padding: 0; vertical-align: top; }
+.pi-info { width: 100%; border-collapse: collapse; }
+.pi-info td { border: 1px solid #ddd; padding: 3px 7px; font-size: 11.5px; }
+.pi-label { width: 130px; background: #f6f6f6; font-weight: 600; white-space: nowrap; }
+.pi-table th, .pi-table td { font-size: 11px; padding: 4px 5px; }
+.pi-table thead th { background: #eee; }
+@media print {
+  .pi-parties, .pi-parties th, .pi-parties td, .pi-info td { border-color: #333; }
+}
