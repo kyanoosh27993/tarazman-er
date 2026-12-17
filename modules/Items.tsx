@@ -13,7 +13,7 @@
 
 import React, { useMemo, useState } from 'react';
 import { useStore } from '@/lib/store';
-import { Item, ItemGroup, ItemSub, ItemCat, uid, bookStock, weightedAvgCost, recipeCost, suggestedPrice,
+import { Item, ItemGroup, ItemSub, ItemCat, uid, bookStock, bookStockAll, weightedAvgCost, weightedAvgCostAll, recipeCost, suggestedPrice,
   nextGroupCode, nextSubCode, nextCatCode, nextItemCode, itemChain, itemActive,
   itemMonthlyUsage, itemAnnualUsage, itemMinOrderQty, itemTopSupplier, itemBuyPriceStats, unit2ToUnit3Coef, reorderPoint, avgDailyUsage } from '@/lib/rules';
 import { faNum, faNumOpt } from '@/lib/format';
@@ -27,6 +27,9 @@ const VAT_HINT = 'نرخ مالیات ارزش افزوده هر کالا جدا
 
 export default function Items() {
   const { data, setData, showToast } = useStore();
+  /* v7.1.0 (C-02): یک‌پاس موجودی/میانگین برای جدول — هم‌ارز تست‌شده با bookStock/weightedAvgCost */
+  const stockMap = useMemo(() => bookStockAll(data), [data]);
+  const avgMap = useMemo(() => weightedAvgCostAll(data), [data]);
   /* دریل سه‌سطحی: کلیک هر ردیف سطح بالاتر، سطح بعد را باز می‌کند */
   const [selGroup, setSelGroup] = useState<string | null>(null);
   const [selSub, setSelSub] = useState<string | null>(null);
@@ -215,10 +218,10 @@ export default function Items() {
     { key: 'unit3', label: 'واحد سوم (ضریب)', width: 110, render: i => (i.unit3 ? `${i.unit3}=${faNum(i.unit3Coef || 0)}` : <span className="muted">—</span>), val: i => i.unit3 || '' },
     { key: 'exp', label: 'تاریخ مصرف', kind: 'date', width: 95, render: i => (i.expiryDate ? <span className="mono">{faNumOpt(i.expiryDate)}</span> : <span className="muted">—</span>), val: i => i.expiryDate || '' },
     { key: 'loc', label: 'قفسه/ردیف', width: 90, render: i => (i.shelf || i.rowNo ? `${i.shelf || '—'}/${i.rowNo || '—'}` : <span className="muted">—</span>), val: i => `${i.shelf || ''}${i.rowNo || ''}` },
-    { key: 'stock', label: 'موجودی', kind: 'num', width: 90, render: i => <span className={bookStock(data, i.id) < 0 ? 'diff-bad' : ''}>{faNum(bookStock(data, i.id))}</span>, val: i => bookStock(data, i.id) },
+    { key: 'stock', label: 'موجودی', kind: 'num', width: 90, render: i => { const st = stockMap.get(i.id) || 0; return <span className={st < 0 ? 'diff-bad' : ''}>{faNum(st)}</span>; }, val: i => stockMap.get(i.id) || 0 },
     { key: 'muse', label: 'مصرف ماهانه', kind: 'num', width: 100, render: i => faNum(itemMonthlyUsage(data, i.id)), val: i => itemMonthlyUsage(data, i.id) },
     { key: 'yuse', label: 'مصرف سالانه', kind: 'num', width: 100, render: i => faNum(itemAnnualUsage(data, i.id)), val: i => itemAnnualUsage(data, i.id) },
-    { key: 'rop', label: 'نقطه سفارش', kind: 'num', width: 95, render: i => { const rp = reorderPoint(i, avgDailyUsage(data, i.id, 3)); const st = bookStock(data, i.id); return st <= rp ? <span className="diff-bad">{faNum(rp)} ▼</span> : faNum(rp); }, val: i => reorderPoint(i, avgDailyUsage(data, i.id, 3)) },
+    { key: 'rop', label: 'نقطه سفارش', kind: 'num', width: 95, render: i => { const rp = reorderPoint(i, avgDailyUsage(data, i.id, 3)); const st = stockMap.get(i.id) || 0; return st <= rp ? <span className="diff-bad">{faNum(rp)} ▼</span> : faNum(rp); }, val: i => reorderPoint(i, avgDailyUsage(data, i.id, 3)) },
     { key: 'moq', label: 'حداقل سفارش', kind: 'num', width: 95, render: i => faNum(itemMinOrderQty(data, i)), val: i => itemMinOrderQty(data, i) },
     { key: 'last', label: 'آخرین خرید', kind: 'money', width: 110, render: i => { const st2 = itemBuyPriceStats(data, i.id); return st2.last ? faNum(st2.last.price) : <span className="muted">—</span>; }, val: i => itemBuyPriceStats(data, i.id).last?.price || 0 },
     { key: 'chg', label: 'تغییر قیمت ٪', width: 95, render: i => { const st2 = itemBuyPriceStats(data, i.id); if (!st2.last || !st2.prev) return <span className="muted">—</span>; return <span className={st2.changePct > 0 ? 'diff-bad' : st2.changePct < 0 ? 'diff-ok' : ''}>{st2.changePct > 0 ? '+' : ''}{faNum(st2.changePct)}٪</span>; }, val: i => itemBuyPriceStats(data, i.id).changePct },
@@ -507,7 +510,7 @@ export default function Items() {
             const st2 = itemBuyPriceStats(data, it2.id);
             const sup = itemTopSupplier(data, it2.id);
             const rp = reorderPoint(it2, avgDailyUsage(data, it2.id, 3));
-            const stock = bookStock(data, it2.id);
+            const stock = stockMap.get(it2.id) || 0;
             return (
               <div className="hint-box" style={{ marginTop: 10 }}>
                 <b>محاسبات هوشمند (خودکار):</b>

@@ -1,14 +1,15 @@
 name: build-win-release
 
-# موج ۹ — ساخت بسته‌های ویندوز (EXE نصبی NSIS + پرتابل) روی runner واقعی ویندوز
-# اجرا: دستی (workflow_dispatch) یا هنگام پوش تگ نسخه (v*)
-# خروجی: آرتیفکت‌های Setup / Portable برای آپلود در GitHub Releases (با CHECKSUMS)
+# ممیزی v7.1.0 — ساخت بسته‌های ویندوز (NSIS + Portable) روی runner واقعی ویندوز
+# اجرای دستی (workflow_dispatch): ساخت + smoke-test + آرتیفکت (بدون انتشار)
+# پوش تگ v*: ساخت + smoke-test + «انتشار خودکار به Release همان تگ» (B-04)
+# مجوز: حداقل لازم — contents:write فقط برای نوشتن در Release
 
 on:
   workflow_dispatch:
     inputs:
       electron_builder_args:
-        description: 'پارامترهای اضافی electron-builder (مثلا --publish never)'
+        description: 'پارامترهای اضافی electron-builder'
         required: false
         default: '--publish never'
   push:
@@ -25,7 +26,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Setup Node
+      - name: Setup Node 22
         uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -36,29 +37,70 @@ jobs:
         run: |
           if (Test-Path package-lock.json) { npm ci } else { npm install }
 
-      - name: Build web assets (next build)
+      - name: TypeScript compile (tsc --noEmit)
+        shell: pwsh
+        run: npx tsc --noEmit
+
+      - name: Unit tests (vitest)
+        shell: pwsh
+        run: npx vitest run
+
+      - name: Build web assets (next build + CSP hash)
         shell: pwsh
         run: npm run build
+
+      - name: Smoke-test Electron main process (boot + IPC guards) — v7.1.0
+        shell: pwsh
+        run: |
+          # بوت واقعی main.cjs در Electron روی ویندوز: ایجاد پنجره، سرو app://، IPC ping
+          # خروجی به smoke-main.log برای شواهد TEST-EVIDENCE
+          node -e "const fs=require('fs');fs.writeFileSync('scripts/smoke-main.cjs',`+"`"+`
+            const { app } = require('electron');
+            const { spawn } = require('child_process');
+            const path = require('path');
+            const fs = require('fs');
+            const log = [];
+            const done = (code) => { fs.writeFileSync('smoke-main.log', log.join('\n')); app.exit(code); };
+            app.whenReady().then(() => {
+              try {
+                // بوت با همان main.cjs واقعی برنامه (الان require می‌شود تا فرآیند سرو شود)
+                require('./electron/main.cjs');
+                setTimeout(() => {
+                  // بدون crash تا اینجا یعنی بوت موفق؛ اسکرین‌شات لازم نیست (headless CI)
+                  log.push('BOOT_OK window-created=' + (require('electron').BrowserWindow.getAllWindows().length > 0));
+                  // IPC ping از renderer واقعی: vault read
+                  const wc = require('electron').BrowserWindow.getAllWindows()[0];
+                  if (!wc) { log.push('FAIL no-window'); done(1); return; }
+                  wc.webContents.executeJavaScript('window.tarazmanVault ? 1 : 0').then(has => {
+                    log.push('PRELOAD_BRIDGE=' + has);
+                    done(has === 1 ? 0 : 1);
+                  }).catch(e => { log.push('EXEC_FAIL ' + e.message); done(1); });
+                }, 6000);
+              } catch (e) { log.push('BOOT_FAIL ' + e.message); done(1); }
+            });
+            process.on('uncaughtException', e => { log.push('UNCAUGHT ' + e.message); done(1); });
+          `+"`"+`)"
+          npx electron scripts/smoke-main.cjs
+          Get-Content smoke-main.log
+          if (-not (Select-String -Path smoke-main.log -Pattern 'BOOT_OK' -Quiet) -or -not (Select-String -Path smoke-main.log -Pattern 'PRELOAD_BRIDGE=1' -Quiet)) { throw 'smoke-test fail' }
 
       - name: Package Windows installers (NSIS + Portable)
         shell: pwsh
         run: npx electron-builder --win nsis portable ${{ github.event.inputs.electron_builder_args || '--publish never' }}
         env:
-          # بدون گواهی امضا (DEC-30 — گواهی نزد صاحب برنامه)
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
 
       - name: Generate SHA-256 checksums (DEC-30)
         shell: pwsh
         run: |
           $files = Get-ChildItem release -File | Where-Object { $_.Extension -in '.exe','.zip' }
-          $lines = @("# Tarazman_ERP CHECKSUMS (SHA-256) — $env:GITHUB_REF_NAME", "# Verified in PowerShell: Get-FileHash <file> -Algorithm SHA256", "")
+          $lines = @("# Tarazman_ERP CHECKSUMS (SHA-256) — $env:GITHUB_REF_NAME", "# Verify (PowerShell): Get-FileHash <file> -Algorithm SHA256  |  (Linux): sha256sum -c CHECKSUMS.txt", "")
           foreach ($f in $files) {
             $h = (Get-FileHash $f.FullName -Algorithm SHA256).Hash.ToLower()
             $lines += "$h  $($f.Name)"
-            Write-Host "$h  $($f.Name)"
           }
-          # فرمت استاندارد sha256sum (بدون BOM) تا هم PowerShell و هم sha256sum -c بخوانند
           [System.IO.File]::WriteAllLines("release/CHECKSUMS.txt", $lines)
+          Get-Content release/CHECKSUMS.txt
 
       - name: Upload installer artifact
         uses: actions/upload-artifact@v4
@@ -67,5 +109,23 @@ jobs:
           path: |
             release/*.exe
             release/CHECKSUMS.txt
+            smoke-main.log
           if-no-files-found: error
           retention-days: 14
+
+      # ---- فقط هنگام پوش تگ: انتشار خودکار به Release همان تگ (B-04) ----
+      # softprops/action-gh-release: اگر Release همان تگ باشد به آن attach می‌کند؛ نبود، آن را می‌سازد
+      - name: Publish to GitHub Release (tag builds only)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_name }}
+          name: 'ترازمان_ERP ${{ github.ref_name }}'
+          draft: false
+          prerelease: false
+          files: |
+            release/Tarazman-ER-Setup-*.exe
+            release/Tarazman-ER-Portable-*.exe
+            release/CHECKSUMS.txt
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

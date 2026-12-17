@@ -1799,7 +1799,88 @@ export function weightedAvgCost(data: { invoices: Invoice[]; wareMoves: WareMove
   return qty > 0 ? Math.round(val / qty) : fallback;
 }
 
-/** سند خودکار حواله انبار */
+/** ممیزی v7.1.0 (C-02) — نسخه یک‌پاسِ میانگین موزون برای همه کالاها:
+ *  همان نتیجه دقیق weightedAvgCost برای هر کالا، اما با یک عبور روی فاکتورها/رسیدها
+ *  (O(n+m) به‌جای O(کالا × (n+m))) — برای جدول‌های بزرگ Items/Warehouses/Production.
+ *  اثبات هم‌ارزی در تست financial-v71 (روی همان داده خروجی دو تابع یکی است). */
+export function weightedAvgCostAll(data: { invoices: Invoice[]; wareMoves: WareMove[] }): Map<string, number> {
+  const qty = new Map<string, number>();
+  const val = new Map<string, number>();
+  const bump = (id: string, q: number, v: number) => {
+    qty.set(id, (qty.get(id) || 0) + q);
+    val.set(id, (val.get(id) || 0) + v);
+  };
+  for (const inv of data.invoices) {
+    if (inv.kind !== 'buy') continue;
+    if (inv.fromMoveId) continue; // فاکتور نمایشی رسید مبدأ — قاعده ماده ۴
+    for (const r of inv.rows) bump(r.itemId, r.qty, r.qty * r.price);
+  }
+  for (const m of data.wareMoves) {
+    if (m.kind !== 'in' || !m.itemId) continue;
+    if (m.fromInvoiceId) continue; // رسید نمایشی فاکتور
+    bump(m.itemId, m.qty, m.qty * (m.unitPrice || 0));
+  }
+  const out = new Map<string, number>();
+  for (const [id, q] of qty) out.set(id, q > 0 ? Math.round((val.get(id) || 0) / q) : 0);
+  return out;
+}
+
+/** ممیزی v7.1.0 (C-02) — یک‌پاس موجودی کتابی همه کالاها (هم‌ارز دقیق bookStock) */
+export function bookStockAll(data: { invoices: Invoice[]; wareMoves: WareMove[] }): Map<string, number> {
+  const m = new Map<string, number>();
+  const bump = (id: string, q: number) => { if (id) m.set(id, (m.get(id) || 0) + q); };
+  for (const inv of data.invoices) {
+    if (inv.fromMoveId) continue;
+    for (const r of inv.rows) {
+      if (inv.kind === 'buy') bump(r.itemId, r.qty);
+      else if (inv.kind === 'sell') bump(r.itemId, -r.qty);
+      else if (inv.kind === 'buyReturn') bump(r.itemId, -r.qty);
+      else if (inv.kind === 'sellReturn') bump(r.itemId, r.qty);
+    }
+  }
+  for (const mv of data.wareMoves) {
+    if (mv.fromInvoiceId && (mv.kind === 'in' || mv.kind === 'out')) continue;
+    if (mv.itemId) {
+      if (mv.kind === 'in') bump(mv.itemId, mv.qty);
+      else if (mv.kind === 'out' || mv.kind === 'consume' || mv.kind === 'waste' || mv.kind === 'carriage') bump(mv.itemId, -mv.qty);
+      else if (mv.kind === 'convert') bump(mv.itemId, -mv.qty);
+    }
+    if (mv.kind === 'convert' && mv.toItemId) bump(mv.toItemId, mv.toQty || 0);
+  }
+  return m;
+}
+
+/** ممیزی v7.1.0 (C-02) — یک‌پاس موجودی یک انبار مشخص برای همه کالاها (هم‌ارز دقیق warehouseStock) */
+export function warehouseStockAll(data: { warehouses: Warehouse[]; invoices: Invoice[]; wareMoves: WareMove[] }, whId: string): Map<string, number> {
+  const mainWh = data.warehouses[0];
+  const m = new Map<string, number>();
+  const bump = (id: string, q: number) => { if (id) m.set(id, (m.get(id) || 0) + q); };
+  for (const inv of data.invoices) {
+    if (inv.fromMoveId) continue;
+    const home = inv.destWarehouseId || mainWh?.id;
+    if (whId !== home) continue;
+    for (const r of inv.rows) {
+      if (inv.kind === 'buy') bump(r.itemId, r.qty);
+      else if (inv.kind === 'sell') bump(r.itemId, -r.qty);
+      else if (inv.kind === 'buyReturn') bump(r.itemId, -r.qty);
+      else if (inv.kind === 'sellReturn') bump(r.itemId, r.qty);
+    }
+  }
+  for (const mv of data.wareMoves) {
+    if (mv.fromInvoiceId && (mv.kind === 'in' || mv.kind === 'out')) continue;
+    if (mv.itemId) {
+      if (mv.kind === 'in' && mv.warehouseId === whId) bump(mv.itemId, mv.qty);
+      if ((mv.kind === 'out' || mv.kind === 'consume' || mv.kind === 'waste' || mv.kind === 'carriage') && mv.warehouseId === whId) bump(mv.itemId, -mv.qty);
+      if (mv.kind === 'transfer') {
+        if (mv.warehouseId === whId) bump(mv.itemId, -mv.qty);
+        if (mv.toWarehouseId === whId) bump(mv.itemId, mv.qty);
+      }
+      if (mv.kind === 'convert' && mv.warehouseId === whId) bump(mv.itemId, -mv.qty);
+    }
+    if (mv.kind === 'convert' && mv.toItemId && mv.warehouseId === whId) bump(mv.toItemId, mv.toQty || 0);
+  }
+  return m;
+}
 export function sanadRowsWareMove(m: WareMove, acc: AccMap, counterAccId: string): RowDraft[] {
   /* موج ۶ — انتقال بین انبارها: سند انتظامی ۸۱۰۴/۸۱۰۵ (بدون اثر بر سود و زیان — قانون یکپارچگی ماده ۱) */
   if (m.kind === 'transfer') {
