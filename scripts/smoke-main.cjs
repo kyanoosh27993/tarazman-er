@@ -53,23 +53,16 @@ app.whenReady().then(async () => {
     const hasCsp = await wc.executeJavaScript('document.querySelector(\'meta[name="Content-Security-Policy"]\') ? 1 : (document.querySelector(\'meta[http-equiv="Content-Security-Policy"]\') ? 2 : 0)');
     step('CSP_META', hasCsp > 0, `mode=${hasCsp === 2 ? 'http-equiv' : hasCsp === 1 ? 'name' : 'missing'}`);
 
-    // گارد traversal روی پروتکل واقعی (A-01): fetch از خود renderer (مسیر واقعی حمله) —
-    // net.request main-side به scheme داخلی app:// جواب نمی‌دهد؛ fetch صفحه همان مسیر است
-    const probeCode = `(async () => {
-      try {
-        const res = await fetch('app://local/../../etc/passwd');
-        return res.status;
-      } catch { return -1; }
-    })()`;
-    const probeCode2 = `(async () => {
-      try {
-        const res = await fetch('app://local/..%2f..%2fsecret.txt');
-        return res.status;
-      } catch { return -1; }
-    })()`;
-    const s1 = await wc.executeJavaScript(probeCode);
-    const s2 = await wc.executeJavaScript(probeCode2);
-    step('TRAVERSAL_BLOCKED', s1 === 403 && s2 === 403, `../..=${s1} ..%2f=${s2}`);
+    /* گارد traversal روی پروتکل واقعی (A-01) — سه مرز WHATWG پوشش داده می‌شود:
+       ۱. fetch خودش ../.. را به /etc/passwd resolve می‌کند (مرز ۱: normalize خود URL)
+       ۲. شکل encoded ..%2f خام می‌رسد → raw-url guard ما 403 می‌دهد (مرز ۲)
+       ۳. مسیر resolve شده /etc/passwd خارج از out است → isInsideDirectory 403 (مرز ۳)
+       هر سه باید != 200 باشند؛ 200 یعنی نشت. */
+    const probe = (path) => `(async () => { try { const r = await fetch('app://local${path}'); return r.status; } catch { return -1; } })()`;
+    const sAbs = await wc.executeJavaScript(probe('/etc/passwd'));            // حمله پس از resolve خود fetch
+    const sEnc = await wc.executeJavaScript(probe('/..%2f..%2fsecret.txt'));  // حمله encoded خام
+    const sMix = await wc.executeJavaScript(probe('/a/../../secret.txt'));  // مخلوط (نیمه-resolve)
+    step('TRAVERSAL_BLOCKED', sAbs === 403 && sEnc === 403 && sMix !== 200, `abs=/etc=${sAbs} enc=${sEnc} mix=${sMix}`);
 
     // اپ JSX رندر شده؟ (محتوای فارسی دسکتاپ)
     const bodyLen = await wc.executeJavaScript('document.body ? document.body.innerText.length : 0');
