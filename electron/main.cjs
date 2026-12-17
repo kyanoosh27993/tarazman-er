@@ -313,6 +313,16 @@ app.whenReady().then(() => {
   // سرو فایل‌های export ایستا از پوشه out/
   protocol.handle('app', (request) => {
     try {
+      /* A-01 — بررسی «..» روی URL خام قبل از هر normalize: new URL خودش ../.. را
+         حذف می‌کند (به / تبدیل می‌شود) و گارد پایین‌دست هرگز آزموده نمی‌شد.
+         URL خام را با regex خودمان می‌سنجیم تا همه شکل‌های .. / %2e%2e مسدود شوند. */
+      const rawUrl = String(request.url || '');
+      const rawPath = rawUrl.replace(/^app:\/\/local/, '').split('?')[0].split('#')[0];
+      let rawDecoded;
+      try { rawDecoded = decodeURIComponent(rawPath); } catch { return new Response('Bad encoding', { status: 400 }); }
+      if (rawDecoded.split('/').includes('..') || rawPath.includes('..')) {
+        return new Response('Forbidden', { status: 403 });
+      }
       const u = new URL(request.url);
       let p;
       try { p = decodeURIComponent(u.pathname); } catch { return new Response('Bad encoding', { status: 400 }); }
