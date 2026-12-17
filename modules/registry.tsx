@@ -36,6 +36,8 @@ import Financials from './Financials';
 import AuditLog from './AuditLog';
 import TaxCenter from './TaxCenter';
 import Hr from './Hr';
+import BankRecon from './BankRecon';
+import Purchasing from './Purchasing';
 
 export type ModuleComp = (props: { params?: any }) => React.ReactNode;
 
@@ -62,6 +64,8 @@ export const MODULES: Record<string, ModuleComp> = {
   auditlog: () => <AuditLog />,
   tax: () => <TaxCenter />,
   hr: () => <Hr />,
+  bankrecon: () => <BankRecon />,
+  purchasing: () => <Purchasing />,
   ledger: (p) => <Ledger params={p?.params} />,
   floatrep: (p) => <FloatReport />,
   accreview: (p) => <AccountReview params={p?.params} />,
@@ -102,6 +106,8 @@ export const MENU: MenuGroup[] = [
       { label: 'صورت‌های مالی (ترازنامه/سود و زیان)', module: 'financials', title: 'صورت‌های مالی استاندارد', icon: 'chart' },
       { label: 'بستن سال مالی', module: 'yearend', title: 'بستن سال مالی', icon: 'exchange' },
       { label: 'مرکز مالیات', module: 'tax', title: 'مرکز مالیات — چک‌لیست/۱۰۴/جرایم', icon: 'stamp' },
+      { label: 'مغایرت‌گیری بانکی', module: 'bankrecon', title: 'مغایرت‌گیری بانکی', icon: 'bank' },
+      { label: 'خرید و تدارکات', module: 'purchasing', title: 'درخواست خرید و مقایسه فروشندگان', icon: 'cart' },
     ],
   },
   {

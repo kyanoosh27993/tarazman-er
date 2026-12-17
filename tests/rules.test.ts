@@ -645,7 +645,7 @@ describe('تقویم و قالب فارسی', () => {
 
 describe('موج ۲ — زیرساخت dataStamp / partialize / پشتیبان (DEC-15 و DEC-10)', () => {
   it('نسخه برنامه و هم‌نسخگی package.json', () => {
-    expect(APP_VERSION).toBe('6.5.0');
+    expect(APP_VERSION).toBe('6.6.0');
     expect(packageVersionMatchesApp()).toBe(true);
   });
 
@@ -1018,6 +1018,81 @@ describe('موج ۵ — گزارش‌های مالیاتی و لایه HR (DEC-2
     expect(rows[0][2]).toBe('1234567');
     expect(rows[0][4]).toBe('1405-09-30'); // تا تاریخ = پایان ماه
     expect(rows[0][5]).toBe(String(line.insBase));
+  });
+})
+
+describe('موج ۶ — مغایرت‌گیری بانکی، تخصیص فاکتور، خرید (DEC-23/24/25)', () => {
+  const reconAccounts = [
+    { id: 'bank1', code: '110201', title: 'بانک ملی', level: 4, group: 'asset', kind: 'debtor', isLeaf: true },
+    { id: 'ar', code: '110401', title: 'دریافتنی', level: 4, group: 'asset', kind: 'debtor', isLeaf: true },
+    { id: 'sales', code: '410101', title: 'فروش', level: 4, group: 'income', kind: 'creditor', isLeaf: true },
+  ] as any[];
+  const mkLedger = (no: number, date: string, rows: any[][]) => ({
+    id: 's' + no, no, date, desc: '', status: 'locked', auto: false, ref: '', aatf: no,
+    rows: rows.map((r, i) => ({ id: 'r' + no + '-' + i, accountId: r[0], desc: r[1] || '', bed: r[2] || 0, bes: r[3] || 0 })),
+  }) as any;
+
+  it('bankReconcile: تطبیق مبلغ دقیق + طبقه‌بندی سه‌گانه (رفع بحرانی T-R37-1)', () => {
+    const sanads = [
+      mkLedger(1, '1405-09-01', [['bank1', 'واریز مشتری الف', 10_000_000], ['ar', 0, 10_000_000]]),
+      mkLedger(2, '1405-09-05', [['bank1', 'کارمزد', 250_000], ['ar', 0, 250_000]]),
+      mkLedger(3, '1405-09-10', [['bank1', 'چک در جریان', 5_000_000], ['ar', 0, 5_000_000]]),
+    ];
+    const stmt = [
+      { id: 'st1', date: '1405-09-01', desc: 'واریز مشتری الف', amount: 10_000_000 },
+      { id: 'st2', date: '1405-09-05', desc: 'کارمزد بانک', amount: 250_000 },
+      { id: 'st3', date: '1405-09-12', desc: 'برداشت غیرمنتظره', amount: 700_000 },
+    ];
+    const r = R.bankReconcile(sanads, reconAccounts, 'bank1', stmt, '1405-09-30');
+    expect(r.matched).toBe(2);
+    expect(r.ledgerOnly).toBe(1);   // چک در جریان — در بانک نیست
+    expect(r.stmtOnly).toBe(1);     // برداشت — در دفاتر نیست
+    expect(r.bookBalance).toBe(15_250_000); // ۱۰M + ۲۵۰k + ۵M
+    expect(r.statementBalance).toBe(10_950_000);
+    expect(r.rows.filter(x => x.status === 'ledger-only')[0].desc).toContain('چک در جریان');
+    // بازه: تراکنش بعد از uptoDate نادیده
+    const r2 = R.bankReconcile(sanads, reconAccounts, 'bank1', [], '1405-09-06');
+    expect(r2.bookBalance).toBe(10_250_000);
+  });
+
+  it('invoiceAllocationSummary: باز = کل − برگشت − تخصیص (رفع T-R36-3 بخش تخصیص)', () => {
+    const d = {
+      invoices: [
+        inv('s1', 'sell', [row('i1', 2, 1_000_000, { vatable: true, vatRate: 10 })]) as any,
+        { ...inv('sr1', 'sellReturn', [row('i1', 1, 1_000_000)]) , refInvoiceId: 's1' } as any,
+        inv('s2', 'sell', [row('i1', 1, 500_000)]) as any,
+      ],
+      partners: [{ id: 'p1', code: 'P1', title: 'خریدار', type: 'customer', phone: '', nationalId: '' } as any],
+      treasuries: [
+        { id: 't1', type: 'receive', allocations: [{ invoiceId: 's1', amount: 500_000 }] } as any,
+        { id: 't2', type: 'receive', allocations: [{ invoiceId: 's1', amount: 300_000 }] } as any,
+      ],
+    };
+    const rows = R.invoiceAllocationSummary(d as any, 'sell');
+    const s1 = rows.find(r => r.invoiceId === 's1')!;
+    expect(s1.total).toBe(2_200_000 - 1_000_000); // کل − برگشت
+    expect(s1.allocated).toBe(800_000);
+    expect(s1.open).toBe(1_200_000 - 800_000);
+    const s2 = rows.find(r => r.invoiceId === 's2')!;
+    expect(s2.open).toBe(500_000);
+  });
+
+  it('bestQuote/quoteCompare: کمترین قیمت؛ تساوی = کوتاه‌ترین تحویل (رفع T-R40-2)', () => {
+    const q: R.PurchaseRequest = {
+      id: 'p', no: 1, date: '', itemId: 'i1', qty: 10,
+      quotes: [
+        { partnerId: 'a', price: 1_000, leadDays: 5 },
+        { partnerId: 'b', price: 900, leadDays: 9 },
+        { partnerId: 'c', price: 900, leadDays: 3 },
+      ],
+      status: 'draft',
+    };
+    expect(R.bestQuote(q)!.partnerId).toBe('c'); // تساوی ۹۰۰ → تحویل کوتاه‌تر
+    const cmp = R.quoteCompare(q);
+    expect(cmp[0].best).toBe(true);
+    expect(cmp.find(x => x.partnerId === 'b')!.diffFromBest).toBe(0);
+    expect(cmp.find(x => x.partnerId === 'a')!.diffFromBest).toBe(100);
+    expect(R.bestQuote({ ...q, quotes: [] })).toBe(null);
   });
 })
 

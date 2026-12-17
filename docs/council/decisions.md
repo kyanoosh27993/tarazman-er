@@ -42,6 +42,14 @@
 
 ---
 
+## وضعیت اجرا پس از موج ۶ (۱۴۰۵/۰۹/۲۶)
+
+| # | وضعیت | شاهد |
+|---|---|---|
+| DEC-23 | ✅ اجرا شد | bankReconcile + ماژول BankRecon (طراحی کارشناس ۳۷) |
+| DEC-24 | ✅ اجرا شد | TreasuryDoc.allocations + invoiceAllocationSummary + ویرایشگر تخصیص در خزانه |
+| DEC-25 | ✅ اجرا شد | ماژول Purchasing + bestQuote/quoteCompare |
+
 ## وضعیت اجرا پس از موج ۵ (۱۴۰۵/۰۹/۲۶)
 
 | # | وضعیت | شاهد |

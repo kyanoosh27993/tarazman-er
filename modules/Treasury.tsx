@@ -2,7 +2,7 @@
 
 import React, { useMemo, useState } from 'react';
 import { useStore, accMap, addSanadAuto } from '@/lib/store';
-import { sanadRowsPosSettle, TreasuryDoc, uid, sanadRowsTreasury, toRial , assertSanadRemovable } from '@/lib/rules';
+import { sanadRowsPosSettle, TreasuryDoc, uid, sanadRowsTreasury, toRial , assertSanadRemovable, invoiceAllocationSummary } from '@/lib/rules';
 import { faNum } from '@/lib/format';
 import { todayStr } from '@/lib/jalali';
 import { MetalButton, Panel, Field, TextInput, NumberInput, DateInput, Select, Badge } from '@/components/ui';
@@ -42,6 +42,12 @@ export default function Treasury({ params }: { params?: any }) {
      فروش‌های POS در حساب واسط انتظامی ۸۱۰۶ جمع می‌شوند؛ تسویه دوره = واریز خالص به بانک
      + کارمزد ۵۲۰۷ + تسویه ۸۱۰۶ — سند خودکار پیش‌نویس با ارجاع مبدأ (ماده ۳ قانون) */
   const [posForm, setPosForm] = useState({ amount: 0, fee: 0, date: todayStr() });
+  /* ---------- موج ۶ (DEC-24 — رفع T-R36-3 بخش تخصیص): تخصیص دریافت/پرداخت به فاکتورها ---------- */
+  const [allocs, setAllocs] = useState<{ invoiceId: string; amount: number }[]>([]);
+  const openInvoices = useMemo(() =>
+    invoiceAllocationSummary(data, kind === 'receive' ? 'sell' : 'buy').filter(r => r.open > 0),
+    [data, kind]);
+  const allocSum = allocs.reduce((t, a) => t + a.amount, 0);
   const [posOpen, setPosOpen] = useState(false);
   const posTransitBal = useMemo(() => {
     let bal = 0;
@@ -85,11 +91,13 @@ export default function Treasury({ params }: { params?: any }) {
     const auto = addSanadAuto(data, sanadRowsTreasury(doc), doc.date, `${kind === 'receive' ? 'دریافت' : 'پرداخت'} شماره ${no} — ${form.desc || ''}`, `${kind === 'receive' ? 'دریافت' : 'پرداخت'} ${no}`,
       { sourceRef: { module: 'treasury', docId: doc.id, label: `${kind === 'receive' ? 'دریافت' : 'پرداخت'} شماره ${no}` } });
     const sanadId = auto.sanad.id;
-    setData({ treasuries: [...data.treasuries, { ...doc, sanadId }], sanads: auto.sanads, counters: { ...auto.counters, treasury: no + 1 } });
+    if (allocSum > rialAmount) { showToast('جمع تخصیص از مبلغ سند بیشتر است', 'bad'); return; }
+    setData({ treasuries: [...data.treasuries, { ...doc, sanadId, allocations: allocs.length ? allocs : undefined }], sanads: auto.sanads, counters: { ...auto.counters, treasury: no + 1 } });
     audit('create', kind === 'receive' ? 'دریافت' : 'پرداخت', doc.id, `شماره ${no} — سند ${auto.sanad.no} — ${faNum(rialAmount)} ریال`);
     showToast(`${kind === 'receive' ? 'دریافت' : 'پرداخت'} شماره ${no} ثبت و سند شماره ${auto.sanad.no} صادر شد`);
     setMode('list');
     setForm({ date: todayStr(), method: 'cash', treasuryAccId: am.cash, counterAccId: '', amount: 0, desc: '', currencyId: '', rate: 0 });
+    setAllocs([]);
   };
 
   const delDoc = (d: TreasuryDoc) => {
@@ -162,6 +170,41 @@ export default function Treasury({ params }: { params?: any }) {
           <div className="hint-box">
             پس از ذخیره، سند حسابداری به‌صورت <b>خودکار</b> صادر می‌شود:
             {kind === 'receive' ? ' بدهکار: حساب خزانه / بستانکار: طرف حساب' : ' بدهکار: طرف حساب / بستانکار: حساب خزانه'}
+          </div>
+          <div style={{ marginTop: 10 }}>
+            <b>تخصیص به فاکتورها (اختیاری — موج ۶):</b> باز = کل − برگشت − تخصیص‌های قبلی
+            <div className="form-row" style={{ marginTop: 6 }}>
+              <Field label="فاکتور باز">
+                <select className="select" value={''} onChange={e => {
+                  const inv = openInvoices.find(r => r.invoiceId === e.target.value);
+                  if (inv) setAllocs([...allocs, { invoiceId: inv.invoiceId, amount: Math.max(0, Math.min(inv.open, rialAmount - allocSum)) }]);
+                }}>
+                  <option value="">— افزودن فاکتور باز ({faNum(openInvoices.length)}) —</option>
+                  {openInvoices.map(r => (
+                    <option key={r.invoiceId} value={r.invoiceId}>فاکتور {r.no} — {r.partner} — باز: {r.open}</option>
+                  ))}
+                </select>
+              </Field>
+              <div style={{ alignSelf: 'flex-end' }}>
+                <span className={`badge ${allocSum > rialAmount ? 'bad' : 'info'}`}>جمع تخصیص: {faNum(allocSum)} / {faNum(rialAmount)}</span>
+              </div>
+            </div>
+            {!!allocs.length && (
+              <table className="table" style={{ maxWidth: 560 }}>
+                <tbody>
+                  {allocs.map((a, i) => {
+                    const inv = openInvoices.find(r => r.invoiceId === a.invoiceId) || data.invoices.find(x => x.id === a.invoiceId);
+                    return (
+                      <tr key={i}>
+                        <td>فاکتور شماره {inv?.no}</td>
+                        <td className="num">{faNum(a.amount)}</td>
+                        <td><MetalButton size="icon" icon="trash" variant="danger" onClick={() => setAllocs(allocs.filter((_, j) => j !== i))} /></td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            )}
           </div>
           <div className="toolbar">
             <MetalButton icon="save" variant="gold" size="lg" onClick={save}>ذخیره و صدور سند</MetalButton>

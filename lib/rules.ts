@@ -125,6 +125,8 @@ export type TreasuryDoc = {
   amount: number; desc: string; sanadId?: string;
   currencyCode?: string; // ارز سند (ثبات ارزی — فاز ۴)
   rate?: number;         // نرخ ارز لحظه سند — مبلغ به معادل ریالی ذخیره می‌شود
+  /** موج ۶ (DEC-24): تخصیص دریافت/پرداخت به فاکتورها */
+  allocations?: { invoiceId: string; amount: number }[];
 };
 
 export type Item = {
@@ -2628,4 +2630,124 @@ export function insuranceListCsv(run: PayrollRun, employees: Employee[]): { head
     headers: ['نام و نام خانوادگی', 'کد ملی', 'شماره بیمه', 'از تاریخ', 'تا تاریخ', 'مزد مشمول بیمه (ریال)', 'سهم کارگر (ریال)', 'سهم کارفرما + بیکاری (ریال)'],
     rows,
   };
+}
+
+/* ============================================================
+   موج ۶ (v6.6.0) — DEC-23: مغایرت‌گیری بانکی + DEC-24: تخصیص فاکتور + DEC-25: خرید
+   ============================================================ */
+
+/** DEC-23 — مغایرت‌گیری بانکی (رفع بحرانی T-R37-1):
+ *  تطبیق تراکنش‌های دفتری یک حساب بانک با صورت‌حساب بانک (ورودی دستی/CSV) —
+ *  جفت‌سازی بر اساس مبلغ دقیق (+ تطابق شرح به‌عنوان امتیاز) در همان بازه؛
+ *  خروجی: جفت‌های تطبیق‌شده + مانده در هر سمت + تفاوت نهایی */
+export type ReconStatementLine = { id: string; date: string; desc: string; amount: number };
+export type ReconRow = { ledgerId: string; date: string; desc: string; ledgerAmount: number; stmtId?: string; stmtDesc?: string; status: 'matched' | 'ledger-only' | 'stmt-only' };
+
+export function bankReconcile(
+  sanads: Sanad[], accounts: Account[], bankAccId: string,
+  statement: ReconStatementLine[], uptoDate?: string,
+): { rows: ReconRow[]; matched: number; ledgerOnly: number; stmtOnly: number; bookBalance: number; statementBalance: number; diff: number } {
+  const byId = new Map(accounts.map(a => [a.id, a]));
+  // سمت دفتری: تراکنش‌های حساب بانک از اسناد قطعی/قفل (بدهکار=واریز +، بستانکار=برداشت −)
+  type L = { id: string; date: string; desc: string; amount: number };
+  const ledger: L[] = [];
+  for (const s of sanads) {
+    if (s.status !== 'final' && s.status !== 'locked') continue;
+    if (uptoDate && cmpDate(s.date, uptoDate) > 0) continue;
+    for (const r of s.rows) {
+      const a = byId.get(r.accountId);
+      if (!a) continue;
+      const isBank = r.accountId === bankAccId || (a.code || '').startsWith('1102');
+      if (!isBank) continue;
+      const amt = r.bed - r.bes;
+      ledger.push({ id: s.id + '/' + r.id, date: s.date, desc: `${s.desc || 'سند'} — ${r.desc || ''}`, amount: amt });
+    }
+  }
+  // جفت‌سازی حریصانه: مبلغ مساوی نزدیک‌ترین تاریخ
+  type SLine = ReconStatementLine & { _used?: boolean };
+  const stmt: SLine[] = statement.map(l => ({ ...l }));
+  const usedStmt = new Set<string>();
+  const rows: ReconRow[] = [];
+  let matched = 0;
+  for (const l of ledger) {
+    let hit: typeof stmt[number] | undefined;
+    let bestIdx = -1;
+    let bestScore = -1;
+    for (let i = 0; i < stmt.length; i++) {
+      const st = stmt[i];
+      if (usedStmt.has(st.id) || Math.abs(st.amount - l.amount) >= 1) continue;
+      // امتیاز: تطابق شرح + نزدیکی تاریخ
+      const score = (st.desc && l.desc.includes(st.desc.slice(0, 8)) ? 2 : 0) + (st.date === l.date ? 1 : 0);
+      if (score > bestScore) { bestScore = score; hit = st; bestIdx = i; }
+    }
+    if (hit && bestIdx >= 0) {
+      usedStmt.add(hit.id);
+      matched++;
+      rows.push({ ledgerId: l.id, date: l.date, desc: l.desc, ledgerAmount: l.amount, stmtId: hit.id, stmtDesc: hit.desc, status: 'matched' });
+      stmt[bestIdx]._used = true;
+    } else {
+      rows.push({ ledgerId: l.id, date: l.date, desc: l.desc, ledgerAmount: l.amount, status: 'ledger-only' });
+    }
+  }
+  const ledgerOnly = rows.filter(r => r.status === 'ledger-only').length;
+  const stmtOnlyRows = stmt.filter(s => !s._used);
+  for (const s of stmtOnlyRows) {
+    rows.push({ ledgerId: '—', date: s.date, desc: s.desc, ledgerAmount: 0, stmtId: s.id, stmtDesc: s.desc, status: 'stmt-only' });
+  }
+  const bookBalance = ledger.reduce((t, l) => t + l.amount, 0);
+  const statementBalance = statement.reduce((t, l) => t + l.amount, 0);
+  return { rows, matched, ledgerOnly, stmtOnly: stmtOnlyRows.length, bookBalance, statementBalance, diff: bookBalance - statementBalance };
+}
+
+/** DEC-24 — خلاصه تخصیص دریافت/پرداخت به فاکتورها (رفع T-R36-3 بخش تخصیص):
+ *  باز فاکتور = جمع ردیف‌ها + مالیات − برگشت‌های متناظر − تخصیص‌های ثبت‌شده در خزانه */
+export type AllocRow = { invoiceId: string; no: number; date: string; kind: string; partner: string; total: number; allocated: number; open: number };
+
+export function invoiceAllocationSummary(
+  data: { invoices: Invoice[]; partners: Partner[]; treasuries: TreasuryDoc[]; items?: Item[] },
+  kind: 'sell' | 'buy',
+): AllocRow[] {
+  const partnerTitle = new Map(data.partners.map(p => [p.id, p.title]));
+  const out: AllocRow[] = [];
+  const mains = data.invoices.filter(i => i.kind === kind && !i.fromMoveId);
+  const returns = data.invoices.filter(i => i.kind === (kind === 'sell' ? 'sellReturn' : 'buyReturn') && !i.fromMoveId);
+  for (const inv of mains) {
+    const ret = returns.filter(r => r.refInvoiceId === inv.id).reduce((t, r) => t + invoiceTotals(r).total, 0);
+    const alloc = data.treasuries
+      .filter(t => t.type === (kind === 'sell' ? 'receive' : 'pay'))
+      .reduce((t, d) => t + (d.allocations || []).filter(a => a.invoiceId === inv.id).reduce((t2, a) => t2 + a.amount, 0), 0);
+    const total = invoiceTotals(inv).total - ret;
+    out.push({
+      invoiceId: inv.id, no: inv.no, date: inv.date, kind,
+      partner: partnerTitle.get(inv.partnerId) || '—',
+      total, allocated: alloc, open: total - alloc,
+    });
+  }
+  return out.sort((a, b) => a.no - b.no);
+}
+
+/** DEC-25 — درخواست خرید و مقایسه فروشندگان (رفع T-R40-2) */
+export type PurchaseQuote = { partnerId: string; price: number; leadDays?: number };
+export type PurchaseRequest = {
+  id: string; no: number; date: string;
+  itemId: string; qty: number;
+  quotes: PurchaseQuote[];
+  chosenQuoteId?: string;
+  status: 'draft' | 'ordered' | 'canceled';
+  desc?: string; createdBy?: string;
+};
+
+/** بهترین پیشنهاد: کمترین قیمت؛ در تساوی، کوتاه‌ترین زمان تحویل */
+export function bestQuote(q: PurchaseRequest): PurchaseQuote | null {
+  if (!q.quotes.length) return null;
+  return [...q.quotes].sort((a, b) => (a.price - b.price) || ((a.leadDays || 99) - (b.leadDays || 99)))[0];
+}
+
+/** جدول مقایسه با اختلاف نسبت به بهترین */
+export function quoteCompare(q: PurchaseRequest): { partnerId: string; price: number; leadDays?: number; diffFromBest: number; best: boolean }[] {
+  const b = bestQuote(q);
+  const bestPrice = b?.price ?? 0;
+  return q.quotes
+    .map(c => ({ ...c, diffFromBest: c.price - bestPrice, best: !!b && c.partnerId === b.partnerId }))
+    .sort((x, y) => (x.price - y.price) || ((x.leadDays || 99) - (y.leadDays || 99))); // همان منطق bestQuote
 }

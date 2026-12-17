@@ -9,6 +9,7 @@ import {
   Warehouse, WareMove, CurrencyRate, SmsCfg, GuaranteeDoc, CheckbookDoc, ProductionDoc,
   ItemGroup, ItemSub, ItemCat,
   uid, newSanadNo, sanadFromDraft, RowDraft, AccMap, DEFAULT_CODES, findAccByCode, AuditEntry, logAudit,
+  PurchaseRequest,
   newAatf, ensureAatf, itemChain, nextItemCode, assertSanadBalanced, AttDay, hashPassword,
 } from './rules';
 import { todayStr, todayJ, fmtJ } from './jalali';
@@ -85,6 +86,7 @@ export type Data = {
   itemSubs: ItemSub[];          // زیرگروه‌ها (مثل کل)
   itemCats: ItemCat[];          // دسته‌ها با سرفصل‌های مالی (مثل معین)
   auditLog: AuditEntry[];       // موج ۴ (DEC-18 — رفع T-R21-01): دفتر رخدادها (کی/چه‌زمانی/چه کرد)
+  purchaseRequests: PurchaseRequest[]; // موج ۶ (DEC-25): درخواست خرید و استعلام فروشندگان
   /* موج ۸ پلن ۰۲ — تائید روز اسناد تجمیعی */
   dayConfirms: { id: string; date: string; kind: string; sig: string; at: string; by: string }[];
   /* موج ۱ — حضور حداقلی (DEC-33 جزء؛ رفع T-R35-003): مبنای اشتقاق روز کارکرد لیست حقوق */
@@ -332,7 +334,7 @@ export function seedData(): Data {
     floatGroups, floats, verifiers, roles, users, company,
     warehouses, wareMoves: [], currencies, smsCfg: { provider: 'sim', apiKey: '', sender: '', origin: '' },
     itemGroups, itemSubs, itemCats,
-    guarantees: [], checkbooks: [], productions: [], dayConfirms: [], auditLog: [],
+    guarantees: [], checkbooks: [], productions: [], dayConfirms: [], auditLog: [], purchaseRequests: [],
     attendance: [],
     counters: { sanad: 2, sell: 1, buy: 1, sellRet: 1, buyRet: 1, treasury: 1, petty: 1, proforma: 1, invCount: 1, moadian: 1, sms: 1, ware: 1, guar: 1, checkbook: 1, production: 1 } };
 }
@@ -352,7 +354,7 @@ const emptyData: Data = { accounts: [], sanads: [], treasuries: [], items: [], p
   company: { title: '', nationalId: '', economicCode: '', address: '', phone: '', moadianSellerId: '' },
   warehouses: [], wareMoves: [], currencies: [], smsCfg: { provider: 'sim', apiKey: '', sender: '', origin: '' },
   guarantees: [], checkbooks: [], productions: [], dayConfirms: [],
-  itemGroups: [], itemSubs: [], auditLog: [], itemCats: [],
+  itemGroups: [], itemSubs: [], auditLog: [], purchaseRequests: [], itemCats: [],
   attendance: [],
   counters: { sanad: 1, sell: 1, buy: 1, sellRet: 1, buyRet: 1, treasury: 1, petty: 1, proforma: 1, invCount: 1, moadian: 1, sms: 1, ware: 1, guar: 1, checkbook: 1, production: 1 } };
 
@@ -377,6 +379,7 @@ function fillMissing(d: Partial<Data> | undefined): Data {
     guarantees: d.guarantees || [],       // بند ۱۸ (موج ۵)
     checkbooks: d.checkbooks || [],       // بند ۱۹ (موج ۵)
     auditLog: d.auditLog || [],           // موج ۴ (DEC-18)
+    purchaseRequests: d.purchaseRequests || [], // موج ۶ (DEC-25)
     productions: d.productions || [],     // بند ۲۲ (موج ۹)
     dayConfirms: d.dayConfirms || [],     // موج ۸ پلن ۰۲ — تائید روز اسناد تجمیعی
     itemGroups: d.itemGroups || [],       // موج ۲ پلن ۰۲ — کدینگ سه‌سطحی کالا
