@@ -7,7 +7,7 @@
  *  ۴. IPC واقعی: vault:read از renderer صدا زده می‌شود و پاسخ ok برمی‌گردد
  *  ۵. گارد مسیر: درخواست app://local/../../secret → باید 403 بگیرد (A-01 روی پروتکل واقعی)
  * خروجی: smoke-main.log (شواهد TEST-EVIDENCE) + کد خروج ۰/۱ */
-const { app, BrowserWindow, net, protocol } = require('electron');
+const { app, BrowserWindow } = require('electron');
 const fs = require('fs');
 const path = require('path');
 
@@ -53,16 +53,23 @@ app.whenReady().then(async () => {
     const hasCsp = await wc.executeJavaScript('document.querySelector(\'meta[name="Content-Security-Policy"]\') ? 1 : (document.querySelector(\'meta[http-equiv="Content-Security-Policy"]\') ? 2 : 0)');
     step('CSP_META', hasCsp > 0, `mode=${hasCsp === 2 ? 'http-equiv' : hasCsp === 1 ? 'name' : 'missing'}`);
 
-    // گارد traversal روی پروتکل واقعی (A-01): درخواست خارج از out باید 403 بدهد
-    const probe = await new Promise((resolve) => {
+    // گارد traversal روی پروتکل واقعی (A-01): fetch از خود renderer (مسیر واقعی حمله) —
+    // net.request main-side به scheme داخلی app:// جواب نمی‌دهد؛ fetch صفحه همان مسیر است
+    const probeCode = `(async () => {
       try {
-        const req = net.request('app://local/../../etc/passwd');
-        req.on('response', (res) => { resolve({ code: res.statusCode }); res.destroy(); });
-        req.on('error', () => resolve({ code: -1 }));
-        req.end();
-      } catch { resolve({ code: -1 }); }
-    });
-    step('TRAVERSAL_BLOCKED', probe.code === 403, `status=${probe.code}`);
+        const res = await fetch('app://local/../../etc/passwd');
+        return res.status;
+      } catch { return -1; }
+    })()`;
+    const probeCode2 = `(async () => {
+      try {
+        const res = await fetch('app://local/..%2f..%2fsecret.txt');
+        return res.status;
+      } catch { return -1; }
+    })()`;
+    const s1 = await wc.executeJavaScript(probeCode);
+    const s2 = await wc.executeJavaScript(probeCode2);
+    step('TRAVERSAL_BLOCKED', s1 === 403 && s2 === 403, `../..=${s1} ..%2f=${s2}`);
 
     // اپ JSX رندر شده؟ (محتوای فارسی دسکتاپ)
     const bodyLen = await wc.executeJavaScript('document.body ? document.body.innerText.length : 0');
