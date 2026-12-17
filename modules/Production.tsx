@@ -1,17 +1,18 @@
 'use client';
 
-/* تولید و ریسیپی + نقطه سفارش + حاشیه سود — موج ۹ (بند ۲۲ بخش دوم)
+/* تولید و ریسیپی + نقطه سفارش + حاشیه سود — موج ۹ (بند ۲۲ بخش دوم) + موج ۷ پلن ۰۲ (انبار مبدأ/مقصد + دریل)
    مأخذ: docs/EXPERT-PANEL-22.md «طراحی نهایی موج ۹» و docs/CORRECTIONS-PLAN-01.md بخش ۲ بند ۲۲:
    - دستور تولید → حواله مواد (قانون‌مند) + رسید محصول با بهای محاسبه‌شده + سند خودکار پیش‌نویس
    - سربار: درصدی از بهای مواد، قابل ویرایش در فرم تولید
    - ضایعات عادی داخل ریسیپی (در بهای تمام‌شده)؛ حواله ضایعات غیرعادی در ماژول انبار (حساب ۵۲۰۴)
    - نقطه سفارش = مصرف میانگین روزانه × leadTime + احتیاطی (قابل توضیح به ممیز)
-   - قیمت‌گذاری اتوماتیک از ریسیپی + حاشیه هدف + هشدار فروش زیر بهای تمام‌شده */
+   - قیمت‌گذاری اتوماتیک از ریسیپی + حاشیه هدف + هشدار فروش زیر بهای تمام‌شده
+   موج ۷ پلن ۰۲: حواله مصرف مواد از انبار مبدأ و رسید محصول در انبار مقصد (قابل انتخاب) + دریل دوسویه با ماژول انبار */
 
 import React, { useEffect, useMemo, useState } from 'react';
 import { useStore, accMap, addSanadAuto, currentPerms } from '@/lib/store';
 import { itemActive, 
-  ProductionDoc, uid, bookStock, weightedAvgCost, hasPerm,
+  ProductionDoc, uid, bookStock, warehouseStock, weightedAvgCost, hasPerm,
   recipeCost, avgDailyUsage, reorderPoint, suggestedPrice, sanadRowsProduction,
   rowCalc,
 } from '@/lib/rules';
@@ -34,7 +35,6 @@ export default function Production({ params }: { params?: any }) {
   const [tab, setTab] = useState<'prod' | 'reorder' | 'margin'>('prod');
   const itemById = useMemo(() => new Map(data.items.map(i => [i.id, i])), [data.items]);
   const sanadById = useMemo(() => new Map(data.sanads.map(s => [s.id, s])), [data.sanads]);
-  const mainWh = data.warehouses[0]?.id || '';
 
   /* باز شدن مستقیم دستور مبدأ از پنجره سند (ارجاع مستقیم — بند ۲۲/۲۰ الگو) */
   useEffect(() => {
@@ -47,8 +47,12 @@ export default function Production({ params }: { params?: any }) {
   const avgCost = (itemId: string, fallback: number) => weightedAvgCost(data, itemId, fallback);
 
   /* ---------- دستور تولید ---------- */
-  const [form, setForm] = useState<{ date: string; productItemId: string; qty: number; overheadPct: number; desc: string }>(
-    { date: todayStr(), productItemId: '', qty: 1, overheadPct: 0, desc: '' });
+  const mainWh = data.warehouses[0]?.id || '';
+  const [form, setForm] = useState<{ date: string; productItemId: string; qty: number; overheadPct: number; desc: string; srcWarehouseId: string; dstWarehouseId: string }>(
+    { date: todayStr(), productItemId: '', qty: 1, overheadPct: 0, desc: '', srcWarehouseId: '', dstWarehouseId: '' });
+  const srcWh = form.srcWarehouseId || mainWh;   // انبار مبدأ مواد (موج ۷)
+  const dstWh = form.dstWarehouseId || mainWh;   // انبار مقصد محصول (موج ۷)
+  const whTitle = (id: string) => data.warehouses.find(w => w.id === id)?.title || '—';
   const product = form.productItemId ? itemById.get(form.productItemId) : undefined;
   const rc = useMemo(() => product
     ? recipeCost({ ...product, overheadPct: form.overheadPct }, data.items, avgCost)
@@ -60,12 +64,12 @@ export default function Production({ params }: { params?: any }) {
     if (!product || !hasRecipe(product)) { showToast('محصولی با ریسیپی انتخاب کنید', 'bad'); return; }
     if (!form.qty || form.qty <= 0) { showToast('مقدار تولید باید بزرگ‌تر از صفر باشد', 'bad'); return; }
     if (form.overheadPct < 0 || form.overheadPct > 500) { showToast('سربار باید بین ۰ تا ۵۰۰ درصد باشد', 'bad'); return; }
-    /* قانون‌مندی حواله مواد: موجودی کافی هر ماده (بند ۲۲) */
+    /* قانون‌مندی حواله مواد: موجودی کافی هر ماده در «انبار مبدأ» انتخابی (موج ۷ — موجودی انباری واقعی) */
     for (const r of totalMaterialsNeeded) {
       const m = itemById.get(r.itemId);
-      const have = bookStock(data, r.itemId);
+      const have = warehouseStock(data, srcWh, r.itemId);
       if (r.need > have) {
-        showToast(`حواله قانون‌مند نیست: موجودی «${m?.title}» (${faNum(have)}) کمتر از نیاز (${faNum(r.need)}) است`, 'bad');
+        showToast(`حواله قانون‌مند نیست: موجودی «${m?.title}» در انبار مبدأ «${whTitle(srcWh)}» (${faNum(have)}) کمتر از نیاز (${faNum(r.need)}) است`, 'bad');
         return;
       }
     }
@@ -74,9 +78,10 @@ export default function Production({ params }: { params?: any }) {
     const no = data.counters.production;
     const prod: ProductionDoc = {
       id: uid(), no, date: form.date, productItemId: product.id, qty: form.qty,
-      overheadPct: form.overheadPct, unitCost: rc.unitCost, desc: form.desc, createdBy: me.userId || undefined,
+      overheadPct: form.overheadPct, unitCost: rc.unitCost, desc: form.desc,
+      srcWarehouseId: srcWh, dstWarehouseId: dstWh, createdBy: me.userId || undefined,
     };
-    /* حواله مواد (موجودی کاهش) + رسید محصول — با ارجاع به دستور تولید */
+    /* حواله مواد از انبار مبدأ (موجودی کاهش) + رسید محصول در انبار مقصد — با ارجاع به دستور تولید */
     let wareMoves = data.wareMoves;
     let wareNo = data.counters.ware;
     const materialMoveIds: string[] = [];
@@ -84,12 +89,12 @@ export default function Production({ params }: { params?: any }) {
       const m = itemById.get(r.itemId)!;
       const qty = r.qty * form.qty;
       const unitCost = weightedAvgCost(data, r.itemId, m.buyPrice) * (1 + (r.wastePct || 0) / 100);
-      const mv = { id: uid(), no: wareNo++, date: form.date, kind: 'consume' as const, warehouseId: mainWh, itemId: r.itemId, qty, unitPrice: Math.round(unitCost), desc: `مصرف ماده «${m.title}» برای تولید شماره ${no}`, productionId: prod.id, createdBy: me.userId || undefined };
+      const mv = { id: uid(), no: wareNo++, date: form.date, kind: 'consume' as const, warehouseId: srcWh, itemId: r.itemId, qty, unitPrice: Math.round(unitCost), desc: `مصرف ماده «${m.title}» از انبار «${whTitle(srcWh)}» برای تولید شماره ${no}`, productionId: prod.id, createdBy: me.userId || undefined };
       materialMoveIds.push(mv.id);
       wareMoves = [...wareMoves, mv];
-      return { itemId: r.itemId, qty, unitCost: Math.round(unitCost), desc: `مصرف «${m.title}» (${faNum(qty)} ${m.unit} × بهای با ضایعات)` };
+      return { itemId: r.itemId, qty, unitCost: Math.round(unitCost), desc: `مصرف «${m.title}» (${faNum(qty)} ${m.unit} × بهای با ضایعات) — از انبار «${whTitle(srcWh)}»` };
     });
-    const productMove = { id: uid(), no: wareNo++, date: form.date, kind: 'in' as const, warehouseId: mainWh, itemId: product.id, qty: form.qty, unitPrice: rc.unitCost, desc: `رسید محصول «${product.title}» از تولید شماره ${no}`, productionId: prod.id, createdBy: me.userId || undefined };
+    const productMove = { id: uid(), no: wareNo++, date: form.date, kind: 'in' as const, warehouseId: dstWh, itemId: product.id, qty: form.qty, unitPrice: rc.unitCost, desc: `رسید محصول «${product.title}» از تولید شماره ${no} در انبار «${whTitle(dstWh)}»`, productionId: prod.id, createdBy: me.userId || undefined };
     wareMoves = [...wareMoves, productMove];
 
     /* سند خودکار پیش‌نویس با ارجاع مستقیم به مبدأ (بخش ۴ پلن + بند ۲۲) */
@@ -102,8 +107,8 @@ export default function Production({ params }: { params?: any }) {
       wareMoves, sanads: auto.sanads,
       counters: { ...auto.counters, ware: wareNo, production: no + 1 },
     });
-    showToast(`تولید شماره ${faNum(no)} ثبت شد — سند ${faNum(auto.sanad.no)} + ${faNum(materialMoveIds.length)} حواله مواد + رسید محصول`);
-    setForm({ date: todayStr(), productItemId: '', qty: 1, overheadPct: 0, desc: '' });
+    showToast(`تولید شماره ${faNum(no)} ثبت شد — سند ${faNum(auto.sanad.no)} + ${faNum(materialMoveIds.length)} حواله مواد از «${whTitle(srcWh)}» + رسید محصول در «${whTitle(dstWh)}»`);
+    setForm({ date: todayStr(), productItemId: '', qty: 1, overheadPct: 0, desc: '', srcWarehouseId: '', dstWarehouseId: '' });
   };
 
   const delProduction = (p: ProductionDoc) => {
@@ -161,13 +166,22 @@ export default function Production({ params }: { params?: any }) {
               </Field>
               <Field label="مقدار تولید"><NumberInput value={form.qty} onChange={v => setForm({ ...form, qty: v })} /></Field>
               <Field label="سربار واقعی (٪ از بهای مواد)"><NumberInput value={form.overheadPct} onChange={v => setForm({ ...form, overheadPct: v })} /></Field>
+              {/* موج ۷ — انبار مبدأ مواد و انبار مقصد محصول (یکپارچگی + کنترل موجودی انباری واقعی) */}
+              <Field label="انبار مبدأ مواد (حواله مصرف از اینجا)">
+                <Select value={srcWh} onChange={v => setForm({ ...form, srcWarehouseId: v })}
+                  options={data.warehouses.map(w => ({ value: w.id, label: w.title }))} />
+              </Field>
+              <Field label="انبار مقصد محصول (رسید محصول به اینجا)">
+                <Select value={dstWh} onChange={v => setForm({ ...form, dstWarehouseId: v })}
+                  options={data.warehouses.map(w => ({ value: w.id, label: w.title }))} />
+              </Field>
               <Field label="تاریخ"><DateInput value={form.date} onChange={v => setForm({ ...form, date: v })} /></Field>
             </div>
 
             {product && rc && (
               <div style={{ marginTop: 10 }}>
                 <table className="table">
-                  <thead><tr><th>ماده اولیه</th><th style={{ textAlign: 'left' }}>مقدار لازم</th><th style={{ textAlign: 'left' }}>ضایعات مجاز</th><th style={{ textAlign: 'left' }}>بهای واحد (میانگین)</th><th style={{ textAlign: 'left' }}>بهای این ردیف</th><th style={{ textAlign: 'left' }}>موجودی انبار</th></tr></thead>
+                  <thead><tr><th>ماده اولیه</th><th style={{ textAlign: 'left' }}>مقدار لازم</th><th style={{ textAlign: 'left' }}>ضایعات مجاز</th><th style={{ textAlign: 'left' }}>بهای واحد (میانگین)</th><th style={{ textAlign: 'left' }}>بهای این ردیف</th><th style={{ textAlign: 'left' }}>موجودی در انبار مبدأ</th></tr></thead>
                   <tbody>
                     {rc.rows.map(r => (
                       <tr key={r.item.id}>
@@ -176,7 +190,7 @@ export default function Production({ params }: { params?: any }) {
                         <td className="num">{faNum(r.wastePct)}٪</td>
                         <td className="num">{faNum(avgCost(r.item.id, r.item.buyPrice))}</td>
                         <td className="num">{faNum(Math.round(r.cost * (form.qty || 0)))}</td>
-                        <td className="num">{faNum(bookStock(data, r.item.id))}</td>
+                        <td className="num">{faNum(warehouseStock(data, srcWh, r.item.id))}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -187,7 +201,7 @@ export default function Production({ params }: { params?: any }) {
                   </tfoot>
                 </table>
                 <div className="hint-box">
-                  ثبت دستور = {faNum((product.recipe || []).length)} حواله مصرف مواد (قانون‌مند — با کنترل موجودی) + ۱ رسید محصول با بهای محاسبه‌شده + سند خودکار پیش‌نویس (بدهکار موجودی محصول / بستانکار موجودی مواد + سربار جذب‌شده ۵۱۰۳) با ارجاع مستقیم به همین دستور.
+                  ثبت دستور = {faNum((product.recipe || []).length)} حواله مصرف مواد از انبار مبدأ «{whTitle(srcWh)}» (قانون‌مند — کنترل موجودی انباری) + ۱ رسید محصول در انبار مقصد «{whTitle(dstWh)}» با بهای محاسبه‌شده + سند خودکار پیش‌نویس (بدهکار موجودی محصول / بستانکار موجودی مواد + سربار جذب‌شده ۵۱۰۳) با ارجاع مستقیم به همین دستور. از فهرست پایین می‌توانید حواله‌ها و رسید محصول را در ماژول انبار باز کنید (دریل دوسویه).
                   قیمت پیشنهادی با حاشیه هدف {faNum(product.targetMargin || 0)}٪ = <b>{faNum(suggestedPrice(rc.unitCost, product.targetMargin))}</b> ریال (قیمت فعلی: {faNum(product.sellPrice)}).
                 </div>
               </div>
@@ -202,7 +216,7 @@ export default function Production({ params }: { params?: any }) {
 
           <Panel icon="journal" title="فهرست دستورات تولید">
             <table className="table">
-              <thead><tr><th>شماره</th><th>تاریخ</th><th>محصول</th><th style={{ textAlign: 'left' }}>مقدار</th><th style={{ textAlign: 'left' }}>بهای واحد</th><th style={{ textAlign: 'left' }}>سربار</th><th>سند</th><th>عملیات</th></tr></thead>
+              <thead><tr><th>شماره</th><th>تاریخ</th><th>محصول</th><th style={{ textAlign: 'left' }}>مقدار</th><th style={{ textAlign: 'left' }}>بهای واحد</th><th style={{ textAlign: 'left' }}>سربار</th><th>مبدأ مواد → مقصد محصول</th><th>سند</th><th>عملیات</th></tr></thead>
               <tbody>
                 {[...data.productions].sort((a, b) => b.no - a.no).map(p => {
                   const prod = itemById.get(p.productItemId);
@@ -215,6 +229,11 @@ export default function Production({ params }: { params?: any }) {
                       <td className="num">{faNum(p.qty)} {prod?.unit}</td>
                       <td className="num">{faNum(p.unitCost)}</td>
                       <td className="num">{faNum(p.overheadPct)}٪</td>
+                      <td className="muted">
+                        {whTitle(p.srcWarehouseId || data.warehouses[0]?.id || '')} → {whTitle(p.dstWarehouseId || data.warehouses[0]?.id || '')}
+                        {p.productMoveId && <MetalButton size="sm" title="باز کردن رسید محصول در ماژول انبار (دریل دوسویه)" onClick={() => openModule('warehouses', 'انبارها و حواله انبار', { focusMoveId: p.productMoveId })}>رسید محصول</MetalButton>}
+                        {!!p.materialMoveIds?.length && <MetalButton size="sm" title="حواله‌های مصرف مواد در ماژول انبار (هایلایت همه — دریل دوسویه)" onClick={() => openModule('warehouses', 'انبارها و حواله انبار', { focusProdId: p.id })}>حواله‌های مواد ({faNum(p.materialMoveIds!.length)})</MetalButton>}
+                      </td>
                       <td>
                         {s ? <MetalButton size="sm" onClick={() => openModule('sanad', `سند شماره ${s.no}`, { viewSanadId: s.id })}>سند {s.no}</MetalButton> : '—'}
                         {s && s.sourceRef && <MetalButton size="sm" variant="dark" title="باز کردن مبدأ" onClick={() => openModule('production', s.sourceRef!.label, { editDocId: s.sourceRef!.docId })}>مبدأ</MetalButton>}
@@ -223,7 +242,7 @@ export default function Production({ params }: { params?: any }) {
                     </tr>
                   );
                 })}
-                {!data.productions.length && <tr><td colSpan={8} className="muted">دستور تولیدی ثبت نشده است</td></tr>}
+                {!data.productions.length && <tr><td colSpan={9} className="muted">دستور تولیدی ثبت نشده است</td></tr>}
               </tbody>
             </table>
           </Panel>

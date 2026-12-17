@@ -1614,6 +1614,9 @@ export type ProductionDoc = {
   desc: string; sanadId?: string;
   materialMoveIds?: string[]; // حواله‌های مصرف مواد
   productMoveId?: string;     // رسید انبار محصول
+  /** موج ۷ پلن ۰۲ — انبار مبدأ مصرف مواد و انبار مقصد رسید محصول (یکپارچگی + دریل دوسویه) */
+  srcWarehouseId?: string;
+  dstWarehouseId?: string;
   createdBy?: string;
 };
 
@@ -1721,6 +1724,15 @@ export function sanadRowsWareMove(m: WareMove, acc: AccMap, counterAccId: string
       { accountId: counterAccId, desc: m.desc || `طرف حساب رسید انبار ${m.no}`, bes: m.qty * m.unitPrice },
     ];
   }
+  /* موج ۷ پلن ۰۲ — حواله خروج مستقل (بدون فاکتور فروش متناظر):
+     خروج غیرفروشی با حساب طرف‌حساب (مثل مصرف)؛ حواله‌ای که از فاکتور فروش ساخته شده
+     یا فاکتور فروش متناظر دارد، سند فاکتور را دارد و وارد این شاخه نمی‌شود (ماده ۴) */
+  if (m.kind === 'out') {
+    return [
+      { accountId: counterAccId || acc.adminExp, desc: `حواله خروج شماره ${m.no}`, bed: m.qty * m.unitPrice },
+      { accountId: acc.inventory, desc: `کاهش موجودی حواله خروج ${m.no}`, bes: m.qty * m.unitPrice },
+    ];
+  }
   if (m.kind === 'consume') {
     return [
       { accountId: counterAccId || acc.adminExp, desc: `حواله مصرفی شماره ${m.no}`, bed: m.qty * m.unitPrice },
@@ -1741,6 +1753,111 @@ export function sanadRowsWareMove(m: WareMove, acc: AccMap, counterAccId: string
     ];
   }
   return []; // انتقال بین انبارها سند حسابداری ندارد (فقط جابجایی انباری — مطابق رویه مرجع)
+}
+
+/* ---------------- موج ۷ پلن ۰۲ — بازرسی کامل یکپارچگی (ماده ۷ و ۸ قانون) ----------------
+   برای هر ردیف جدول ماده ۱ بررسی می‌کند: ثبت متناظر ساخته شده، سند مالی در جای درست هست،
+   ارجاع دوسویه سالم است و هیچ دوبارشماری/ارجاع شکسته‌ای وجود ندارد.
+   هر خروجی این تابع = «خرابی یکپارچگی» به تعریف ماده ۸ و انتشار نسخه را مسدود می‌کند. */
+export type IntegrationIssue = {
+  severity: 'block' | 'warn';
+  scope: string;    // دامنه: فاکتور / انبار / تولید
+  docLabel: string; // شناسه رکورد برای نمایش
+  message: string;  // شرح خرابی به فارسی
+};
+
+const WM_AUDIT_LABEL: Record<WareMoveKind, string> = {
+  in: 'رسید انبار', out: 'حواله خروج', consume: 'حواله مصرفی',
+  transfer: 'انتقال انبار', waste: 'حواله ضایعات', carriage: 'حواله حمل', convert: 'تبدیل کالا',
+};
+
+export function integrationAudit(data: {
+  invoices: Invoice[]; wareMoves: WareMove[]; sanads: Sanad[]; productions: ProductionDoc[];
+}): IntegrationIssue[] {
+  const issues: IntegrationIssue[] = [];
+  const sanadIds = new Set(data.sanads.map(s => s.id));
+  const invById = new Map(data.invoices.map(i => [i.id, i]));
+  const moveById = new Map(data.wareMoves.map(m => [m.id, m]));
+  const prodById = new Map(data.productions.map(p => [p.id, p]));
+  const invLabel = (inv: Invoice) =>
+    `فاکتور ${inv.no} (${inv.kind === 'sell' ? 'فروش' : inv.kind === 'buy' ? 'خرید' : inv.kind === 'sellReturn' ? 'برگشت از فروش' : 'برگشت از خرید'})`;
+  const moveLabel = (m: WareMove) => `${WM_AUDIT_LABEL[m.kind]} شماره ${m.no}`;
+
+  /* ---- فاکتورها: سند مالی + حواله‌های متناظر ماده ۱ ---- */
+  for (const inv of data.invoices) {
+    if (!inv.sanadId || !sanadIds.has(inv.sanadId)) {
+      issues.push({ severity: 'block', scope: 'فاکتور', docLabel: invLabel(inv), message: 'سند مالی فاکتور یافت نشد یا ارجاع شکسته است (ماده ۸)' });
+    }
+    if (inv.fromMoveId) {
+      /* فاکتورِ ساخته‌شده از حواله مبدأ — نمایشی؛ حواله متناظر جداگانه ندارد */
+      const m = moveById.get(inv.fromMoveId);
+      if (!m) issues.push({ severity: 'block', scope: 'فاکتور', docLabel: invLabel(inv), message: 'حواله/رسید مبدأ یافت نشد (ارجاع شکسته — ماده ۸)' });
+      else if (m.linkedInvoiceId !== inv.id) issues.push({ severity: 'block', scope: 'فاکتور', docLabel: invLabel(inv), message: 'ارجاع دوسویه با مبدأ ناهمسان است' });
+      continue;
+    }
+    const linked = (inv.wareMoveIds || []).map(id => moveById.get(id)).filter(Boolean) as WareMove[];
+    if (!linked.length) {
+      issues.push({ severity: 'block', scope: 'فاکتور', docLabel: invLabel(inv), message: 'حواله/رسید متناظر انبار ساخته نشده است (ماده ۱)' });
+    }
+    for (const m of linked) {
+      if (m.fromInvoiceId !== inv.id) issues.push({ severity: 'block', scope: 'انبار', docLabel: moveLabel(m), message: 'ارجاع حواله به فاکتور مبدأ ناهمسان است' });
+      if (m.sanadId !== inv.sanadId) issues.push({ severity: 'block', scope: 'انبار', docLabel: moveLabel(m), message: 'حواله به سند فاکتور مبدأ ارجاع نمی‌گیرد — خطر دوبار صدور سند (ماده ۴)' });
+    }
+  }
+
+  /* ---- حواله‌ها: مبدأ سالم + سند درست ---- */
+  for (const m of data.wareMoves) {
+    if (m.sanadId && !sanadIds.has(m.sanadId)) {
+      issues.push({ severity: 'block', scope: 'انبار', docLabel: moveLabel(m), message: 'سند ارجاع‌شده حواله یافت نشد (ارجاع شکسته — ماده ۸)' });
+    }
+    if (m.fromInvoiceId && m.linkedInvoiceId) {
+      issues.push({ severity: 'block', scope: 'انبار', docLabel: moveLabel(m), message: 'هم‌زمان «ناشی از فاکتور» و «دارای فاکتور متناظر» است — دوبارشماری (ماده ۸)' });
+    }
+    if (m.fromInvoiceId && !invById.get(m.fromInvoiceId)) {
+      issues.push({ severity: 'block', scope: 'انبار', docLabel: moveLabel(m), message: 'فاکتور مبدأ یافت نشد (ارجاع شکسته — ماده ۸)' });
+    }
+    if (m.linkedInvoiceId) {
+      const inv = invById.get(m.linkedInvoiceId);
+      if (!inv) issues.push({ severity: 'block', scope: 'انبار', docLabel: moveLabel(m), message: 'فاکتور متناظر یافت نشد (ارجاع شکسته — ماده ۸)' });
+      else if (inv.fromMoveId !== m.id) issues.push({ severity: 'block', scope: 'انبار', docLabel: moveLabel(m), message: 'فاکتور متناظر به این حواله ارجاع نمی‌گیرد (ارجاع دوسویه ناقص)' });
+    } else if (m.productionId) {
+      const p = prodById.get(m.productionId);
+      if (!p) issues.push({ severity: 'block', scope: 'انبار', docLabel: moveLabel(m), message: 'دستور تولید مبدأ یافت نشد (ارجاع شکسته — ماده ۸)' });
+      else if (!p.sanadId || !sanadIds.has(p.sanadId)) issues.push({ severity: 'block', scope: 'تولید', docLabel: `تولید ${p.no}`, message: 'سند مالی دستور تولید یافت نشد (ماده ۱)' });
+    } else {
+      /* حواله مستقل: باید سند مالی خودش را داشته باشد (ماده ۱) — انتقال هم سند انتظامی ۸۱۰۴/۸۱۰۵ دارد */
+      if (!m.sanadId || !sanadIds.has(m.sanadId)) {
+        issues.push({ severity: 'block', scope: 'انبار', docLabel: moveLabel(m), message: m.kind === 'transfer' ? 'انتقال بین انبارها بدون سند انتظامی ۸۱۰۴/۸۱۰۵ (ماده ۱)' : 'حواله مستقل بدون سند مالی خود (ماده ۱)' });
+      }
+    }
+  }
+
+  /* ---- تولید: سند + حواله مواد + رسید محصول با ارجاع دوسویه ---- */
+  for (const p of data.productions) {
+    if (!p.sanadId || !sanadIds.has(p.sanadId)) {
+      issues.push({ severity: 'block', scope: 'تولید', docLabel: `تولید ${p.no}`, message: 'سند مالی دستور تولید یافت نشد (ماده ۱)' });
+    }
+    const mats = (p.materialMoveIds || []).map(id => moveById.get(id)).filter(Boolean) as WareMove[];
+    if (!mats.length) {
+      issues.push({ severity: 'block', scope: 'تولید', docLabel: `تولید ${p.no}`, message: 'حواله مصرف مواد ساخته نشده است (ماده ۱)' });
+    }
+    for (const m of mats) {
+      if (m.productionId !== p.id) issues.push({ severity: 'block', scope: 'انبار', docLabel: moveLabel(m), message: 'حواله ماده به دستور تولید ارجاع ندارد' });
+    }
+    if (!p.productMoveId || !moveById.get(p.productMoveId)) {
+      issues.push({ severity: 'block', scope: 'تولید', docLabel: `تولید ${p.no}`, message: 'رسید محصول در انبار مقصد ساخته نشده است (ماده ۱)' });
+    }
+  }
+
+  /* ---- اسناد خودکار با sourceRef: مبدأ باید زنده باشد (ماده ۴ — حذف مبدأ = حذف سند) ---- */
+  const prodIds = new Set(data.productions.map(p => p.id));
+  for (const s of data.sanads) {
+    if (!s.auto || !s.sourceRef) continue;
+    if (s.sourceRef.module === 'production' && !prodIds.has(s.sourceRef.docId)) {
+      issues.push({ severity: 'block', scope: 'سند', docLabel: `سند ${s.no}`, message: 'سند خودکار تولید، مبدأ زنده ندارد (ماده ۴)' });
+    }
+  }
+  return issues;
 }
 
 /* ---------------- تولید و ریسیپی (موج ۹ — بند ۲۲ بخش دوم) ----------------

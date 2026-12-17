@@ -81,7 +81,6 @@ export default function Invoices({ params }: { params?: any }) {
     const counterKey = kind === 'sell' ? 'sell' : kind === 'buy' ? 'buy' : kind === 'sellReturn' ? 'sellRet' : 'buyRet';
     const no = (data.counters as any)[counterKey];
     const inv: Invoice = { id: uid(), no, date: form.date, kind, partnerId: form.partnerId, rows: valid, desc: form.desc, createdBy: me.userId || undefined };
-    /* سرفصل درست از دسته کالا (بند ۵ پلن ۰۲) */
     const catCtx = { accOf: catAccResolver(data) };
     let drafts = isSellSide ? sanadRowsInvoiceSell(inv, am, catCtx) : sanadRowsInvoiceBuy(inv, am, catCtx);
     /* فاز ۳-۷: حسابداری معکوس فاکتور فروش — سیستم انبار دائمی:
@@ -114,11 +113,10 @@ export default function Invoices({ params }: { params?: any }) {
         ? chain.group!.warehouseId : data.warehouses[0]?.id;
       if (!whId) continue;
       wareNo++;
-      const moveKind: WareMove['kind'] = kind === 'buy' ? 'in' : kind === 'sell' ? 'out' : kind === 'buyReturn' ? 'in' : 'out';
-      /* برگشت از فروش = ورود کالا به انبار؛ برگشت از خرید = خروج از انبار */
-      const finalKind: WareMove['kind'] = kind === 'buy' ? 'in' : kind === 'sell' ? 'out' : kind === 'buyReturn' ? 'out' : 'in';
+      /* ماده ۱: خرید و برگشت از فروش = ورود به انبار؛ فروش و برگشت از خرید = خروج از انبار */
+      const finalKind: WareMove['kind'] = kind === 'buy' || kind === 'sellReturn' ? 'in' : 'out';
       newMoves.push({
-        id: uid(), no: wareNo, date: form.date, kind: finalKind === moveKind ? moveKind : finalKind,
+        id: uid(), no: wareNo, date: form.date, kind: finalKind,
         warehouseId: whId, itemId: r.itemId, qty: r.qty,
         unitPrice: r.price, desc: `${KIND_LABEL[kind]} شماره ${no} — ${it.title}`,
         sanadId, fromInvoiceId: inv.id, createdBy: me.userId || undefined,
@@ -137,6 +135,8 @@ export default function Invoices({ params }: { params?: any }) {
 
   const list = data.invoices.filter(i => i.kind === kind).sort((a, b) => b.no - a.no);
   const delInv = (inv: Invoice) => {
+    /* قانون یکپارچگی ماده ۴: فاکتورِ ساخته‌شده از حواله مبدأ، فقط با حذف مبدأ (ماژول انبار) حذف می‌شود */
+    if (inv.fromMoveId) { showToast('این فاکتور از حواله/رسید مبدأ ساخته شده — حذف فقط از مبدأ در ماژول انبار ممکن است (ماده ۴ قانون)', 'bad'); return; }
     const sanad = sanadById.get(inv.sanadId || '');
     if (sanad?.status === 'locked') { showToast('سند فاکتور قفل شده است (LOCK_SANADS) — ابتدا قفل را باز کنید', 'bad'); return; }
     if (!canDelete) { showToast('پرمیشن حذف فاکتور را ندارید', 'bad'); return; }
@@ -306,6 +306,9 @@ export default function Invoices({ params }: { params?: any }) {
                   </td>
                   <td>
                     <div className="toolbar" style={{ gap: 5 }}>
+                      {inv.fromMoveId && (
+                        <MetalButton size="sm" title="حواله/رسید مبدأ این فاکتور (دریل دوسویه — ماده ۳ قانون)" onClick={() => openModule('warehouses', 'انبارها و حواله انبار', { focusMoveId: inv.fromMoveId })}>مبدأ</MetalButton>
+                      )}
                       <MetalButton size="icon" icon="print" title="خروجی رسمی با سربرگ" onClick={() => setPrintInv(inv.id)} />
                       <MetalButton size="icon" icon="trash" variant="danger" onClick={() => delInv(inv)} />
                     </div>

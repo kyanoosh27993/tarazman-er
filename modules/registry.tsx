@@ -59,7 +59,7 @@ export const MODULES: Record<string, ModuleComp> = {
   checkbooks: (p) => <Checkbooks params={p?.params} />,
   verifiers: () => <Verifiers />,
   users: () => <UsersRoles />,
-  warehouses: () => <Warehouses />,
+  warehouses: (p) => <Warehouses params={p?.params} />,
   production: (p) => <Production params={p?.params} />,
   currencies: () => <Currencies />,
   yearend: () => <YearEnd />,
