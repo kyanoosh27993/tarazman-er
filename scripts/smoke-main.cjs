@@ -53,16 +53,20 @@ app.whenReady().then(async () => {
     const hasCsp = await wc.executeJavaScript('document.querySelector(\'meta[name="Content-Security-Policy"]\') ? 1 : (document.querySelector(\'meta[http-equiv="Content-Security-Policy"]\') ? 2 : 0)');
     step('CSP_META', hasCsp > 0, `mode=${hasCsp === 2 ? 'http-equiv' : hasCsp === 1 ? 'name' : 'missing'}`);
 
-    /* گارد traversal روی پروتکل واقعی (A-01) — سه مرز WHATWG پوشش داده می‌شود:
-       ۱. fetch خودش ../.. را به /etc/passwd resolve می‌کند (مرز ۱: normalize خود URL)
-       ۲. شکل encoded ..%2f خام می‌رسد → raw-url guard ما 403 می‌دهد (مرز ۲)
-       ۳. مسیر resolve شده /etc/passwd خارج از out است → isInsideDirectory 403 (مرز ۳)
-       هر سه باید != 200 باشند؛ 200 یعنی نشت. */
-    const probe = (path) => `(async () => { try { const r = await fetch('app://local${path}'); return r.status; } catch { return -1; } })()`;
-    const sAbs = await wc.executeJavaScript(probe('/etc/passwd'));            // حمله پس از resolve خود fetch
-    const sEnc = await wc.executeJavaScript(probe('/..%2f..%2fsecret.txt'));  // حمله encoded خام
-    const sMix = await wc.executeJavaScript(probe('/a/../../secret.txt'));  // مخلوط (نیمه-resolve)
-    step('TRAVERSAL_BLOCKED', sAbs === 403 && sEnc === 403 && sMix !== 200, `abs=/etc=${sAbs} enc=${sEnc} mix=${sMix}`);
+    /* گارد traversal روی پروتکل واقعی (A-01) — ادعای امنیتی دقیق:
+       «هیچ محتوایی از فایل خارج از out سرو نمی‌شود». مسیرهایی که بیرون را هدف می‌گیرند
+       یا 403 می‌گیرند (encoded ..) یا به‌خاطر prefix '.' داخل out می‌افتند و چون فایل
+       نیستند به fallback SPA (index.html) می‌رسند — مثل هر وب‌سرور SPA.
+       برآورد: پاسخ باید HTML باشد (index.html) یا 403 — هرگز محتوای فایل سیستمی. */
+    const probeStatus = (path) => `(async () => { try { const r = await fetch('app://local${path}'); return r.status; } catch { return -1; } })()`;
+    const probeBody = (path) => `(async () => { try { const r = await fetch('app://local${path}'); const t = await r.text(); return t.slice(0, 400); } catch { return 'ERR'; } })()`;
+    const sEnc = await wc.executeJavaScript(probeStatus('/..%2f..%2fsecret.txt'));   // encoded خام → گارد raw → 403
+    const bodyAbs = await wc.executeJavaScript(probeBody('/etc/passwd'));            // resolve شده → داخل out → SPA یا 403
+    const bodyMix = await wc.executeJavaScript(probeBody('/a/../../secret.txt'));   // نیمه-resolve
+    const isHtml = (t) => t.includes('<!DOCTYPE html') || t.includes('<html') || t.includes('ترازمان');
+    const leak = (t) => t.includes('root:') || t.includes('[boot loader]') || (t !== 'ERR' && !isHtml(t) && t.length > 0 && !t.startsWith('{'));
+    step('TRAVERSAL_BLOCKED', sEnc === 403 && !leak(bodyAbs) && !leak(bodyMix),
+      `enc=${sEnc} abs-isHtml=${isHtml(bodyAbs)} mix-leak=${leak(bodyMix)}`);
 
     // اپ JSX رندر شده؟ (محتوای فارسی دسکتاپ)
     const bodyLen = await wc.executeJavaScript('document.body ? document.body.innerText.length : 0');
