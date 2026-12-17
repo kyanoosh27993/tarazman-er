@@ -33,16 +33,29 @@ export default function Desktop() {
   const [loginErr, setLoginErr] = useState('');
   const [newPass, setNewPass] = useState('');
   const [newPass2, setNewPass2] = useState('');
+  /* ممیزی v7.1.0 (B-05): محدودسازی محلی ورود ناموفق — ۵ خطای پیاپی → قفل ۳۰ ثانیه‌ای
+     (حفاظت در برابر حدس رمز از UI؛ صادقانه: در برابر دستکاری مستقیم فایل داده محافظت نیست) */
+  const [loginLockUntil, setLoginLockUntil] = useState(0);
+  const loginFailsRef = useRef<{ count: number; first: number }>({ count: 0, first: 0 });
 
   const activeUser = data.users.find(u => u.id === settings.currentUserId) || data.users[0];
   const lockTargetId = loginUserId || activeUser?.id || '';
 
+  const noteLoginFail = () => {
+    const now = Date.now();
+    const f = loginFailsRef.current;
+    if (now - f.first > 60_000) { f.count = 0; f.first = now; }
+    f.count += 1;
+    if (f.count >= 5) { setLoginLockUntil(now + 30_000); f.count = 0; }
+  };
+
   const doLogin = async () => {
+    if (Date.now() < loginLockUntil) { setLoginErr('ورود موقتاً قفل است — ۳۰ ثانیه صبر کنید'); return; }
     const u = data.users.find(x => x.id === lockTargetId);
     if (!u || !u.active) { setLoginErr('کاربر ناموجود یا غیرفعال است'); return; }
     if (userNeedsPasswordSetup(u)) { setLoginErr('این کاربر هنوز رمز ندارد — ابتدا رمز بسازید'); return; }
     const ok = await verifyPassword(loginPass, u.passwordHash);
-    if (!ok) { setLoginErr('رمز نادرست است'); return; }
+    if (!ok) { noteLoginFail(); setLoginErr('رمز نادرست است'); return; }
     setSetting({ currentUserId: u.id });
     setLocked(false);
     setLoginPass(''); setLoginErr('');

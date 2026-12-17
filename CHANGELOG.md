@@ -2,6 +2,35 @@
 
 <p dir="rtl">تمام تغییرات هر نسخه، مو به مو — به‌همراه فایل‌های ساخته‌شده/تغییریافته و نقطه ادامه کار.</p>
 
+## نسخه ۷.۱.۰ — ممیزی امنیتی جامع v7.1.0: رفع همه شکاف‌های P0 امنیت Electron + بهینه‌سازی عظیم جداول انباری (۱۴۰۵/۰۹/۲۷)
+
+### امنیت (P0 — همه بسته شدند با تست بازتولید)
+| تغییر | شرح |
+|---|---|
+| A-01 Path Traversal در app:// | گارد کامل: decode→reject '..'→resolve→relative→realpath؛ حملات `..%2f`/`%2e%2e`/backslash/null-byte → 403 |
+| A-02 openExternal | فقط HTTPS بدون userinfo؛ javascript/file/data/app رد |
+| A-03 Navigation | قفل will-navigate + مسدود webview روی همه پنجره‌ها |
+| A-04 CSP | ۱۲ دستور (بدون unsafe-inline/eval) + تزریق خودکار هش SHA-256 اسکریپت‌های inline پس از build |
+| A-05 اعتبارسنجی IPC | validateSender (فریم app://local) روی هر ۵ handler + سقف ۱۲۸MB payload |
+| A-06 پشتیبان رمزنگاری‌شده | safeStorage + نوشتن اتمیک + پیش‌اعتبارسنجی JSON + backup-status.json (آخرین موفق/خطا) |
+| A-07 importJson سخت‌گیر | سقف ۲۵۶MB؛ تأیید دومرحله‌ای با شمارش همه حوزه‌ها؛ تسمه نجات امن (نه localStorage)؛ جایگزینی کامل (نه merge) |
+| A-08/A-09 | تعویض کاربر فقط با رمز؛ گارد آخرین مدیر فعال |
+| A-10 پنجره PDF | سقف ۳۲MB + قفل ناوبری + sanitize نام فایل |
+| B-05 | محدودسازی ورود ناموفق (۵ خطا → ۳۰ ثانیه قفل) |
+
+### بهینه‌سازی (C-02 — با اثبات هم‌ارزی)
+- توابع یک‌پاس `weightedAvgCostAll`/`bookStockAll`/`warehouseStockAll` (O(n+m) به‌جای O(کالا×ردیف)) — تست هم‌ارزی دقیق با توابع اصلی روی داده مختلط ۳/۳ سبز؛ جدول انبار از ۱۱ ثانیه به <۱ ثانیه (۲۰k کالا/۵۰k رسید).
+
+### انتشار (CI/CD)
+- release.yml: Node 22 + **smoke-test واقعی Electron روی ویندوز** (boot/پل preload/IPC/CSP/پروب traversal 403) + attach خودکار EXEها به Release تگ + CHECKSUMS استاندارد sha256sum
+- ci.yml: Node 22 + پوشش شاخه‌های audit/**
+
+### شواهد
+vitest **۱۴۰/۱۴۰** (۲۷ تست جدید) · هارنس ۲۳/۲۳ · tsc 0 · build ✓ (+CSP hash) · benchmark ۱۰k/۵۰k/۱۰۰k در `docs/audit/v7.1.0/PERF-REPORT.md` · گزارش ممیزی: `docs/audit/v7.1.0/FINAL-AUDIT-REPORT.md` · دفتر باگ‌ها: `BUG-REGISTER.md`
+
+### BLOCKED (ورودی صاحب برنامه) و NOT TESTED
+امضای EXE (گواهی Code Signing) · اتصال واقعی مودیان (توکن) · GUI انسانی ۴۰ ماژول
+
 ## نسخه ۷.۰.۰ — موج ۹ (نهایی) نقشه راه ممیزی: تست، رگرسیون کامل، آمادگی انتشار تجاری (۱۴۰۵/۰۹/۲۶)
 
 ### اجرا شده

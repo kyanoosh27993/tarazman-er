@@ -8,7 +8,7 @@
 import React, { useMemo, useState } from 'react';
 import { useStore, accMap, addSanadAuto, currentPerms } from '@/lib/store';
 import { sanadRowsInvoiceBuy, sanadRowsInvoiceSell, itemVatRate, integrationAudit, assertSanadRemovable } from '@/lib/rules';
-import { Warehouse, WareMove, WareMoveKind, uid, bookStock, warehouseStock, weightedAvgCost, hasPerm, activeItems, itemChain, catAccResolver } from '@/lib/rules';
+import { Warehouse, WareMove, WareMoveKind, uid, bookStock, warehouseStock, weightedAvgCost, bookStockAll, warehouseStockAll, weightedAvgCostAll, hasPerm, activeItems, itemChain, catAccResolver } from '@/lib/rules';
 import { sanadRowsWareMove } from '@/lib/rules';
 import { faNum, faNumOpt } from '@/lib/format';
 import { todayStr } from '@/lib/jalali';
@@ -200,13 +200,17 @@ export default function Warehouses({ params }: { params?: any }) {
     showToast('حذف شد');
   };
 
+  /* ممیزی v7.1.0 (C-02): سه اسکن کامل به‌جای هر ردیف → سه اسکن کل در کل جدول (هم‌ارزی تست‌شده) */
   const stockRows = useMemo(() => {
     if (!stockWh) return [];
+    const whQty = warehouseStockAll(data, stockWh);
+    const book = bookStockAll(data);
+    const avg = weightedAvgCostAll(data);
     return data.items.map(i => ({
       item: i,
-      whQty: warehouseStock(data, stockWh, i.id),
-      book: bookStock(data, i.id),
-      avg: weightedAvgCost(data, i.id, i.buyPrice),
+      whQty: whQty.get(i.id) || 0,
+      book: book.get(i.id) || 0,
+      avg: avg.get(i.id) || i.buyPrice,
     }));
   }, [stockWh, data]);
 

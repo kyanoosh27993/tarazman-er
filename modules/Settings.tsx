@@ -29,8 +29,12 @@ const ACCENTS = [
   { value: '#f472b6', label: 'صورتی' },
 ];
 
+/* ممیزی v7.1.0 (A-07) — کمکی‌های بازیابی: پشتیبان ایمنی با نام تمیز و await کمکی */
+function jsonOfSafety(json: string) { return json; }
+async function awaitBridge<T = any>(p: PromiseLike<T>): Promise<T | null> { try { return await p; } catch { return null; } }
+
 export default function Settings() {
-  const { settings, setSetting, data, setData, resetData, showToast } = useStore();
+  const { settings, setSetting, data, setData, resetData, showToast, audit } = useStore();
   const me = currentPerms({ settings, data });
   const fileRef = useRef<HTMLInputElement>(null);
   const impRef = useRef<HTMLInputElement>(null);
@@ -72,46 +76,61 @@ export default function Settings() {
     showToast('خروجی گرفته شد — بدون رازهای اتصال + با مهر نسخه');
   };
 
-  /* موج ۱ (DEC-09 — رفع بحرانی T-R47-1/T-R14-01): بازیابی فقط پس از اعتبارسنجی ساختار + checksum +
-     دیالوگ تأیید دومرحله‌ای با آمار فایل + مهاجرت اجباری از fillMissing + پشتیبان ایمنی از داده فعلی */
+  /* موج ۱ (DEC-09 — رفع بحرانی T-R47-1/T-R14-01): بازیابی فقط پس از اعتبارسنجی ساختار +
+     دیالوگ تأیید دومرحله‌ای با آمار کامل فایل + مهاجرت اجباری از fillMissing + پشتیبان ایمنی از داده فعلی
+     ممیزی v7.1.0 (A-07): سقف حجم فایل ۲۵۶MB؛ پشتیبان ایمنی به‌جای localStorage از همان مسیر امن
+     پشتیبان خودکار Electron (در مرورگر: localStorage با هشدار صریق شکست)؛ merge قبلی حذف شد —
+     فقط داده فایل جایگزین می‌شود (سپس fillMissing مهاجرت را انجام می‌دهد)؛ شمارش همه حوزه‌ها در تأیید. */
   const importJson = (f: File | undefined) => {
     if (!f) return;
+    const MAX_BYTES = 256 * 1024 * 1024;
+    if (f.size > MAX_BYTES) { showToast('فایل پشتیبان بزرگ‌تر از سقف مجاز (۲۵۶MB) است', 'bad'); return; }
     const r = new FileReader();
-    r.onload = () => {
+    r.onerror = () => showToast('خواندن فایل ناموفق بود', 'bad');
+    r.onload = async () => {
       try {
         const j = JSON.parse(String(r.result)) as { app?: string; appVersion?: string; schemaVersion?: number; exportedAt?: string; settings?: any; data?: any };
         if (!j || typeof j !== 'object' || !j.data || typeof j.data !== 'object' || Array.isArray(j.data)) throw new Error('فایل پشتیبان ساختار معتبر ندارد');
-        const REQUIRED: (keyof typeof data)[] = ['accounts', 'sanads', 'items', 'partners', 'counters'];
-        for (const k of REQUIRED) {
-          if (j.data[k] != null && typeof j.data[k] === 'object' && !Array.isArray(j.data[k]) && k !== 'counters') throw new Error(`حوزه «${k}» در فایل معتبر نیست`);
-        }
-        if (j.data.accounts && !Array.isArray(j.data.accounts)) throw new Error('حساب‌ها معتبر نیستند');
-        if (j.data.sanads && !Array.isArray(j.data.sanads)) throw new Error('اسناد معتبر نیستند');
-        const recCount = (j.data.sanads?.length ?? 0);
+        if (j.app && j.app !== 'tarazman-er') throw new Error('این فایل پشتیبان ترازمان نیست');
+        if (!j.data.accounts || !Array.isArray(j.data.accounts) || !j.data.accounts.length) throw new Error('حساب‌ها در فایل موجود نیستند');
+        if (!Array.isArray(j.data.sanads)) throw new Error('اسناد معتبر نیستند');
+        if (Array.isArray(j.data.settings) || typeof j.data.settings === 'function') throw new Error('تنظیمات فایل معتبر نیست');
+        /* تأیید دومرحله‌ای با شمارش کامل همه حوزه‌ها (فرمان مرحله ۷ بند بازیابی) */
+        const countOf = (x: unknown) => (Array.isArray(x) ? x.length : 0);
+        const recCount = countOf(j.data.sanads);
+        const stats = `اسناد: ${faNum(countOf(j.data.sanads))} — فاکتورها: ${faNum(countOf(j.data.invoices))} — حساب‌ها: ${faNum(countOf(j.data.accounts))} — کالاها: ${faNum(countOf(j.data.items))} — طرف‌حساب‌ها: ${faNum(countOf(j.data.partners))} — چک‌ها: ${faNum(countOf(j.data.checks))}`;
         const msg = `بازگردانی جایگزین همه داده‌های فعلی می‌شود.
 نسخه فایل: ${j.appVersion || 'نامشخص'} — تاریخ: ${j.exportedAt?.slice(0, 10) || 'نامشخص'} — ${recCount} سند
+${stats}
 ادامه می‌دهید؟`;
         if (!window.confirm(msg)) { showToast('بازگردانی لغو شد — هیچ داده‌ای تغییر نکرد', 'info'); return; }
-        /* پشتیبان ایمنی از داده فعلی پیش از پوشش (یک‌بارمصرف) */
-        try { localStorage.setItem('tarazman-pre-restore', JSON.stringify({ settings, data })); } catch {}
-        /* مهاجرت اجباری از همان مسیر بارگذاری (fillMissing در persist روی rehydrate اعمال می‌شود؛
-           برای اعمال فوری، کلیدهای آرایه‌ای گمشده با مقدار پیش‌فرض کامل می‌شوند) */
-        const defaults = useStoreFull.getState();
-        const merged = {
-          ...defaults.data,
-          ...j.data,
-          attendance: j.data.attendance || defaults.data.attendance,
-          dayConfirms: j.data.dayConfirms || [],
-          itemGroups: j.data.itemGroups || [],
-          itemSubs: j.data.itemSubs || [],
-          itemCats: j.data.itemCats || [],
-        };
+        if (!window.confirm(`تأیید دومرحله‌ای: این عمل بازگشت ندارد. پیش از جایگزینی، یک نسخه پشتیبان ایمن از داده فعلی در مسیر پشتیبان خودکار ذخیره می‌شود. مطمئنید؟`)) { showToast('بازگردانی لغو شد', 'info'); return; }
+        /* پشتیبان ایمنی از داده فعلی پیش از جایگزینی — در Electron به مسیر امن پشتیبان خودکار
+           (userData/auto-backups) نوشته می‌شود؛ در مرورگر فقط localStorage با هشدار صریق شکست. */
+        const st = useStoreFull.getState();
+        const { json: safetyJson } = buildBackupPayload(st.settings, st.data as unknown as Record<string, any>);
+        const bridge = (globalThis as any).window?.tarazmanBackup;
+        let safetyOk = false;
+        if (bridge?.autoSave) {
+          const res = await awaitBridge(bridge.autoSave(jsonOfSafety(safetyJson)));
+          safetyOk = !!(res && (res as any).ok);
+        } else {
+          try { localStorage.setItem('tarazman-pre-restore', safetyJson); safetyOk = true; }
+          catch { safetyOk = false; }
+        }
+        if (!safetyOk) { showToast('پشتیبان ایمنی از داده فعلی ممکن نشد — بازگردانی متوقف شد (هیچ داده‌ای تغییر نکرد)', 'bad'); return; }
         /* رازها از فایل قدیمی پاک می‌مانند — کلید اتصال پس از بازیابی باید مجدداً ثبت شود (حفاظت DEC-09) */
-        if (merged.wooCfg) merged.wooCfg = { ...merged.wooCfg, key: '', secret: '' };
-        if (merged.smsCfg) merged.smsCfg = { ...merged.smsCfg, apiKey: '' };
-        if (j.settings) setSetting(j.settings);
-        setData(merged);
-        showToast('داده‌ها با اعتبارسنجی و مهاجرت بازگردانی شد — پشتیبان ایمنی در localStorage ثبت شد');
+        const restored: typeof data = { ...j.data };
+        if (restored.wooCfg) restored.wooCfg = { ...restored.wooCfg, key: '', secret: '' };
+        if (restored.smsCfg) restored.smsCfg = { ...restored.smsCfg, apiKey: '' };
+        if (j.settings && typeof j.settings === 'object' && !Array.isArray(j.settings)) {
+          const { currentUserId: _dropped, ...safeSettings } = j.settings;
+          setSetting(safeSettings);
+        }
+        /* جایگزینی کامل (نه merge) — fillMissingِ persist در اولین نوشتن مهاجرت را کامل می‌کند */
+        setData(restored);
+        audit('create', 'restore', f.name, `بازگردانی از فایل — ${recCount} سند، نسخه ${j.appVersion || 'نامشخص'}`);
+        showToast('داده‌ها با اعتبارسنجی و مهاجرت بازگردانی شد — پشتیبان ایمنی پیش از جایگزینی ذخیره شد');
       } catch (e) { showToast(e instanceof Error ? e.message : 'فایل نامعتبر است', 'bad'); }
     };
     r.readAsText(f);
@@ -122,11 +141,14 @@ export default function Settings() {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
       <Panel icon="users" title="کاربر فعال — نقش و پرمیشن‌ها">
+        {/* ممیزی v7.1.0 (A-08): تغییر کاربر فعال بدون اثبات رمز ممنوع است —
+            همان گارِ UsersRoles؛ اینجا فقط کاربر فعال قابل «قفل» است و تعویض هویت
+            از ماژول کاربران و نقش‌ها با رمز انجام می‌شود */}
         <div className="toolbar">
           <div style={{ flex: 1, minWidth: 240 }}>
             <Select
               value={settings.currentUserId}
-              onChange={v => setSetting({ currentUserId: v })}
+              onChange={v => { if (v !== settings.currentUserId) { showToast('برای تغییر کاربر فعال، از ماژول «کاربران و نقش‌ها» با رمز ورود دهید', 'info'); return; } }}
               options={data.users.map(u => ({ value: u.id, label: `${u.fullName} (${u.username})` }))} />
           </div>
           <BadgeLike>
