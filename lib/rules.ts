@@ -85,6 +85,9 @@ export type Sanad = {
   /** شماره عطف — اختصاص سیستمی با صدور سند؛ کاربر اجازه تغییر ندارد؛ با حذف سند حذف می‌شود؛
    *  مبنای ترتیب اسناد در دفتر روزنامه (بعد از تاریخ ثبت) — مأخذ: docs/CORRECTIONS-PLAN-01.md §۱-۲ */
   aatf: number;
+  /** ارجاع مستقیم به رکورد مبدأ (موج ۶ — بند ۲۰): از پنجره سند می‌توان رکورد مبدأ را
+   *  برای ویرایش/حذف باز کرد؛ حذف سند خودکار فقط با حذف رکورد مبدأ ممکن است */
+  sourceRef?: { module: string; docId: string; label: string };
   createdBy?: string; // صادرکننده سند (برای پرمیشن‌های Own)
 };
 
@@ -435,13 +438,14 @@ export function sortSanads(sanads: Sanad[], range: { untilDate?: string; untilNo
 
 export type RowDraft = { accountId: string; desc: string; bed?: number; bes?: number; float1Id?: string; float2Id?: string };
 
-export function sanadFromDraft(no: number, date: string, desc: string, drafts: RowDraft[], auto: boolean, ref?: string, opts?: { locked?: boolean; createdBy?: string; aatf?: number; status?: SanadStatus }): Sanad {
+export function sanadFromDraft(no: number, date: string, desc: string, drafts: RowDraft[], auto: boolean, ref?: string, opts?: { locked?: boolean; createdBy?: string; aatf?: number; status?: SanadStatus; sourceRef?: Sanad['sourceRef'] }): Sanad {
   return {
     id: uid(), no, date, desc,
     rows: drafts.filter(d => d.bed || d.bes).map(d => ({ id: uid(), accountId: d.accountId, desc: d.desc, bed: d.bed || 0, bes: d.bes || 0, float1Id: d.float1Id, float2Id: d.float2Id })),
     /* بخش ۴ پلن: همه اسناد خودکار از این نسخه «پیش‌نویس» صادر می‌شوند و در چرخه
        مرتب‌سازی/تائید قرار می‌گیرند؛ LOCK_SANADS همچنان می‌تواند قفل کند (بندهای ۱۹/۲۰) */
-    status: opts?.locked ? 'locked' : (opts?.status ?? 'draft'), auto, ref, aatf: opts?.aatf ?? 0, createdBy: opts?.createdBy,
+    status: opts?.locked ? 'locked' : (opts?.status ?? 'draft'), auto, ref, aatf: opts?.aatf ?? 0,
+    sourceRef: opts?.sourceRef, createdBy: opts?.createdBy,
   };
 }
 
@@ -531,6 +535,44 @@ export function sanadRowsPetty(p: PettyDoc, acc: AccMap): RowDraft[] {
     { accountId: acc.cash, desc: `برگشت مابقی تنخواه`, bed: p.amount },
     { accountId: acc.petty, desc: `تسویه تنخواه شماره ${p.no}`, bes: p.amount },
   ];
+}
+
+/* ---------------- لیست گردش قانون‌مند تنخواه (موج ۶ — بند ۲۰) ----------------
+   مأخذ: docs/CORRECTIONS-PLAN-01.md بخش ۲ بند ۲۰ و روال استاندارد تنخواه‌گردان:
+   تخصیص از صندوق → هزینه از تنخواه → تسویه/برگشت مابقی به صندوق.
+   - ترتیب قانونی گردش = (تاریخ ثبت سند مبدأ، شماره عطف) — مطابق بند ۶
+   - هزینه یا تسویه بیش از مانده تنخواه در لحظه ثبت = «خلاف روال» (مانده هرگز
+     نباید منفی شود؛ ردیف خلاف روال با نشان و علت مشخص می‌شود) */
+export type PettyLedgerRow = {
+  doc: PettyDoc;
+  sanad?: Sanad;
+  run: number;          // مانده تنخواه بعد از این ردیف
+  lawful: boolean;      // قانون‌مند بودن ردیف
+  reason?: string;      // علت خلاف‌روالی
+};
+
+export function pettyLedger(docs: PettyDoc[], sanads: Sanad[]): PettyLedgerRow[] {
+  const bySanadId = new Map(sanads.map(s => [s.id, s]));
+  const ordered = [...docs].sort((a, b) => {
+    const sa = a.sanadId ? bySanadId.get(a.sanadId) : undefined;
+    const sb = b.sanadId ? bySanadId.get(b.sanadId) : undefined;
+    return cmpDate(sa?.date || a.date, sb?.date || b.date)
+      || (sa?.aatf || 0) - (sb?.aatf || 0)
+      || a.no - b.no;
+  });
+  let run = 0;
+  return ordered.map(doc => {
+    const sanad = doc.sanadId ? bySanadId.get(doc.sanadId) : undefined;
+    let lawful = true, reason: string | undefined;
+    if (doc.type !== 'allocate' && doc.amount > run) {
+      lawful = false;
+      reason = doc.type === 'spend'
+        ? 'خلاف روال: هزینه از تنخواه بیش از مانده در لحظه ثبت'
+        : 'خلاف روال: برگشت/تسویه بیش از مانده تنخواه';
+    }
+    run += doc.type === 'allocate' ? doc.amount : -doc.amount;
+    return { doc, sanad, run, lawful, reason };
+  });
 }
 
 /* ---------------- تراز آزمایشی ---------------- */

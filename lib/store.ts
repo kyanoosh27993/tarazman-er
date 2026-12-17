@@ -297,6 +297,14 @@ function fillMissing(d: Partial<Data> | undefined): Data {
   } as Data;
   out.accounts = ensureDefaultAccounts(out.accounts);
   out.sanads = ensureAatf(out.sanads || []); // مهاجرت شماره عطف (موج ۲ — بند ۴)
+  /* ارجاع مستقیم به رکورد مبدأ برای اسناد خودکار تنخواه موجود (موج ۶ — بند ۲۰):
+     اسناد خودکارِ رکوردهای تنخواه، sourceRef می‌گیرند تا از پنجره سند باز شوند */
+  const pettyBySanad = new Map<string, PettyDoc>((out.petty || []).filter(p => p.sanadId).map(p => [p.sanadId!, p]));
+  out.sanads = out.sanads.map(s => {
+    if (s.sourceRef) return s;
+    const p = s.auto ? pettyBySanad.get(s.id) : undefined;
+    return p ? { ...s, sourceRef: { module: 'petty', docId: p.id, label: `تنخواه شماره ${p.no}` } } : s;
+  });
   return out;
 }
 
@@ -465,7 +473,7 @@ export function accMap(accounts: Account[]): AccMap {
   };
 }
 
-export function addSanadAuto(data: Data, drafts: RowDraft[], date: string, desc: string, ref: string, opts?: { locked?: boolean; createdBy?: string }): { sanads: Sanad[]; counters: Data['counters']; sanad: Sanad } {
+export function addSanadAuto(data: Data, drafts: RowDraft[], date: string, desc: string, ref: string, opts?: { locked?: boolean; createdBy?: string; sourceRef?: Sanad['sourceRef'] }): { sanads: Sanad[]; counters: Data['counters']; sanad: Sanad } {
   const no = newSanadNo(data.sanads);
   /* بخش ۴ پلن (موج ۵): سند خودکار پیش‌نویس صادر می‌شود و در چرخه مرتب‌سازی/تائید قرار می‌گیرد؛
      LOCK_SANADS همچنان می‌تواند آن را قفل کند */

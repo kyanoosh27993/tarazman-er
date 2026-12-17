@@ -45,6 +45,18 @@ export default function SearchableSelect({ value, onChange, options, placeholder
     return () => document.removeEventListener('mousedown', h);
   }, [open]);
 
+  /* ریشه‌کنی مشکل پوشیده‌شدن دراپ‌داون (اصلاح موج ۶):
+     هر پنل .glass با backdrop-filter یک stacking context مستقل می‌سازد و پنلِ بعدیِ DOM
+     روی دراپ‌داونِ پنلِ قبلی نقاشی می‌شود (حتی با z-index 80). راه‌حل: هنگام باز بودن
+     لیست، پنل میزبان بالاتر از پنل‌های مجاور قرار می‌گیرد و با بستن برمی‌گردد. */
+  useEffect(() => {
+    const host = boxRef.current?.closest('.panel.glass') as HTMLElement | null;
+    if (!host) return;
+    const prevZ = host.style.zIndex, prevPos = host.style.position;
+    if (open) { host.style.zIndex = '30'; host.style.position = 'relative'; }
+    return () => { host.style.zIndex = prevZ; host.style.position = prevPos; };
+  }, [open]);
+
   const filtered = useMemo(() => {
     const nq = toEnDigits(q).toLowerCase().trim();
     if (!nq) return options;

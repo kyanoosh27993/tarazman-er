@@ -16,7 +16,7 @@ const STATUS_KIND: Record<SanadStatus, 'warn' | 'ok' | 'bad'> = { draft: 'warn',
 type Draft = { id: string; accountId: string; desc: string; bed: number; bes: number; float1Id?: string; float2Id?: string };
 
 export default function SanadModule({ params }: { params?: any }) {
-  const { data, setData, showToast, settings } = useStore();
+  const { data, setData, showToast, settings, openModule } = useStore();
   const me = currentPerms({ settings, data });
   const canCreate = hasPerm(me.perms, 'create', 'sanad');
   const canUpdate = hasPerm(me.perms, 'update', 'sanad');
@@ -170,7 +170,7 @@ export default function SanadModule({ params }: { params?: any }) {
   };
 
   const delSanad = (s: Sanad) => {
-    if (s.auto) { showToast('سند خودکار — حذف آن فقط با حذف سند مبدأ امکان‌پذیر است', 'bad'); return; }
+    if (s.auto) { showToast(s.sourceRef ? `سند خودکار — حذف فقط با حذف رکورد مبدأ؛ از دکمه «مبدأ: ${s.sourceRef.label}» در همین پنجره باز کنید (بند ۲۰)` : 'سند خودکار — حذف آن فقط با حذف سند مبدأ امکان‌پذیر است', 'bad'); return; }
     if (s.status !== 'draft') { showToast('سند قطعی/قفل حذف نمی‌شود — ابتدا با پرمیشن unlock به پیش‌نویس بازگردانید (بند ۹)', 'bad'); return; }
     if (!canDelete) { showToast('پرمیشن حذف سند را ندارید', 'bad'); return; }
     if (!window.confirm(`سند شماره ${faNum(s.no)} حذف شود؟ عطف ${faNum(s.aatf)} نیز با حذف سند حذف می‌شود.`)) return;
@@ -296,6 +296,12 @@ export default function SanadModule({ params }: { params?: any }) {
               </tfoot>
             </table>
             <div className="toolbar" style={{ marginTop: 12 }}>
+              {viewSanad.sourceRef && (
+                <MetalButton icon="search" title="باز کردن رکورد مبدأ برای ویرایش/حذف (بند ۲۰)"
+                  onClick={() => { const sr = viewSanad.sourceRef!; setViewSanad(null); openModule(sr.module, sr.label, { editDocId: sr.docId }); }}>
+                  مبدأ: {viewSanad.sourceRef.label}
+                </MetalButton>
+              )}
               <MetalButton icon="print" onClick={() => printSanad(viewSanad)}>{viewSanad.status === 'draft' ? 'چاپ با سربرگ پیش‌نویس' : 'چاپ سند'}</MetalButton>
               {viewSanad.status === 'draft' && <MetalButton variant="green" icon="check" onClick={() => setStatus(viewSanad, 'final')}>ثبت قطعی</MetalButton>}
               {viewSanad.status === 'final' && <MetalButton variant="dark" icon="lock" onClick={() => setStatus(viewSanad, 'locked')}>قفل سند</MetalButton>}
