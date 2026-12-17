@@ -125,6 +125,132 @@ export function unit2ToBase(qty2: number, coef?: number): number {
   return Math.round(qty2 * coef * 1000) / 1000;
 }
 
+/* ---------------- داشبورد مالی (موج ۸ — بند ۲۱) ----------------
+   مأخذ: docs/CORRECTIONS-PLAN-01.md بخش ۲ بند ۲۱:
+   «صورت جریان وجوه نقد + موجودی نقد و بانک به تفکیک صندوق/بانک/تنخواه +
+   بدهکاران با سن بدهی و مقایسه ماه قبل (نقطه‌ای و دوره‌ای)» */
+
+/** مانده حساب فقط با اسنادِ تا تاریخ معین (برای مقایسه نقطه‌ای پایان ماه قبل) */
+export function balanceUntil(sanads: Sanad[], accountId: string, untilDate?: string): number {
+  let bed = 0, bes = 0;
+  for (const s of sanads) {
+    if (untilDate && cmpDate(s.date, untilDate) > 0) continue;
+    for (const r of s.rows) if (r.accountId === accountId) { bed += r.bed; bes += r.bes; }
+  }
+  return bed - bes;
+}
+
+export type CashFlowCat = 'operating' | 'investing' | 'financing';
+export type CashFlowRow = { cat: CashFlowCat; label: string; amount: number };
+
+/** صورت جریان وجوه نقد (موج ۸ — بند ۲۱):
+ *  ردیف‌های غیرخزانه‌ای هر سند، جریان نقدی (بستانکار − بدهکار) تولید می‌کنند و
+ *  بر اساس گروه/کد حساب طرف حساب دسته‌بندی می‌شوند:
+ *  درآمد/هزینه/سرمایه در جریان (دریافتنی، پرداختنی، موجودی، چک، مالیات) → عملیاتی
+ *  دارایی ثابت (کد 12x به‌جز 1201 موجودی کالا) → سرمایه‌گذاری
+ *  سرمایه/تسهیلات (کد 22x) → تأمین مالی
+ *  نقل‌وانتقال درون‌خزانه‌ای (صندوق↔بانک↔تنخواه) از جریان حذف می‌شود. */
+export function cashFlowStatement(
+  sanads: Sanad[], accounts: Account[], treasuryIds: string[],
+  fromDate?: string, toDate?: string,
+): { opening: number; rows: CashFlowRow[]; netFlow: number; closing: number; intra: number } {
+  const accById = new Map(accounts.map(a => [a.id, a]));
+  const isTreasury = new Set(treasuryIds);
+  const catOf = (acc?: Account): CashFlowCat | null => {
+    if (!acc) return null;
+    if (acc.group === 'income' || acc.group === 'expense') return 'operating';
+    if (acc.group === 'equity') return 'financing';
+    if (acc.group === 'liability') return acc.code.startsWith('22') ? 'financing' : 'operating';
+    if (acc.group === 'asset') return (acc.code.startsWith('12') && acc.code !== '1201') ? 'investing' : 'operating';
+    return null; // انتظامی (memo) — بدون جریان وجوه نقد
+  };
+  const agg = new Map<string, CashFlowRow>();
+  let intra = 0;
+  for (const s of sanads) {
+    if (fromDate && cmpDate(s.date, fromDate) < 0) continue;
+    if (toDate && cmpDate(s.date, toDate) > 0) continue;
+    const trRows = s.rows.filter(r => isTreasury.has(r.accountId));
+    if (!trRows.length) continue;
+    const others = s.rows.filter(r => !isTreasury.has(r.accountId));
+    if (!others.length) { intra += trRows.reduce((x, r) => x + r.bed - r.bes, 0); continue; }
+    for (const r of others) {
+      const flow = r.bes - r.bed;      // مثبت = ورود نقد، منفی = خروج نقد
+      if (!flow) continue;
+      const acc = accById.get(r.accountId);
+      /* دسته‌بندی؛ انتظامی (memo) هم باعث جابه‌جایی نقد می‌شود — عملیاتی ثبت می‌شود تا
+         تراز «ابتدای دوره + جریان = پایان دوره» همیشه برقرار بماند */
+      const cat: CashFlowCat = catOf(acc) || 'operating';
+      const label = acc?.title || 'سایر';
+      const key = cat + '|' + label;
+      const prev = agg.get(key) || { cat, label, amount: 0 };
+      prev.amount += flow;
+      agg.set(key, prev);
+    }
+  }
+  const rows = [...agg.values()].sort((a, b) => b.amount - a.amount);
+  const opening = fromDate
+    ? treasuryIds.reduce((x, id) => x + balanceUntil(sanads, id, jalaliPrev(fromDate)), 0)
+    : 0;
+  const netFlow = rows.reduce((x, r) => x + r.amount, 0);
+  const closing = treasuryIds.reduce((x, id) => x + balanceUntil(sanads, id, toDate), 0);
+  return { opening, rows, netFlow, closing, intra };
+}
+
+/** روز قبل از تاریخ شمسی داده‌شده (برای محاسبه مانده ابتدای دوره) */
+function jalaliPrev(date: string): string {
+  const p = parseJ(date);
+  if (!p) return date;
+  if (p.jd > 1) return fmtJ(p.jy, p.jm, p.jd - 1);
+  const pm = p.jm === 1 ? 12 : p.jm - 1;
+  const py = p.jm === 1 ? p.jy - 1 : p.jy;
+  return fmtJ(py, pm, monthLength(py, pm));
+}
+
+export type AgingBucket = { label: string; amount: number };
+export type AgingRow = { partnerId: string; partnerTitle: string; open: number; oldestDate: string; days: number };
+
+/** سن بدهی بدهکاران (موج ۸ — بند ۲۱):
+ *  مانده دریافتنی از دفتر (اسناد) به‌صورت FIFO روی قدیمی‌ترین فاکتورهای فروش تخصیص می‌شود
+ *  (فرض استاندارد تسویه قدیم‌به‌جدید؛ جمع مانده تخصیص‌یافته دقیقاً برابر مانده دفتر است). */
+export function arAging(
+  sanads: Sanad[], invoices: Invoice[], partners: Partner[], arAccId: string, today: string,
+): { totalAr: number; rows: AgingRow[]; buckets: AgingBucket[]; unallocated: number; creditBalance: number } {
+  const rawAr = accountBalance(sanads, arAccId);        // حساب دریافتنی بدهکار-طبیعت است: مثبت = بدهی مشتری
+  const creditBalance = Math.max(0, -rawAr);            // مانده بستانکار = پیش‌دریافت مشتری (بدهی نیست)
+  const totalAr = Math.max(0, rawAr);
+  const custIds = new Set(partners.filter(p => p.type === 'customer' || p.type === 'both').map(p => p.id));
+  const t = parseJ(today);
+  const tG = t ? jToG(t.jy, t.jm, t.jd) : new Date();
+  const sells = invoices.filter(i => i.kind === 'sell' && custIds.has(i.partnerId))
+    .map(i => ({ inv: i, total: invoiceTotals(i).total }))
+    .filter(x => x.total > 0)
+    .sort((a, b) => cmpDate(a.inv.date, b.inv.date) || a.inv.no - b.inv.no);
+  let remaining = totalAr;
+  const perPartner = new Map<string, { open: number; oldest: string; days: number }>();
+  let unallocated = 0;
+  for (const { inv, total } of sells) {
+    if (remaining <= 0.5) break;
+    const open = Math.min(total, remaining);
+    remaining -= open;
+    const p = parseJ(inv.date);
+    const days = p ? Math.max(0, Math.floor((tG.getTime() - jToG(p.jy, p.jm, p.jd).getTime()) / 86400000)) : 0;
+    const prev = perPartner.get(inv.partnerId);
+    if (prev) prev.open += open;
+    else perPartner.set(inv.partnerId, { open, oldest: inv.date, days });
+  }
+  unallocated = Math.max(0, remaining);
+  const rows: AgingRow[] = [...perPartner.entries()]
+    .map(([partnerId, v]) => ({ partnerId, partnerTitle: partners.find(p => p.id === partnerId)?.title || '—', open: v.open, oldestDate: v.oldest, days: v.days }))
+    .sort((a, b) => b.open - a.open);
+  const bucketOf = (d: number) => d <= 30 ? '۰ تا ۳۰ روز' : d <= 60 ? '۳۱ تا ۶۰ روز' : d <= 90 ? '۶۱ تا ۹۰ روز' : 'بیش از ۹۰ روز';
+  const bAgg = new Map<string, number>();
+  for (const r of rows) bAgg.set(bucketOf(r.days), (bAgg.get(bucketOf(r.days)) || 0) + r.open);
+  const order = ['۰ تا ۳۰ روز', '۳۱ تا ۶۰ روز', '۶۱ تا ۹۰ روز', 'بیش از ۹۰ روز'];
+  const buckets: AgingBucket[] = order.map(label => ({ label, amount: bAgg.get(label) || 0 }));
+  if (unallocated > 0.5) buckets.push({ label: 'مانده بدون فاکتور باز', amount: unallocated });
+  return { totalAr, rows, buckets, unallocated, creditBalance };
+}
+
 export type Partner = {
   id: string; code: string; title: string;
   type: 'customer' | 'supplier' | 'both';

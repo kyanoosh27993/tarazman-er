@@ -1,12 +1,13 @@
 'use client';
 
-import React from 'react';
+import React, { useMemo } from 'react';
 import { useStore } from '@/lib/store';
 import { accMap } from '@/lib/store';
-import { accountBalance, invoiceTotals, freeSanadNos, sortedUntilDate, cmpSanadBook } from '@/lib/rules';
+import { accountBalance, invoiceTotals, freeSanadNos, sortedUntilDate, cmpSanadBook,
+  cashFlowStatement, arAging, balanceUntil } from '@/lib/rules';
 import { faNum } from '@/lib/format';
-import { lastMonths, parseJ, todayJ, MONTHS } from '@/lib/jalali';
-import { MetalButton, Panel, StatCard2 } from '@/components/ui';
+import { lastMonths, parseJ, todayJ, todayStr, MONTHS, fmtJ, monthLength } from '@/lib/jalali';
+import { MetalButton, Panel, StatCard2, Badge } from '@/components/ui';
 import Icon from '@/components/Icon';
 
 export default function Dashboard() {
@@ -20,8 +21,9 @@ export default function Dashboard() {
 
   const cashBal = am.cash ? accountBalance(data.sanads, am.cash) : 0;
   const bankBal = am.bank ? accountBalance(data.sanads, am.bank) : 0;
-  const arBal = am.ar ? -accountBalance(data.sanads, am.ar) : 0;
-  const apBal = am.ap ? accountBalance(data.sanads, am.ap) : 0;
+  /* حساب دریافتنی بدهکار-طبیعت است و پرداختنی بستانکار-طبیعت — مانده مثبت نمایش داده می‌شود (اصلاح موج ۸) */
+  const arBal = am.ar ? accountBalance(data.sanads, am.ar) : 0;
+  const apBal = am.ap ? -accountBalance(data.sanads, am.ap) : 0;
 
   const monthSell = data.invoices.filter(i => i.kind === 'sell' && (() => { const p = parseJ(i.date); return p && p.jy === jy && p.jm === jm; })())
     .reduce((s, i) => s + invoiceTotals(i).total, 0);
@@ -43,6 +45,40 @@ export default function Dashboard() {
 
   const checksFlow = data.checks.filter(c => c.status === 'flow');
   const checksSum = checksFlow.reduce((s, c) => s + c.amount, 0);
+
+  /* ---------- داشبورد مالی (موج ۸ — بند ۲۱) ---------- */
+  const treasuryLeaves = useMemo(() => data.accounts.filter(a => a.isLeaf && ['1101', '1102', '1103'].some(c => a.code.startsWith(c))), [data.accounts]);
+  const treasuryIds = useMemo(() => treasuryLeaves.map(a => a.id), [treasuryLeaves]);
+  const groupLabel = (code: string) => code.startsWith('1101') ? 'صندوق' : code.startsWith('1102') ? 'بانک' : 'تنخواه';
+  const treasuryBreak = useMemo(() => ['1101', '1102', '1103'].map(pre => ({
+    pre,
+    label: groupLabel(pre),
+    total: treasuryLeaves.filter(a => a.code.startsWith(pre)).reduce((s, a) => s + accountBalance(data.sanads, a.id), 0),
+    leaves: treasuryLeaves.filter(a => a.code.startsWith(pre)).map(a => ({ a, bal: accountBalance(data.sanads, a.id) })),
+  })).filter(g => g.leaves.length), [data.sanads, treasuryLeaves]);
+
+  const { jy: ty, jm: tm } = todayJ();
+  const firstOfMonth = fmtJ(ty, tm, 1);
+  const pm = tm === 1 ? 12 : tm - 1;
+  const py = tm === 1 ? ty - 1 : ty;
+  const endPrevMonth = fmtJ(py, pm, monthLength(py, pm));
+  const cf = useMemo(() => cashFlowStatement(data.sanads, data.accounts, treasuryIds, firstOfMonth, undefined), [data.sanads, data.accounts, treasuryIds, firstOfMonth]);
+  const CAT_LABEL: Record<string, string> = { operating: 'عملیاتی', investing: 'سرمایه‌گذاری', financing: 'تأمین مالی' };
+  const catSub = (c: string) => cf.rows.filter(r => r.cat === c).reduce((s, r) => s + r.amount, 0);
+
+  const aging = useMemo(() => arAging(data.sanads, data.invoices, data.partners, am.ar, todayStr()), [data.sanads, data.invoices, data.partners, am.ar]);
+  const arNow = am.ar ? accountBalance(data.sanads, am.ar) : 0;
+  const arPrev = am.ar ? balanceUntil(data.sanads, am.ar, endPrevMonth) : 0;
+  const apNow = am.ap ? -accountBalance(data.sanads, am.ap) : 0;
+  const apPrev = am.ap ? -balanceUntil(data.sanads, am.ap, endPrevMonth) : 0;
+  const cashNow = treasuryIds.reduce((s, id) => s + accountBalance(data.sanads, id), 0);
+  const cashPrev = treasuryIds.reduce((s, id) => s + balanceUntil(data.sanads, id, endPrevMonth), 0);
+  const sellPrev = data.invoices.filter(i => i.kind === 'sell' && (() => { const p = parseJ(i.date); return p && p.jy === py && p.jm === pm; })()).reduce((s, i) => s + invoiceTotals(i).net, 0);
+  const buyPrev = data.invoices.filter(i => i.kind === 'buy' && (() => { const p = parseJ(i.date); return p && p.jy === py && p.jm === pm; })()).reduce((s, i) => s + invoiceTotals(i).net, 0);
+  const delta = (now: number, prev: number) => (prev === 0 ? (now === 0 ? 0 : 100) : Math.round(((now - prev) / Math.abs(prev)) * 100));
+  const cmpRow = (label: string, now: number, prev: number, unit = 'ریال') => ({ label, now, prev, d: delta(now, prev), unit });
+  const pointCmp = [cmpRow('موجودی نقد و بانک', cashNow, cashPrev), cmpRow('حساب‌های دریافتنی', arNow, arPrev), cmpRow('حساب‌های پرداختنی', apNow, apPrev)];
+  const periodCmp = [cmpRow('فروش خالص این ماه', monthSell, sellPrev), cmpRow('خرید خالص این ماه', monthBuy, buyPrev)];
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
@@ -90,6 +126,131 @@ export default function Dashboard() {
           </div>
         </Panel>
       </div>
+
+      {/* ---------- داشبورد مالی (موج ۸ — بند ۲۱) ---------- */}
+      <div className="grid-2">
+        <Panel icon="wallet" title="موجودی نقد و بانک به تفکیک صندوق / بانک / تنخواه (بند ۲۱)">
+          <table className="table">
+            <thead>
+              <tr><th>گروه</th><th>حساب</th><th style={{ textAlign: 'left' }}>مانده</th></tr>
+            </thead>
+            <tbody>
+              {treasuryBreak.map(g => (
+                <React.Fragment key={g.pre}>
+                  <tr style={{ background: 'rgba(255,255,255,.03)' }}>
+                    <td><b>{g.label}</b></td>
+                    <td className="muted">جمع {g.label}</td>
+                    <td className="num"><b>{faNum(g.total)}</b></td>
+                  </tr>
+                  {g.leaves.map(({ a, bal }) => (
+                    <tr key={a.id} style={{ cursor: 'pointer' }} onClick={() => openModule('accreview', 'مرور حساب‌ها', { accId: a.id })} title="باز کردن مرور حساب">
+                      <td className="muted"></td>
+                      <td><span className="mono">{a.code}</span> — {a.title}</td>
+                      <td className="num">{faNum(bal)}</td>
+                    </tr>
+                  ))}
+                </React.Fragment>
+              ))}
+              {!treasuryBreak.length && <tr><td colSpan={3} className="muted">حساب خزانه‌ای تعریف نشده است</td></tr>}
+            </tbody>
+            <tfoot>
+              <tr><td colSpan={2}><b>جمع کل نقد و معادل نقد</b></td><td className="num diff-ok"><b>{faNum(cashNow)}</b></td></tr>
+            </tfoot>
+          </table>
+        </Panel>
+
+        <Panel icon="chart" title={`صورت جریان وجوه نقد — از ${firstOfMonth} (بند ۲۱)`}>
+          <table className="table">
+            <tbody>
+              <tr><td>وجه نقد ابتدای دوره (بعد از {firstOfMonth === fmtJ(ty, tm, 1) ? 'پایان ماه قبل' : ''})</td><td className="num">{faNum(cf.opening)}</td></tr>
+              {['operating', 'investing', 'financing'].map(c => {
+                const sub = catSub(c);
+                if (!sub && !cf.rows.some(r => r.cat === c)) return null;
+                return (
+                  <React.Fragment key={c}>
+                    <tr style={{ background: 'rgba(255,255,255,.03)' }}>
+                      <td><b>{CAT_LABEL[c]}</b></td>
+                      <td className="num"><b style={{ color: sub >= 0 ? 'var(--ok)' : 'var(--bad)' }}>{faNum(sub)}</b></td>
+                    </tr>
+                    {cf.rows.filter(r => r.cat === c).map((r, i) => (
+                      <tr key={c + i} style={{ cursor: 'pointer' }} onClick={() => openModule('reports', 'گردش حساب', { tab: 'ledger' })} title="باز کردن گردش حساب">
+                        <td className="muted">— {r.label}</td>
+                        <td className="num" style={{ color: r.amount >= 0 ? 'var(--ok)' : 'var(--bad)' }}>{faNum(r.amount)}</td>
+                      </tr>
+                    ))}
+                  </React.Fragment>
+                );
+              })}
+              <tr><td><b>جریان نقد خالص دوره</b></td><td className="num"><b style={{ color: cf.netFlow >= 0 ? 'var(--ok)' : 'var(--bad)' }}>{faNum(cf.netFlow)}</b></td></tr>
+              <tr><td><b>وجه نقد پایان دوره (اکنون)</b></td><td className="num diff-ok"><b>{faNum(cf.closing)}</b></td></tr>
+            </tbody>
+          </table>
+          <div className="hint-box">
+            دسته‌بندی طرف حساب: درآمد/هزینه/سرمایه در جریان = عملیاتی؛ دارایی ثابت (۱۲ به‌جز موجودی ۱۲۰۱) = سرمایه‌گذاری؛ سرمایه و تسهیلات = تأمین مالی؛ نقل‌وانتقال صندوق↔بانک↔تنخواه از جریان حذف می‌شود ({faNum(cf.intra)} ریال درون‌خزانه‌ای).
+            کنترل: ابتدای دوره + جریان خالص = پایان دوره ✓
+          </div>
+        </Panel>
+      </div>
+
+      <Panel icon="users" title="بدهکاران با سن بدهی + مقایسه ماه قبل — نقطه‌ای و دوره‌ای (بند ۲۱)">
+        <div className="grid-2">
+          <div>
+            <div className="muted" style={{ marginBottom: 6 }}>سن بدهی بر اساس تخصیص FIFO مانده دریافتنی دفتر روی قدیمی‌ترین فاکتورها:</div>
+            {aging.creditBalance > 0 && <div className="hint-box" style={{ marginBottom: 6 }}>مانده بستانکار حساب دریافتنی ({faNum(aging.creditBalance)} ریال) = پیش‌دریافت مشتری است و در سن بدهی محاسبه نمی‌شود.</div>}
+            <table className="table">
+              <thead><tr><th>بازه سن بدهی</th><th style={{ textAlign: 'left' }}>مبلغ مانده</th></tr></thead>
+              <tbody>
+                {aging.buckets.map(b => (
+                  <tr key={b.label}><td>{b.label}</td><td className="num">{faNum(b.amount)}</td></tr>
+                ))}
+                {!aging.buckets.length && <tr><td colSpan={2} className="muted">مانده دریافتنی وجود ندارد</td></tr>}
+              </tbody>
+              <tfoot><tr><td><b>جمع مانده دریافتنی (دفتر)</b></td><td className="num"><b>{faNum(aging.totalAr)}</b></td></tr></tfoot>
+            </table>
+            {aging.rows.length > 0 && (
+              <table className="table" style={{ marginTop: 10 }}>
+                <thead><tr><th>مشتری</th><th style={{ textAlign: 'left' }}>مانده باز</th><th>قدیمی‌ترین فاکتور باز</th><th>سن (روز)</th></tr></thead>
+                <tbody>
+                  {aging.rows.slice(0, 8).map(r => (
+                    <tr key={r.partnerId} style={{ cursor: 'pointer' }} onClick={() => openModule('accreview', 'مرور حساب‌ها', { accId: am.ar })} title="باز کردن مرور حساب دریافتنی">
+                      <td>{r.partnerTitle}</td>
+                      <td className="num">{faNum(r.open)}</td>
+                      <td className="mono">{r.oldestDate}</td>
+                      <td><Badge kind={r.days > 90 ? 'bad' : r.days > 30 ? 'warn' : 'ok'}>{faNum(r.days)}</Badge></td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </div>
+          <div>
+            <div className="muted" style={{ marginBottom: 6 }}>مقایسه نقطه‌ای — مانده امروز در برابر پایان ماه قبل ({endPrevMonth}):</div>
+            <table className="table">
+              <thead><tr><th>شاخص</th><th style={{ textAlign: 'left' }}>پایان ماه قبل</th><th style={{ textAlign: 'left' }}>اکنون</th><th>تغییر</th></tr></thead>
+              <tbody>
+                {pointCmp.map(r => (
+                  <tr key={r.label}><td>{r.label}</td><td className="num">{faNum(r.prev)}</td><td className="num">{faNum(r.now)}</td>
+                    <td><Badge kind={r.d > 0 ? 'ok' : r.d < 0 ? 'bad' : 'dim'}>{r.d > 0 ? '+' : ''}{faNum(r.d)}٪</Badge></td></tr>
+                ))}
+              </tbody>
+            </table>
+            <div className="muted" style={{ margin: '10px 0 6px' }}>مقایسه دوره‌ای — این ماه در برابر ماه قبل ({MONTHS[pm - 1]}):</div>
+            <table className="table">
+              <thead><tr><th>شاخص</th><th style={{ textAlign: 'left' }}>{MONTHS[pm - 1]}</th><th style={{ textAlign: 'left' }}>{MONTHS[tm - 1]}</th><th>تغییر</th></tr></thead>
+              <tbody>
+                {periodCmp.map(r => (
+                  <tr key={r.label}><td>{r.label}</td><td className="num">{faNum(r.prev)}</td><td className="num">{faNum(r.now)}</td>
+                    <td><Badge kind={r.d > 0 ? 'ok' : r.d < 0 ? 'bad' : 'dim'}>{r.d > 0 ? '+' : ''}{faNum(r.d)}٪</Badge></td></tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+        <div className="hint-box">
+          سن بدهی با فرض استاندارد تسویه قدیم‌به‌جدید (FIFO) روی فاکتورهای فروش تخصیص می‌یابد؛ جمع تخصیص‌یافته + «مانده بدون فاکتور باز» دقیقاً برابر مانده دریافتنی دفتر است.
+          کلیک هر ردیف = باز شدن مرور حساب دریافتنی (بند ۳).
+        </div>
+      </Panel>
 
       <Panel icon="journal" title="آخرین اسناد حسابداری — کلیک هر ردیف = باز شدن سند (بند ۳)">
         <table className="table">
