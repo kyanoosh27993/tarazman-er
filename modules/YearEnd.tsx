@@ -46,14 +46,23 @@ export default function YearEnd() {
     if (!acc3102) { showToast('حساب سود و زیان انباشته (3102) در کدینگ یافت نشد', 'bad'); return; }
     const rows = sanadRowsCloseYear(data.sanads, data.accounts, acc3102);
     if (!rows.length) { showToast('حساب‌های موقتی گردشی ندارند — سند بستن لازم نیست', 'info'); return; }
+    /* موج ۱ (رفع بسیار مهم T-R26-02 — DEC-04): سند بستن «قفل‌شده» ثبت می‌شود (هم‌راستا با متن راهنما) —
+       sanadRowsOpening فقط از اسناد final/locked مانده می‌گیرد؛ اگر بستن پیش‌نویس بماند، افتتاحیه ناتوازن می‌شد */
     const auto = addSanadAuto(data, rows, closeDate, 'بستن حساب‌های موقت سال مالی — انتقال به سود و زیان انباشته', 'بستن سال مالی',
-      { locked: false, createdBy: me.userId || undefined });
+      { locked: true, createdBy: me.userId || undefined });
     setData({ sanads: auto.sanads, counters: { ...auto.counters, sanad: auto.counters.sanad } });
     showToast(`سند بستن سال مالی شماره ${auto.sanad.no} ثبت شد${pld.profit >= 0 ? ` — سود دوره: ${faNum(pld.profit)}` : ` — زیان دوره: ${faNum(-pld.profit)}`}`, pld.profit >= 0 ? 'ok' : 'bad');
   };
 
   const postOpening = () => {
     if (!hasPerm(me.perms, 'define', 'sanad')) { showToast('پرمیشن قطعی کردن سند را ندارید', 'bad'); return; }
+    /* موج ۱ (رفع T-R26-02 — DEC-04): اگر سند بستن پیش‌نویس باشد، مانده‌ها سود را ندارند و افتتاحیه
+       ناتوازن می‌ماند — ثبت افتتاحیه با پیش‌نویس بستن منع می‌شود + assert تراز در addSanadAuto */
+    const pendingClose = data.sanads.find(s => s.auto && s.ref === 'بستن سال مالی' && s.status === 'draft');
+    if (pendingClose) {
+      showToast('ابتدا سند بستن سال را قطعی/مرتب کنید — افتتاحیه فقط از اسناد قطعی/قفل محاسبه می‌شود', 'bad');
+      return;
+    }
     const rows = sanadRowsOpening(data.sanads, data.accounts);
     if (!rows.length) { showToast('مانده‌ای برای افتتاحیه وجود ندارد', 'info'); return; }
     const auto = addSanadAuto(data, rows, newDate, `سند افتتاحیه سال مالی ${t.jy + 1} — مانده حساب‌های ترازنامه`, 'افتتاحیه سال جدید',

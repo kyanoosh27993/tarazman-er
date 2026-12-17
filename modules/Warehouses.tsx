@@ -7,7 +7,7 @@
 
 import React, { useMemo, useState } from 'react';
 import { useStore, accMap, addSanadAuto, currentPerms } from '@/lib/store';
-import { sanadRowsInvoiceBuy, sanadRowsInvoiceSell, itemVatRate, integrationAudit } from '@/lib/rules';
+import { sanadRowsInvoiceBuy, sanadRowsInvoiceSell, itemVatRate, integrationAudit, assertSanadRemovable } from '@/lib/rules';
 import { Warehouse, WareMove, WareMoveKind, uid, bookStock, warehouseStock, weightedAvgCost, hasPerm, activeItems, itemChain, catAccResolver } from '@/lib/rules';
 import { sanadRowsWareMove } from '@/lib/rules';
 import { faNum, faNumOpt } from '@/lib/format';
@@ -60,7 +60,13 @@ export default function Warehouses({ params }: { params?: any }) {
   const openMove = (kind: WareMoveKind) => {
     if (!canCreate) { showToast('پرمیشن ایجاد حواله را ندارید', 'bad'); return; }
     if (!data.warehouses.length) { showToast('ابتدا انبار تعریف کنید', 'bad'); return; }
-    setMvForm(f => ({ ...f, kind, warehouseId: f.warehouseId || data.warehouses[0].id, toWarehouseId: data.warehouses[1]?.id || '', unitPrice: 0, toItemId: '', toQty: 0, toUnitPrice: 0, makeInvoice: false, invoicePartnerId: '' }));
+    /* موج ۱ (رفع T-R38-4): برای انتقال و تبدیل، بهای واحد خودکار از میانگین موزون پر می‌شود (قابل ویرایش) —
+       سند انتظامی ۸۱۰۴/۸۱۰۵ بی‌ارزش صادر نمی‌شود */
+    setMvForm(f => ({
+      ...f, kind, warehouseId: f.warehouseId || data.warehouses[0].id, toWarehouseId: data.warehouses[1]?.id || '',
+      unitPrice: kind === 'transfer' ? weightedAvgCost(data, f.itemId, 0) : 0,
+      toItemId: '', toQty: 0, toUnitPrice: 0, makeInvoice: false, invoicePartnerId: '',
+    }));
     setMvOpen(true);
   };
 
@@ -85,6 +91,20 @@ export default function Warehouses({ params }: { params?: any }) {
     /* موج ۷ — حواله خروج → فاکتور فروش متناظر (برعکسِ فاکتور فروش→حواله خروج) */
     if (mvForm.kind === 'out' && mvForm.makeInvoice && !mvForm.invoicePartnerId) { showToast('خریدار (مشتری) فاکتور متناظر الزامی است', 'bad'); return; }
     if (mvForm.kind === 'out' && mvForm.makeInvoice && mvForm.unitPrice <= 0) { showToast('قیمت فروش واحد برای فاکتور متناظر باید بزرگ‌تر از صفر باشد', 'bad'); return; }
+    /* موج ۱ (رفع بسیار مهم T-R38-3 — DEC-05): گارد قانون‌مندی موجودی در حواله‌های مستقل —
+       هم‌سان با ماژول تولید؛ انتقال به خودِ انبار مستثنا (تأثیر صفر دارد)؛ موجودی در انبار مبدأ کنترل می‌شود */
+    if (['out', 'consume', 'waste', 'carriage', 'transfer', 'convert'].includes(mvForm.kind)) {
+      const selfTransfer = mvForm.kind === 'transfer' && mvForm.toWarehouseId === mvForm.warehouseId;
+      if (!selfTransfer) {
+        const have = warehouseStock(data, mvForm.warehouseId, mvForm.itemId);
+        if (mvForm.qty > have) {
+          showToast(`حواله قانون‌مند نیست: موجودی کالا در انبار مبدأ (${faNum(have)}) کمتر از مقدار (${faNum(mvForm.qty)}) است`, 'bad');
+          return;
+        }
+      }
+    }
+    /* موج ۱ (رفع T-R38-4 بخش دوم): کنترل بهای انتقال */
+    if (mvForm.kind === 'transfer' && mvForm.unitPrice <= 0) { showToast('بهای واحد انتقال الزامی است (مبنای سند انتظامی ۸۱۰۴/۸۱۰۵)', 'bad'); return; }
     const no = data.counters.ware;
     const m: WareMove = {
       id: uid(), no, date: mvForm.date, kind: mvForm.kind,
@@ -156,9 +176,14 @@ export default function Warehouses({ params }: { params?: any }) {
   const delMove = (m: WareMove) => {
     /* قانون یکپارچگی ماده ۴: حواله ناشی از فاکتور فقط با حذف فاکتور مبدأ حذف می‌شود */
     if (m.fromInvoiceId) { showToast('این حواله به‌صورت خودکار از فاکتور ساخته شده — از ماژول فاکتور مبدأ حذف کنید', 'bad'); return; }
+    /* موج ۱ (رفع بحرانی T-R22-01 — ماده ۶): حذف فقط با سند پیش‌نویس */
+    const gate = assertSanadRemovable(sanadById.get(m.sanadId || ''), true);
+    if (!gate.ok) { showToast(gate.msg!, 'bad'); return; }
     if (!window.confirm(`${KIND_LABEL[m.kind]} شماره ${m.no} حذف شود؟`)) return;
     const linkedInv = m.linkedInvoiceId ? data.invoices.find(i => i.id === m.linkedInvoiceId) : undefined;
     if (linkedInv && window.confirm(`فاکتور متناظر شماره ${linkedInv.no} هم حذف شود (قانون یکپارچگی — حذف مبدأ)؟`)) {
+      const lg = assertSanadRemovable(data.sanads.find(s => s.id === linkedInv.sanadId), true);
+      if (!lg.ok) { showToast(lg.msg!, 'bad'); return; }
       setData({
         wareMoves: data.wareMoves.filter(x => x.id !== m.id),
         sanads: data.sanads.filter(s => s.id !== m.sanadId && s.id !== linkedInv.sanadId),

@@ -61,37 +61,32 @@ export default function Moadian() {
     showToast(`صورتحساب ${d.no} ارسال شد — شماره مالیاتی پیش‌نویس صادر شد`);
   };
 
+  /** ثبت دستی واکنش خریدار در شبیه‌ساز — با پرچم simulated تا در گزارش/پشتیبان از واقعی تمیز داده شود (رفع T-R46-2) */
   const respond = (d: MoadianDoc, status: MoadianStatus) => {
-    setData({ moadian: data.moadian.map(x => (x.id === d.id ? { ...x, status, buyerRespAt: todayStr() } : x)) });
-    showToast(`وضعیت کارپوشه: ${MOADIAN_LABELS.status[status]}`, status === 'rejected' ? 'bad' : 'ok');
+    setData({ moadian: data.moadian.map(x => (x.id === d.id ? { ...x, status, buyerRespAt: todayStr(), simulated: true } : x)) });
+    showToast(`وضعیت کارپوشه (شبیه‌ساز): ${MOADIAN_LABELS.status[status]}`, status === 'rejected' ? 'bad' : 'ok');
   };
 
-  /** استعلام ابری: پاسخ شبیه‌ساز سرور برای همه صورتحساب‌های در انتظار */
+  /** استعلام کارپوشه — موج ۱ (رفع T-R46-2، DEC-11): بدون شبکه واقعی، وضعیت با Math.random قطعی نمی‌شود؛
+     پیام صریح داده می‌شود و وضعیت هیچ صورتحسابی تغییر نمی‌کند. ثبت واکنش خریدار فقط دستی با برچسب شبیه‌ساز. */
   const inquireAll = () => {
     const pending = data.moadian.filter(d => d.status === 'pending');
     if (!pending.length) { showToast('صورتحسابی در انتظار نیست', 'info'); return; }
-    let ok = 0, rej = 0;
-    const next = data.moadian.map(x => {
-      if (x.status !== 'pending') return x;
-      const sim = moadianSimResponse(x);
-      if (sim.status === 'accepted') ok++; else rej++;
-      return { ...x, status: sim.status, buyerRespAt: todayStr() };
-    });
-    setData({ moadian: next });
-    showToast(`استعلام انجام شد — تأیید: ${faNum(ok)} — رد: ${faNum(rej)}`, rej ? 'bad' : 'ok');
+    const sim = moadianSimResponse(pending[0]);
+    showToast(sim.note, 'info');
   };
 
   const showJson = (d: MoadianDoc) => {
     const inv = invById.get(d.invoiceId);
     if (!inv) { showToast('فاکتور یافت نشد', 'bad'); return; }
-    const text = JSON.stringify(moadianJson(d, inv, partnerById.get(inv.partnerId), invoiceTotals(inv)), null, 2);
+    const text = JSON.stringify(moadianJson(d, inv, partnerById.get(inv.partnerId), invoiceTotals(inv), data.company, data.items), null, 2);
     setJsonView({ doc: d, text });
   };
 
   const downloadJson = (d: MoadianDoc) => {
     const inv = invById.get(d.invoiceId);
     if (!inv) return;
-    downloadText(`moadian-${d.no}.json`, JSON.stringify(moadianJson(d, inv, partnerById.get(inv.partnerId), invoiceTotals(inv)), null, 2), 'application/json');
+    downloadText(`moadian-${d.no}.json`, JSON.stringify(moadianJson(d, inv, partnerById.get(inv.partnerId), invoiceTotals(inv), data.company, data.items), null, 2), 'application/json');
     showToast('فایل JSON دانلود شد');
   };
 
@@ -194,7 +189,10 @@ export default function Moadian() {
                   <td>{MOADIAN_LABELS.subject[d.subject]}</td>
                   <td className="mono">{d.date}</td>
                   <td className="mono" style={{ fontSize: 10 }}>{d.taxNo ? faNumOpt(d.taxNo) : '—'}</td>
-                  <td><Badge kind={STATUS_KIND[d.status]}>{MOADIAN_LABELS.status[d.status]}</Badge></td>
+                  <td>
+                    <Badge kind={STATUS_KIND[d.status]}>{MOADIAN_LABELS.status[d.status]}</Badge>
+                    {d.simulated && <Badge kind="warn">شبیه‌سازی‌شده</Badge>}
+                  </td>
                   <td>
                     {dl === null ? '—' : dl < 0
                       ? <Badge kind="ok">پایان مهلت</Badge>
@@ -202,8 +200,8 @@ export default function Moadian() {
                   </td>
                   <td>
                     {d.status === 'draft' && <MetalButton size="sm" icon="send" variant="gold" onClick={() => send(d)}>ارسال</MetalButton>}
-                    {d.status === 'pending' && <MetalButton size="sm" icon="check" variant="green" onClick={() => respond(d, 'accepted')}>تأیید خریدار</MetalButton>}
-                    {d.status === 'pending' && <MetalButton size="sm" icon="x" variant="danger" onClick={() => respond(d, 'rejected')}>رد خریدار</MetalButton>}
+                    {d.status === 'pending' && <MetalButton size="sm" icon="check" variant="green" title="ثبت دستی واکنش خریدار در شبیه‌ساز" onClick={() => respond(d, 'accepted')}>تأیید خریدار (شبیه‌ساز)</MetalButton>}
+                    {d.status === 'pending' && <MetalButton size="sm" icon="x" variant="danger" title="ثبت دستی واکنش خریدار در شبیه‌ساز" onClick={() => respond(d, 'rejected')}>رد خریدار (شبیه‌ساز)</MetalButton>}
                     <MetalButton size="sm" icon="download" title="خروجی JSON" onClick={() => downloadJson(d)}>JSON</MetalButton>
                     <MetalButton size="sm" icon="search" title="نمایش JSON" onClick={() => showJson(d)} />
                     <MetalButton size="icon" icon="trash" variant="danger" title="حذف" onClick={() => del(d)} />

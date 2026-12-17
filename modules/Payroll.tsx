@@ -4,7 +4,7 @@ import React, { useMemo, useState } from 'react';
 import { useStore, accMap, addSanadAuto } from '@/lib/store';
 import {
   Employee, PayrollLineInput, PayrollRun, calcPayrollLine, payrollTotals, sanadRowsPayroll,
-  RATES_1405, uid,
+  RATES_1405, SALARY_EXEMPT_MONTHLY, basketOfMonth, attendanceWorkdays, type AttDay, uid,
 } from '@/lib/rules';
 import { faNum, faNumOpt } from '@/lib/format';
 import { todayStr, todayJ, MONTHS } from '@/lib/jalali';
@@ -58,6 +58,22 @@ export default function Payroll() {
   const [runOpen, setRunOpen] = useState(false);
   const [slip, setSlip] = useState<PayrollRun['lines'][number] | null>(null);
   const [viewRun, setViewRun] = useState<PayrollRun | null>(null);
+  /* موج ۱ — حضور حداقلی (DEC-33 جزء؛ رفع T-R35-003): ثبت خلاصه ماهانه حضور و اشتقاق روز کارکرد */
+  const [attForm, setAttForm] = useState<AttDay | null>(null);
+
+  const attOfMonth = (empId: string): AttDay | undefined =>
+    data.attendance.find(a => a.empId === empId && a.yearMonth === ym);
+
+  const applyAttendance = () => {
+    if (!attForm) return;
+    const days = attendanceWorkdays(attForm) || 0;
+    setInp(attForm.empId, { days });
+    setData({
+      attendance: [...data.attendance.filter(a => !(a.empId === attForm.empId && a.yearMonth === attForm.yearMonth)), attForm],
+    });
+    showToast(`حضور ${monthLabel} ثبت شد — روز کارکرد مزدبگیر: ${faNum(days)} روز`);
+    setAttForm(null);
+  };
 
   const monthLabel = useMemo(() => {
     const [y, m] = ym.split('-').map(Number);
@@ -75,7 +91,8 @@ export default function Payroll() {
   };
 
   const activeEmps = data.employees.filter(e => e.active);
-  const computed = useMemo(() => activeEmps.map(e => calcPayrollLine(e, getInp(e))), [activeEmps, inputs]);
+  /* موج ۱ — رقم بن کارگری بر اساس مصوبه افزایش از ۱ دی ۱۴۰۵ به تفکیک ماه انتخابی اعمال می‌شود */
+  const computed = useMemo(() => activeEmps.map(e => calcPayrollLine(e, getInp(e), RATES_1405, ym)), [activeEmps, inputs, ym]);
 
   const totals = useMemo(() => {
     const fake: PayrollRun = { id: '', yearMonth: ym, date: '', desc: '', lines: computed };
@@ -85,10 +102,13 @@ export default function Payroll() {
   const saveRun = () => {
     if (!computed.length) { showToast('کارمندی فعال وجود ندارد', 'bad'); return; }
     const run: PayrollRun = { id: uid(), yearMonth: ym, date: todayStr(), desc: `لیست حقوق ${monthLabel}`, lines: computed };
+    /* موج ۱ — رفع بحرانی T-R34-01 (DEC-03): حساب ۲۱۰۷ سایر کسورات پرداختنی اضافه شد تا سند حقوق
+       با «کسورات دیگر» (مساعده/وام) متوازن بماند؛ assert تراز در addSanadAuto هم گارد دارد */
     const drafts = sanadRowsPayroll(run, {
       salary: am.salaryExp, insEmp: am.insEmpExp, insPay: am.insPayable, taxSal: am.salaryTaxPay, bank: am.bank,
+      otherDedPay: am.otherDedPay,
     });
-    if (drafts.some(d => !d.accountId)) { showToast('حساب‌های پیش‌فرض حقوق در کدینگ یافت نشد (۵۲۰۱/۵۲۰۲/۲۱۰۵/۲۱۰۶/۱۱۰۲)', 'bad'); return; }
+    if (drafts.some(d => !d.accountId)) { showToast('حساب‌های پیش‌فرض حقوق در کدینگ یافت نشد (۵۲۰۱/۵۲۰۲/۲۱۰۵/۲۱۰۶/۲۱۰۷/۱۱۰۲)', 'bad'); return; }
     const auto = addSanadAuto(data, drafts, run.date, `لیست حقوق ${monthLabel}`, `حقوق ${ym}`);
     setData({
       payrolls: [...data.payrolls, { ...run, sanadId: auto.sanad.id }],
@@ -147,7 +167,7 @@ export default function Payroll() {
       <div className="toolbar">
         <MetalButton icon="users" onClick={() => { setEmpForm(emptyEmp); setEmpOpen(true); }}>افزودن کارمند</MetalButton>
         <MetalButton icon="docplus" variant="gold" onClick={() => setRunOpen(o => !o)}>محاسبه لیست حقوق</MetalButton>
-        <span className="muted">حداقل مزد ماهانه ۱۴۰۵: {faNum(RATES_1405.minMonthWage)} ریال — معافیت مالیات حقوق: {faNum(RATES_1405.salaryTaxExemptMonthly)} ریال</span>
+        <span className="muted">حداقل مزد ماهانه ۱۴۰۵: {faNum(RATES_1405.minMonthWage)} ریال — معافیت مالیات حقوق: {faNum(SALARY_EXEMPT_MONTHLY)} ریال (ماده ۸۴ + بودجه ۱۴۰۵)</span>
       </div>
 
       {runOpen && (
@@ -190,7 +210,14 @@ export default function Payroll() {
                       <b>{e.title}</b>
                       <div className="muted" style={{ fontSize: 10.5 }}>{SHIFT_LABEL[e.shiftType]}{e.married ? ` — تاهل${e.kids ? ` + ${faNumOpt(e.kids)} فرزند` : ''}` : ''}</div>
                     </td>
-                    <td><NumberInput value={l.days} onChange={v => setInp(l.empId, { days: v })} /></td>
+                    <td>
+                      <NumberInput value={l.days} onChange={v => setInp(l.empId, { days: v })} />
+                      <MetalButton size="sm" icon="plus" title="ثبت کارکرد از حضور (DEC-33 جزء)"
+                        onClick={() => {
+                          const a = attOfMonth(l.empId);
+                          setAttForm(a || { id: uid(), empId: l.empId, yearMonth: ym, present: 30, leavePaid: 0, leaveSick: 0, leaveUnpaid: 0, mission: 0, absent: 0 });
+                        }}>از حضور</MetalButton>
+                    </td>
                     <td><NumberInput value={l.overtimeHours} onChange={v => setInp(l.empId, { overtimeHours: v })} /></td>
                     <td><NumberInput value={l.nightHours} onChange={v => setInp(l.empId, { nightHours: v })} /></td>
                     <td><NumberInput value={l.fixedAllow} onChange={v => setInp(l.empId, { fixedAllow: v })} /></td>
@@ -211,8 +238,10 @@ export default function Payroll() {
           <div className="grid-2" style={{ marginTop: 12 }}>
             <div className="hint-box">
               مبنای محاسبه ۱۴۰۵: اضافه‌کاری = مزد ÷ ۲۲۰ ساعت × ۱.۴؛ شب‌کاری ۳۵٪ مضاف (۲۲ تا ۶)؛ نوبت‌کاری طبق تبصره ۱.
-              <br />عائله‌مندی (تاهل/اولاد) از بیمه و مالیات معاف است؛ سقف حقوق مشمول بیمه = ۷ × حداقل مزد ماهانه.
-              <br />سند خودکار: بدهکار هزینه حقوق + بیمه کارفرما / بستانکار بیمه پرداختنی + مالیات حقوق + بانک (خالص).
+              <br />عائله‌مندی (تاهل/اولاد) و حق مسکن/بن از مبنای مالیات معاف است (ماده ۹۲ ق.م.م — رفع T-R28-2)؛
+              سقف حقوق مشمول بیمه = ۷ × حداقل مزد ماهانه (ماده ۳۶).
+              <br />بن کارگری ماه انتخابی: {faNum(basketOfMonth(ym))} ریال — از ۱ دی ۱۴۰۵ رقم مصوب جدید (مصوبه ۱۸ آذر ۱۴۰۵).
+              <br />سند خودکار: بدهکار هزینه حقوق + بیمه کارفرما / بستانکار بیمه پرداختنی + مالیات حقوق + بانک (خالص) + سایر کسورات پرداختنی (۲۱۰۷).
             </div>
             <table className="table glass" style={{ borderRadius: 12 }}>
               <tbody>
@@ -294,6 +323,28 @@ export default function Payroll() {
         </table>
       </Panel>
 
+      {/* ---------- مودال حضور حداقلی (موج ۱ — DEC-33 جزء) ---------- */}
+      {attForm && (
+        <Modal title={`حضور ${monthLabel} — ${activeEmps.find(e => e.id === attForm.empId)?.title || ''}`} onClose={() => setAttForm(null)}>
+          <div className="form-row">
+            <Field label="روزهای حاضر"><NumberInput value={attForm.present} onChange={v => setAttForm({ ...attForm, present: v })} /></Field>
+            <Field label="مرخصی استحقاقی"><NumberInput value={attForm.leavePaid} onChange={v => setAttForm({ ...attForm, leavePaid: v })} /></Field>
+            <Field label="مرخصی استعلاجی"><NumberInput value={attForm.leaveSick} onChange={v => setAttForm({ ...attForm, leaveSick: v })} /></Field>
+            <Field label="مأموریت"><NumberInput value={attForm.mission} onChange={v => setAttForm({ ...attForm, mission: v })} /></Field>
+            <Field label="مرخصی بدون حقوق"><NumberInput value={attForm.leaveUnpaid} onChange={v => setAttForm({ ...attForm, leaveUnpaid: v })} /></Field>
+            <Field label="غیبت"><NumberInput value={attForm.absent} onChange={v => setAttForm({ ...attForm, absent: v })} /></Field>
+          </div>
+          <div className="hint-box">
+            روز کارکرد مزدبگیر = حاضر + استحقاقی + استعلاجی + مأموریت (مرخصی بدون حقوق و غیبت شمارش نمی‌شود) —
+            رفع T-R35-003: روز کارکرد لیست حقوق از همین رکورد اشتقاق می‌یابد؛ حق مسکن/بن با کاهش کارکرد به‌تناسب اعمال می‌شود.
+          </div>
+          <div className="toolbar" style={{ marginTop: 12 }}>
+            <MetalButton icon="save" variant="gold" onClick={applyAttendance}>اعمال روی لیست حقوق</MetalButton>
+            <MetalButton icon="x" variant="dark" onClick={() => setAttForm(null)}>انصراف</MetalButton>
+          </div>
+        </Modal>
+      )}
+
       {/* ---------- مودال کارمند ---------- */}
       {empOpen && (
         <Modal title={empForm.id ? `ویرایش کارمند ${empForm.title}` : 'افزودن کارمند'} onClose={() => setEmpOpen(false)}>
@@ -339,9 +390,9 @@ export default function Payroll() {
             <table className="table glass" style={{ borderRadius: 12 }}>
               <tbody>
                 <tr><td colSpan={2}><b>کسورات</b></td></tr>
-                <tr><td>حقوق مشمول بیمه (سقف ۷×حداقل)</td><td className="num">{faNum(slip.insBase)}</td></tr>
+                <tr><td>حقوق مشمول بیمه (سقف ۷×حداقل){slip.capped && <Badge kind="warn">سقف ماده ۳۶ اعمال شد</Badge>}</td><td className="num">{faNum(slip.insBase)}</td></tr>
                 <tr><td>بیمه سهم کارگر (۷٪)</td><td className="num">{faNum(slip.insWorker)}</td></tr>
-                <tr><td>درآمد مشمول مالیات</td><td className="num">{faNum(slip.taxBase)}</td></tr>
+                <tr><td>درآمد مشمول مالیات (پس از معافیت مسکن/بن — ماده ۹۲)</td><td className="num">{faNum(slip.taxBase)}</td></tr>
                 <tr><td>مالیات حقوق (پله‌های ۱۴۰۵)</td><td className="num">{faNum(slip.tax)}</td></tr>
                 <tr><td>کسورات دیگر (مساعده/وام)</td><td className="num">{faNum(slip.otherDed)}</td></tr>
                 <tr><td colSpan={2} style={{ height: 14 }} /></tr>

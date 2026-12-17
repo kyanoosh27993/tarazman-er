@@ -20,7 +20,7 @@ export default function Checks({ params }: { params?: any }) {
   const { data, setData, settings, showToast } = useStore();
   const am = accMap(data.accounts);
   const me = currentPerms({ settings, data });
-  const [form, setForm] = useState({ checkNo: '', bank: '', date: todayStr(), dueDate: todayStr(), partnerId: '', amount: 0, desc: '', sayadId: '' });
+  const [form, setForm] = useState({ checkNo: '', bank: '', date: todayStr(), dueDate: todayStr(), partnerId: '', amount: 0, desc: '', sayadId: '', counterAccId: '' });
   /* موج ۸ — دریل مرحله ۲ از سند تجمیعی روزانه: هایلایت چک مبدأ */
   const [focusDocId] = useState<string>(params?.focusDocId || params?.editDocId || '');
   const [sayadFor, setSayadFor] = useState<CheckDoc | null>(null);   // چکِ در حال تغییر وضعیت صیاد
@@ -42,6 +42,8 @@ export default function Checks({ params }: { params?: any }) {
     const doc: CheckDoc = {
       id: uid(), no, checkNo: form.checkNo, bank: form.bank, date: form.date, dueDate: form.dueDate,
       kind, amount: form.amount, partnerId: form.partnerId, desc: form.desc, status: 'flow',
+      /* موج ۱ (رفع T-R23-04): حساب طرف سند چک — اختیاری؛ پیش‌فرض ۱۱۰۴/۲۱۰۱ تجاری */
+      ...(form.counterAccId ? { counterAccId: form.counterAccId } : {}),
     };
     if (form.sayadId) {
       doc.sayadId = form.sayadId;
@@ -56,7 +58,7 @@ export default function Checks({ params }: { params?: any }) {
     const checkbooks = markLeafUsed(data.checkbooks, doc.checkNo);
     setData({ checks: [...data.checks, { ...doc, sanadId }], sanads: auto.sanads, counters: auto.counters, checkbooks });
     showToast(`چک ثبت شد — سند پیش‌نویس شماره ${auto.sanad.no} صادر شد (چرخه تائید — بند ۱۹)`);
-    setForm({ checkNo: '', bank: '', date: todayStr(), dueDate: todayStr(), partnerId: '', amount: 0, desc: '', sayadId: '' });
+    setForm({ checkNo: '', bank: '', date: todayStr(), dueDate: todayStr(), partnerId: '', amount: 0, desc: '', sayadId: '', counterAccId: '' });
   };
 
   /* تغییر وضعیت مالی (دکمه‌های کلاسیک وصول/برگشت/خرج/باطل) — سند پیش‌نویس با ارجاع به مبدأ */

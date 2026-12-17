@@ -4,6 +4,12 @@
  */
 const { contextBridge, ipcRenderer } = require('electron');
 
+contextBridge.exposeInMainWorld('tarazmanVault', {
+  /** موج ۱ — خواندن/نوشتن حالت ذخیره‌شده برنامه در vault رمزنگاری‌شده (DPAPI) */
+  read: () => ipcRenderer.invoke('vault:read'),
+  write: (value) => ipcRenderer.invoke('vault:write', value),
+});
+
 contextBridge.exposeInMainWorld('tarazmanPDF', {
   /** ذخیره PDF: main پنجره مخفی را رندر، printToPDF و با دیالوگ ویندوز محل ذخیره را می‌پرسد */
   save: (payload) => ipcRenderer.invoke('pdf:save', payload),

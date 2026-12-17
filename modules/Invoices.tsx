@@ -2,7 +2,7 @@
 
 import React, { useMemo, useState } from 'react';
 import { useStore, accMap, addSanadAuto, currentPerms } from '@/lib/store';
-import { Invoice, InvoiceRow, uid, invoiceTotals, rowCalc, sanadRowsInvoiceSell, sanadRowsInvoiceBuy, sanadRowsCogs, hasPerm, weightedAvgCost, itemVatRate, unit2ToBase, activeItems, catAccResolver, type WareMove, itemChain } from '@/lib/rules';
+import { Invoice, InvoiceRow, uid, invoiceTotals, rowCalc, sanadRowsInvoiceSell, sanadRowsInvoiceBuy, sanadRowsCogs, hasPerm, weightedAvgCost, itemVatRate, unit2ToBase, activeItems, catAccResolver, type WareMove, itemChain, movesForInvoiceRows, assertSanadRemovable } from '@/lib/rules';
 import { faNum, faNumOpt } from '@/lib/format';
 import { todayStr, parseJ, toEnDigits } from '@/lib/jalali';
 import { MetalButton, Panel, Field, TextInput, NumberInput, DateInput, Select, Badge, Modal } from '@/components/ui';
@@ -82,7 +82,12 @@ export default function Invoices({ params }: { params?: any }) {
     if (!valid.length) { showToast('حداقل یک ردیف کالا با مقدار و مبلغ لازم است', 'bad'); return; }
     const counterKey = kind === 'sell' ? 'sell' : kind === 'buy' ? 'buy' : kind === 'sellReturn' ? 'sellRet' : 'buyRet';
     const no = (data.counters as any)[counterKey];
-    const inv: Invoice = { id: uid(), no, date: form.date, kind, partnerId: form.partnerId, rows: valid, desc: form.desc, createdBy: me.userId || undefined };
+    /* موج ۱ (رفع T-R38-5): انبار تعلق فاکتور = انبار گروهِ کالای ردیف اول (بند ۳ پلن ۰۲) و در نبود آن مرکزی —
+       موجودی فاکتور به همین انبار تعلق می‌گیرد و رسید گروهی دیگر صوری نمی‌ماند */
+    const firstChain = itemChain(data, itemById.get(valid[0].itemId) || ({} as any));
+    const destWh = (firstChain.group?.warehouseId && data.warehouses.some(w => w.id === firstChain.group!.warehouseId))
+      ? firstChain.group!.warehouseId : undefined;
+    const inv: Invoice = { id: uid(), no, date: form.date, kind, partnerId: form.partnerId, rows: valid, desc: form.desc, createdBy: me.userId || undefined, destWarehouseId: destWh };
     const catCtx = { accOf: catAccResolver(data) };
     let drafts = isSellSide ? sanadRowsInvoiceSell(inv, am, catCtx) : sanadRowsInvoiceBuy(inv, am, catCtx);
     /* فاز ۳-۷: حسابداری معکوس فاکتور فروش — سیستم انبار دائمی:
@@ -103,27 +108,14 @@ export default function Invoices({ params }: { params?: any }) {
       { locked: settings.lockSanads, createdBy: me.userId || undefined, sourceRef: { module: 'invoice', docId: inv.id, label: `${KIND_LABEL[kind]} شماره ${no}` } });
     const sanadId = auto.sanad.id;
     /* ---- قانون یکپارچگی ماده ۱ و ۴: حواله‌های متناظر خودکار ----
-       فاکتور خرید → رسید انبار (in)؛ فاکتور فروش → حواله خروج (out)؛ برگشت‌ها → حواله برگشت متناظر.
-       فاکتور «مبدأ» است و در موجودی شمرده می‌شود؛ حواله‌ها نمایشی و ارجاعی هستند (بدون دوبارشماری). */
-    const newMoves: WareMove[] = [];
-    let wareNo = data.counters.ware;
-    for (const r of valid) {
-      const it = itemById.get(r.itemId);
-      if (!it) continue;
-      /* انبار حواله: انبار متصل به گروه کالا (بند ۳ پلن ۰۲) و در نبود آن انبار مرکزی */
-      const chain = itemChain(data, it);
-      const whId = (chain.group?.warehouseId && data.warehouses.some(w => w.id === chain.group!.warehouseId))
-        ? chain.group!.warehouseId : data.warehouses[0]?.id;
-      if (!whId) continue;
-      /* موج ۸ — شماره‌گذاری بی‌فاصله: مصرف شماره جاری و سپس رشد شمارنده (هماهنگ با ماژول انبار/تولید) */
-      const finalKind: WareMove['kind'] = kind === 'buy' || kind === 'sellReturn' ? 'in' : 'out';
-      newMoves.push({
-        id: uid(), no: wareNo++, date: form.date, kind: finalKind,
-        warehouseId: whId, itemId: r.itemId, qty: r.qty,
-        unitPrice: r.price, desc: `${KIND_LABEL[kind]} شماره ${no} — ${it.title}`,
-        sanadId, fromInvoiceId: inv.id, createdBy: me.userId || undefined,
-      });
-    }
+       موج ۱ (رفع T-R40-1): منطق حواله‌سازی در movesForInvoiceRows مشترک شد تا مسیر مستقیم فاکتور
+       و مسیر تبدیل پیش‌فاکتور هر دو یکسان و کامل باشند (بدون زوج نیمه‌کاره). */
+    const built = movesForInvoiceRows(data, valid, {
+      invKind: kind, invNo: no, invDate: form.date, invId: inv.id, sanadId,
+      destWarehouseId: destWh, startNo: data.counters.ware, createdBy: me.userId || undefined, kindLabel: KIND_LABEL[kind],
+    });
+    const newMoves = built.moves;
+    const wareNo = built.nextNo;
     setData({
       invoices: [...data.invoices, { ...inv, sanadId, wareMoveIds: newMoves.map(m => m.id) }],
       sanads: auto.sanads,
@@ -140,7 +132,9 @@ export default function Invoices({ params }: { params?: any }) {
     /* قانون یکپارچگی ماده ۴: فاکتورِ ساخته‌شده از حواله مبدأ، فقط با حذف مبدأ (ماژول انبار) حذف می‌شود */
     if (inv.fromMoveId) { showToast('این فاکتور از حواله/رسید مبدأ ساخته شده — حذف فقط از مبدأ در ماژول انبار ممکن است (ماده ۴ قانون)', 'bad'); return; }
     const sanad = sanadById.get(inv.sanadId || '');
-    if (sanad?.status === 'locked') { showToast('سند فاکتور قفل شده است (LOCK_SANADS) — ابتدا قفل را باز کنید', 'bad'); return; }
+    /* موج ۱ (رفع بحرانی T-R22-01 — ماده ۶): حذف مبدأ فقط با سند پیش‌نویس — قطعی/قفل مسدود */
+    const gate = assertSanadRemovable(sanad, true);
+    if (!gate.ok) { showToast(gate.msg!, 'bad'); return; }
     if (!canDelete) { showToast('پرمیشن حذف فاکتور را ندارید', 'bad'); return; }
     if (!window.confirm(`${KIND_LABEL[kind]} شماره ${inv.no} و سند و حواله‌های وابسته آن حذف شود؟`)) return;
     const linkedIds = new Set(inv.wareMoveIds || []);

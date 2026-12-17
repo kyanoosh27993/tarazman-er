@@ -1,7 +1,7 @@
 'use client';
 
 import { create } from 'zustand';
-import { persist } from 'zustand/middleware';
+import { persist, createJSONStorage, StateStorage } from 'zustand/middleware';
 import {
   Account, Sanad, TreasuryDoc, Item, Partner, Invoice, CheckDoc, PettyDoc,
   Employee, PayrollRun, Proforma, InvCount, MoadianDoc, Reminder,
@@ -9,7 +9,7 @@ import {
   Warehouse, WareMove, CurrencyRate, SmsCfg, GuaranteeDoc, CheckbookDoc, ProductionDoc,
   ItemGroup, ItemSub, ItemCat,
   uid, newSanadNo, sanadFromDraft, RowDraft, AccMap, DEFAULT_CODES, findAccByCode,
-  newAatf, ensureAatf, itemChain, nextItemCode,
+  newAatf, ensureAatf, itemChain, nextItemCode, assertSanadBalanced, AttDay, hashPassword,
 } from './rules';
 import { todayStr, todayJ, fmtJ } from './jalali';
 
@@ -82,6 +82,8 @@ export type Data = {
   itemCats: ItemCat[];          // دسته‌ها با سرفصل‌های مالی (مثل معین)
   /* موج ۸ پلن ۰۲ — تائید روز اسناد تجمیعی */
   dayConfirms: { id: string; date: string; kind: string; sig: string; at: string; by: string }[];
+  /* موج ۱ — حضور حداقلی (DEC-33 جزء؛ رفع T-R35-003): مبنای اشتقاق روز کارکرد لیست حقوق */
+  attendance: AttDay[];
   counters: { sanad: number; sell: number; buy: number; sellRet: number; buyRet: number; treasury: number; petty: number; proforma: number; invCount: number; moadian: number; sms: number; ware: number; guar: number; checkbook: number; production: number };
 };
 
@@ -89,6 +91,10 @@ export type Toast = { msg: string; kind: 'ok' | 'bad' | 'info' } | null;
 
 type Store = {
   ready: boolean;
+  /** موج ۱ (DEC-01): وضعیت قفل برنامه — هنگام هر بارگذاری قفل است؛ با رمز باز می‌شود (حفاظت پایه محلی — رأی D2) */
+  locked: boolean;
+  /** موج ۱ (رفع T-R50-2): داده قبلی یافت نشد اما نشانه‌های استفاده قبلی وجود داشت — مودال بازیابی */
+  dataLost: boolean;
   settings: Settings;
   data: Data;
   windows: WinState[];
@@ -97,6 +103,7 @@ type Store = {
   single: { module: string; params?: any } | null;
   toast: Toast;
   setSetting: (k: Partial<Settings>) => void;
+  setLocked: (locked: boolean) => void;
   showToast: (msg: string, kind?: 'ok' | 'bad' | 'info') => void;
   openModule: (module: string, title: string, params?: any) => void;
   closeWindow: (id: string) => void;
@@ -137,6 +144,7 @@ export function seedAccounts(): Account[] {
   const m1102 = m('m1102', '1102', 'بانک', 'k11', 'asset', 'debtor');
   const m1103 = m('m1103', '1103', 'تنخواه‌گردان', 'k11', 'asset', 'debtor');
   const m1104 = m('m1104', '1104', 'حساب‌های دریافتنی تجاری', 'k11', 'asset', 'debtor');
+  const m1106 = m('m1106', '1106', 'سایر دریافتنی‌ها', 'k11', 'asset', 'debtor');
   const m1105 = m('m1105', '1105', 'اسناد دریافتنی (چک‌های دریافتی)', 'k11', 'asset', 'debtor');
   const m1201 = m('m1201', '1201', 'موجودی کالا', 'k11', 'asset', 'debtor');
   const m2101 = m('m2101', '2101', 'حساب‌های پرداختنی تجاری', 'k21', 'liability', 'creditor');
@@ -145,6 +153,7 @@ export function seedAccounts(): Account[] {
   const m2104 = m('m2104', '2104', 'مالیات و عوارض ارزش افزوده فروش', 'k21', 'liability', 'creditor');
   const m2105 = m('m2105', '2105', 'مالیات حقوق پرداختنی', 'k21', 'liability', 'creditor');
   const m2106 = m('m2106', '2106', 'بیمه پرداختنی', 'k21', 'liability', 'creditor');
+  const m2107 = m('m2107', '2107', 'سایر کسورات پرداختنی (مساعده/وام کارکنان)', 'k21', 'liability', 'creditor');
   const m3101 = m('m3101', '3101', 'سرمایه', 'k31', 'equity', 'creditor');
   const m3102 = m('m3102', '3102', 'سود و زیان انباشته', 'k31', 'equity', 'creditor');
   const m4101 = m('m4101', '4101', 'فروش کالا و خدمات', 'k41', 'income', 'creditor');
@@ -179,6 +188,7 @@ export function seedAccounts(): Account[] {
     leaf('l2104', '210401', 'مالیات فروش پرداختنی', 'm2104', 'liability', 'creditor'),
     leaf('l2105', '210501', 'مالیات حقوق پرداختنی', 'm2105', 'liability', 'creditor'),
     leaf('l2106', '210601', 'بیمه پرداختنی', 'm2106', 'liability', 'creditor'),
+    leaf('l2107', '210701', 'سایر کسورات پرداختنی (مساعده/وام کارکنان)', 'm2107', 'liability', 'creditor'),
     leaf('l3101', '310101', 'سرمایه ثبت شده', 'm3101', 'equity', 'creditor'),
     leaf('l3102', '310201', 'سود و زیان انباشته', 'm3102', 'equity', 'creditor'),
     leaf('l4101', '410101', 'فروش کالا', 'm4101', 'income', 'creditor'),
@@ -195,7 +205,7 @@ export function seedAccounts(): Account[] {
     leaf('l8103', '810301', 'طرف حساب انتظامی تضمین‌ها', 'm8103', 'memo', 'both'),
   ];
   return [g1, g2, g3, g4, g5, k11, k12, k21, k31, k41, k51, g8, k81,
-    m1101, m1102, m1103, m1104, m1105, m1201, m2101, m2102, m2103, m2104, m2105, m2106, m3101, m3102, m4101, m5101, m5102, m5201, m5202, m5203, m8101, m8102, m8103, m8104, m8105, m5206, ...L];
+    m1101, m1102, m1103, m1104, m1105, m1106, m1201, m2101, m2102, m2103, m2104, m2105, m2106, m2107, m3101, m3102, m4101, m5101, m5102, m5201, m5202, m5203, m8101, m8102, m8103, m8104, m8105, m5206, ...L];
 }
 
 export function seedData(): Data {
@@ -274,9 +284,11 @@ export function seedData(): Data {
     { id: uid(), title: 'حسابدار', perms: ['get.*', 'create.sanad', 'update.sanad', 'define.sanad', 'create.invoice', 'update.invoice', 'create.proforma', 'update.proforma', 'convert.proforma', 'create.treasury', 'update.treasury', 'create.checks', 'update.checks', 'create.items', 'update.items', 'create.partners', 'update.partners'] },
     { id: uid(), title: 'کاربر مشاهده‌گر', perms: ['get.*'] },
   ];
+  /* موج ۱ (DEC-01): کاربران بدون رمز ساخته می‌شوند؛ قفل اول برنامه «تنظیم رمز» را الزامی می‌کند —
+     رمز به‌صورت هش PBKDF2 در passwordHash نگه‌داری می‌شود (هیچ رمز پیش‌فرضی از سمت برنامه — بدون حدس) */
   const users: User[] = [
-    { id: uid(), username: 'admin', fullName: 'مدیر سیستم', roleId: roles[0].id, active: true },
-    { id: uid(), username: 'hesabdar', fullName: 'حسابدار شرکت', roleId: roles[1].id, active: true },
+    { id: uid(), username: 'admin', fullName: 'مدیر سیستم', roleId: roles[0].id, active: true, passwordHash: '' },
+    { id: uid(), username: 'hesabdar', fullName: 'حسابدار شرکت', roleId: roles[1].id, active: true, passwordHash: '' },
   ];
   const company: CompanyInfo = {
     title: 'شرکت نمونه ترازمان', nationalId: '14005556677', economicCode: '411223344',
@@ -303,13 +315,16 @@ export function seedData(): Data {
     warehouses, wareMoves: [], currencies, smsCfg: { provider: 'sim', apiKey: '', sender: '', origin: '' },
     itemGroups, itemSubs, itemCats,
     guarantees: [], checkbooks: [], productions: [], dayConfirms: [],
+    attendance: [],
     counters: { sanad: 2, sell: 1, buy: 1, sellRet: 1, buyRet: 1, treasury: 1, petty: 1, proforma: 1, invCount: 1, moadian: 1, sms: 1, ware: 1, guar: 1, checkbook: 1, production: 1 } };
 }
 
 const defaultSettings: Settings = {
   openMode: 'mdi', theme: 'dark', bgId: 'dark', customBg: '',
   blur: 16, dim: 0.5, animations: true, vatRate: 10, eightLevel: false,
-  lockSanads: false, perpetual: false, currentUserId: '', accent: '', currency: 'ریال', cogsMethod: 'avg',
+  /* موج ۱ (DEC-07 — رفع T-R24-01 بخش پیش‌فرض): انبار دائمی + میانگین موزون به‌عنوان پیش‌فرض نصب؛
+     خاموش‌کردن آن در تنظیمات با هشدار «غیرحسابداری برای کسب‌وکار انباردار» همراه است (رأی D3) */
+  lockSanads: false, perpetual: true, currentUserId: '', accent: '', currency: 'ریال', cogsMethod: 'avg',
 };
 
 const emptyData: Data = { accounts: [], sanads: [], treasuries: [], items: [], partners: [], invoices: [], checks: [], petty: [],
@@ -320,6 +335,7 @@ const emptyData: Data = { accounts: [], sanads: [], treasuries: [], items: [], p
   warehouses: [], wareMoves: [], currencies: [], smsCfg: { provider: 'sim', apiKey: '', sender: '', origin: '' },
   guarantees: [], checkbooks: [], productions: [], dayConfirms: [],
   itemGroups: [], itemSubs: [], itemCats: [],
+  attendance: [],
   counters: { sanad: 1, sell: 1, buy: 1, sellRet: 1, buyRet: 1, treasury: 1, petty: 1, proforma: 1, invCount: 1, moadian: 1, sms: 1, ware: 1, guar: 1, checkbook: 1, production: 1 } };
 
 /** پرکردن فیلدهای جدید داده برای نسخه‌های ذخیره‌شده قبلی */
@@ -347,6 +363,7 @@ function fillMissing(d: Partial<Data> | undefined): Data {
     itemGroups: d.itemGroups || [],       // موج ۲ پلن ۰۲ — کدینگ سه‌سطحی کالا
     itemSubs: d.itemSubs || [],
     itemCats: d.itemCats || [],
+    attendance: d.attendance || [],       // موج ۱ — حضور حداقلی (DEC-33 جزء)
   } as Data;
   out.accounts = ensureDefaultAccounts(out.accounts);
   out.sanads = ensureAatf(out.sanads || []); // مهاجرت شماره عطف (موج ۲ — بند ۴)
@@ -461,6 +478,26 @@ function ensureDefaultAccounts(accounts: Account[]): Account[] {
       );
     }
   }
+  /* موج ۱ — 2107 سایر کسورات پرداختنی (رفع T-R34-01) و 1106 سایر دریافتنی‌ها (رفع T-R23-04)
+     برای داده‌های نسخه‌های قبل */
+  if (!has('2107')) {
+    const k21 = out.find(a => a.code === '21');
+    if (k21) {
+      out.push(
+        { id: 'm2107', code: '2107', title: 'سایر کسورات پرداختنی (مساعده/وام کارکنان)', level: 3, parentId: k21.id, group: 'liability', kind: 'creditor', isLeaf: false },
+        { id: 'l2107', code: '210701', title: 'سایر کسورات پرداختنی (مساعده/وام کارکنان)', level: 4, parentId: 'm2107', group: 'liability', kind: 'creditor', isLeaf: true },
+      );
+    }
+  }
+  if (!has('1106')) {
+    const k11 = out.find(a => a.code === '11');
+    if (k11) {
+      out.push(
+        { id: 'm1106', code: '1106', title: 'سایر دریافتنی‌ها', level: 3, parentId: k11.id, group: 'asset', kind: 'debtor', isLeaf: false },
+        { id: 'l1106', code: '110601', title: 'سایر دریافتنی‌ها', level: 4, parentId: 'm1106', group: 'asset', kind: 'debtor', isLeaf: true },
+      );
+    }
+  }
   /* گروه ۸ — حساب‌های انتظامی تضمینی (موج ۵ — بند ۱۸) برای داده‌های نسخه‌های قبل */
   if (!has('8101')) {
     let g8 = out.find(a => a.code === '8');
@@ -483,10 +520,46 @@ function ensureDefaultAccounts(accounts: Account[]): Account[] {
   return out;
 }
 
+/* ============================================================
+   موج ۱ — ذخیره‌ساز قابل‌جایگزین (رفع T-R11-01 مسیر دسکتاپ + آماده‌سازی DEC-29):
+   در Electron با پل preload، کل حالت در vault رمزنگاری‌شده (DPAPI) ذخیره می‌شود؛
+   در مرورگر/دیو، localStorage با همان کلید قبلی (سازگاری داده‌های موجود).
+   مهاجرت یک‌طرفه: اولین نوشتن پس از خواندن legacy، داده را به vault منتقل می‌کند. */
+type VaultReadResult = { ok: boolean; data?: string | null; encrypted?: boolean; error?: string };
+
+const vaultStorage: StateStorage = {
+  getItem: async (name) => {
+    const bridge = (globalThis as any).window?.tarazmanVault;
+    if (!bridge) { try { return localStorage.getItem(name); } catch { return null; } }
+    const res: VaultReadResult = await bridge.read();
+    if (!res.ok) { console.error('vault read failed', res.error); return null; }
+    if (res.data) return res.data;
+    /* مهاجرت legacy: داده در localStorage (نسخه‌های قبل) — خوانده و به vault منتقل می‌شود */
+    try {
+      const legacy = localStorage.getItem(name);
+      if (legacy) { await bridge.write(legacy); }
+    } catch {}
+    return null;
+  },
+  setItem: async (name, value) => {
+    const bridge = (globalThis as any).window?.tarazmanVault;
+    if (!bridge) { try { localStorage.setItem(name, value); } catch {} return; }
+    const res = await bridge.write(value);
+    if (!res.ok) console.error('vault write failed');
+  },
+  removeItem: async (name) => {
+    const bridge = (globalThis as any).window?.tarazmanVault;
+    if (!bridge) { try { localStorage.removeItem(name); } catch {} return; }
+    await bridge.write('');
+  },
+};
+
 export const useStore = create<Store>()(
   persist(
     (set, get) => ({
       ready: false,
+      locked: true,
+      dataLost: false,
       settings: defaultSettings,
       data: emptyData,
       windows: [],
@@ -495,6 +568,7 @@ export const useStore = create<Store>()(
       single: { module: 'dashboard' },
       toast: null,
       setSetting: (k) => set(s => ({ settings: { ...s.settings, ...k } })),
+      setLocked: (locked) => set({ locked }),
       showToast: (msg, kind = 'ok') => {
         set({ toast: { msg, kind } });
         setTimeout(() => set(s => (s.toast?.msg === msg ? { toast: null } : {})), 2600);
@@ -553,20 +627,38 @@ export const useStore = create<Store>()(
     }),
     {
       name: 'tarazman-er-v1',
-      version: 5,
+      version: 6,
+      storage: createJSONStorage(() => vaultStorage),
       migrate: (persisted: any) => {
-        // نسخه ۱: بدون ماژول‌های قدرتمند؛ نسخه ۲: بدون فیلدهای فاز ۳؛ نسخه ۵: موج ۵ (صیاد/تضمینی/دسته‌چک + انتظامی گروه ۸)
-        if (persisted?.data) persisted.data = fillMissing(persisted.data);
+        // نسخه ۱: بدون ماژول‌های قدرتمند؛ نسخه ۲: بدون فیلدهای فاز ۳؛ نسخه ۵: موج ۵؛
+        // نسخه ۶ (موج ۱): حساب ۲۱۰۷/۱۱۰۶ + attendance + passwordHash کاربران + قفل برنامه
+        if (persisted?.data) {
+          persisted.data = fillMissing(persisted.data);
+          /* کاربران داده‌های قبل رمز ندارند — در قفل اول باید رمز بسازند (بدون رمز پیش‌فرض از سمت برنامه) */
+          persisted.data.users = (persisted.data.users || []).map((u: User) => ({ ...u, passwordHash: u.passwordHash || '' }));
+        }
         return persisted as any;
       },
       onRehydrateStorage: () => (state) => {
         if (state) {
+          /* موج ۱ (رفع T-R50-2): تفکیک «اولین اجرا» از «نابودی داده» —
+             اگر داده خالی است ولی کلید شمارش وجود دارد، داده قبلی از بین رفته است */
+          const wasEverUsed = (() => { try { return localStorage.getItem('tarazman-ever-used') === '1'; } catch { return false; } })();
+          state.dataLost = false;
           state.data = fillMissing(state.data);
+          if (!state.data.accounts.length) {
+            state.data = seedData();
+            if (wasEverUsed) state.dataLost = true;
+          } else {
+            try { localStorage.setItem('tarazman-ever-used', '1'); } catch {}
+          }
           if (!state.data.accounts.length) state.data = seedData();
           // کاربر پیش‌فرض: اولین کاربر (مدیر سیستم) — سازگاری با داده‌های نسخه‌های قبل
           if (!state.settings.currentUserId && state.data.users.length) {
             state.settings.currentUserId = state.data.users[0].id;
           }
+          /* موج ۱ (DEC-01): هنگام هر بارگذاری برنامه قفل است — با رمز باز می‌شود */
+          state.locked = true;
           state.ready = true;
         }
       },
@@ -604,10 +696,17 @@ export function accMap(accounts: Account[]): AccMap {
     transOut: findAccByCode(accounts, DEFAULT_CODES.transOut),
     convertDiff: findAccByCode(accounts, DEFAULT_CODES.convertDiff),
     ovhAbsorbed: findAccByCode(accounts, DEFAULT_CODES.ovhAbsorbed),
+    otherDedPay: findAccByCode(accounts, DEFAULT_CODES.otherDedPay),
   };
 }
 
 export function addSanadAuto(data: Data, drafts: RowDraft[], date: string, desc: string, ref: string, opts?: { locked?: boolean; createdBy?: string; sourceRef?: Sanad['sourceRef'] }): { sanads: Sanad[]; counters: Data['counters']; sanad: Sanad } {
+  /* موج ۱ (DEC-02 — گارد مرکزی تراز): هیچ سند خودکار ناترازی ثبت نمی‌شود؛ خطای صریح با ارقام.
+     هیچ مسیری این خطا را دور نمی‌زند — ریشه در تابع تولید ردیف‌ها رفع شود نه این گارد */
+  const bal = assertSanadBalanced(drafts);
+  if (!bal.ok) {
+    throw new Error(`سند خودکار «${desc}» متوازن نیست و ثبت نشد (ماده ۸ قانون یکپارچگی) — جمع بدهکار: ${bal.bed} — جمع بستانکار: ${bal.bes} — اختلاف: ${bal.bed - bal.bes}`);
+  }
   const no = newSanadNo(data.sanads);
   /* بخش ۴ پلن (موج ۵): سند خودکار پیش‌نویس صادر می‌شود و در چرخه مرتب‌سازی/تائید قرار می‌گیرد؛
      LOCK_SANADS همچنان می‌تواند آن را قفل کند */
@@ -616,11 +715,13 @@ export function addSanadAuto(data: Data, drafts: RowDraft[], date: string, desc:
 }
 
 /** پرمیشن‌های کاربر فعال بر اساس نقش او
- *  اگر کاربری تعریف نشده باشد (داده نسخه‌های قبل) همه‌چیز باز است */
+ *  موج ۱ (DEC-01 — رفع بحرانی T-R09-01/T-R10-01 PrivEsc): مسیر fallback «مدیر کامل» حذف شد؛
+ *  کاربر ناموجود/غیرفعال = بدون هیچ پرمیشنی. ارتقای نقش با دستکاری localStorage دیگر ممکن نیست.
+ *  این حفاظت پایه محلی است (رأی شورا D2) — ادعای امنیت مطلق نمی‌شود؛ سرورمحور در فاز ابری (DEC-29) */
 export function currentPerms(s: { settings: Settings; data: Data }): { perms: string[]; userId: string; fullName: string } {
   const uid2 = s.settings.currentUserId;
-  const u = s.data.users.find(x => x.id === uid2);
-  if (!u) return { perms: ['*.*'], userId: '', fullName: 'مدیر سیستم' };
+  const u = s.data.users.find(x => x.id === uid2 && x.active);
+  if (!u) return { perms: [], userId: '', fullName: 'بدون دسترسی — کاربر ناموجود/غیرفعال' };
   const r = s.data.roles.find(x => x.id === u.roleId);
   return { perms: r?.perms || [], userId: u.id, fullName: u.fullName };
 }

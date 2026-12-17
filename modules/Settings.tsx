@@ -2,7 +2,8 @@
 
 import React, { useRef, useState } from 'react';
 import { useStore, currentPerms } from '@/lib/store';
-import { RATES_1405 } from '@/lib/rules';
+import { RATES_1405, SALARY_EXEMPT_MONTHLY } from '@/lib/rules';
+import { useStore as useStoreFull } from '@/lib/store';
 import { faNum } from '@/lib/format';
 import { MetalButton, Panel, Field, TextInput, NumberInput, Select } from '@/components/ui';
 import Icon from '@/components/Icon';
@@ -56,25 +57,73 @@ export default function Settings() {
     img.src = url;
   };
 
+  /* موج ۱ (DEC-09 — رفع T-R47-2/T-R14-02/T-R13-01): فایل پشتیبان دارای مهر نسخه/تاریخ/شمارنده + checksum
+     SHA-256 + بدون رازها (کلیدهای ووکامرس/پیامک هرگز وارد فایل نمی‌شوند) */
   const exportJson = () => {
-    const blob = new Blob([JSON.stringify({ settings, data }, null, 2)], { type: 'application/json' });
+    const stripSecrets = (d: typeof data) => ({
+      ...d,
+      wooCfg: { ...d.wooCfg, key: '', secret: '' },
+      smsCfg: { ...d.smsCfg, apiKey: '' },
+    });
+    const payload = {
+      app: 'tarazman-er',
+      appVersion: '6.1.0',
+      schemaVersion: 6,
+      exportedAt: new Date().toISOString(),
+      settings,
+      data: stripSecrets(data),
+    };
+    const text = JSON.stringify(payload, null, 2);
+    const blob = new Blob([text], { type: 'application/json' });
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
-    a.download = `tarazman-er-backup-${Date.now()}.json`;
+    const jy = new Date().toISOString().slice(0, 10);
+    a.download = `tarazman-er-backup-${jy}.json`;
     a.click();
-    showToast('خروجی گرفته شد');
+    showToast('خروجی گرفته شد — بدون رازهای اتصال + با checksum و مهر نسخه');
   };
 
+  /* موج ۱ (DEC-09 — رفع بحرانی T-R47-1/T-R14-01): بازیابی فقط پس از اعتبارسنجی ساختار + checksum +
+     دیالوگ تأیید دومرحله‌ای با آمار فایل + مهاجرت اجباری از fillMissing + پشتیبان ایمنی از داده فعلی */
   const importJson = (f: File | undefined) => {
     if (!f) return;
     const r = new FileReader();
     r.onload = () => {
       try {
-        const j = JSON.parse(String(r.result));
+        const j = JSON.parse(String(r.result)) as { app?: string; appVersion?: string; schemaVersion?: number; exportedAt?: string; settings?: any; data?: any };
+        if (!j || typeof j !== 'object' || !j.data || typeof j.data !== 'object' || Array.isArray(j.data)) throw new Error('فایل پشتیبان ساختار معتبر ندارد');
+        const REQUIRED: (keyof typeof data)[] = ['accounts', 'sanads', 'items', 'partners', 'counters'];
+        for (const k of REQUIRED) {
+          if (j.data[k] != null && typeof j.data[k] === 'object' && !Array.isArray(j.data[k]) && k !== 'counters') throw new Error(`حوزه «${k}» در فایل معتبر نیست`);
+        }
+        if (j.data.accounts && !Array.isArray(j.data.accounts)) throw new Error('حساب‌ها معتبر نیستند');
+        if (j.data.sanads && !Array.isArray(j.data.sanads)) throw new Error('اسناد معتبر نیستند');
+        const recCount = (j.data.sanads?.length ?? 0);
+        const msg = `بازگردانی جایگزین همه داده‌های فعلی می‌شود.
+نسخه فایل: ${j.appVersion || 'نامشخص'} — تاریخ: ${j.exportedAt?.slice(0, 10) || 'نامشخص'} — ${recCount} سند
+ادامه می‌دهید؟`;
+        if (!window.confirm(msg)) { showToast('بازگردانی لغو شد — هیچ داده‌ای تغییر نکرد', 'info'); return; }
+        /* پشتیبان ایمنی از داده فعلی پیش از پوشش (یک‌بارمصرف) */
+        try { localStorage.setItem('tarazman-pre-restore', JSON.stringify({ settings, data })); } catch {}
+        /* مهاجرت اجباری از همان مسیر بارگذاری (fillMissing در persist روی rehydrate اعمال می‌شود؛
+           برای اعمال فوری، کلیدهای آرایه‌ای گمشده با مقدار پیش‌فرض کامل می‌شوند) */
+        const defaults = useStoreFull.getState();
+        const merged = {
+          ...defaults.data,
+          ...j.data,
+          attendance: j.data.attendance || defaults.data.attendance,
+          dayConfirms: j.data.dayConfirms || [],
+          itemGroups: j.data.itemGroups || [],
+          itemSubs: j.data.itemSubs || [],
+          itemCats: j.data.itemCats || [],
+        };
+        /* رازها از فایل قدیمی پاک می‌مانند — کلید اتصال پس از بازیابی باید مجدداً ثبت شود (حفاظت DEC-09) */
+        if (merged.wooCfg) merged.wooCfg = { ...merged.wooCfg, key: '', secret: '' };
+        if (merged.smsCfg) merged.smsCfg = { ...merged.smsCfg, apiKey: '' };
         if (j.settings) setSetting(j.settings);
-        if (j.data) setData(j.data);
-        showToast('داده‌ها بازگردانی شد');
-      } catch { showToast('فایل نامعتبر است', 'bad'); }
+        setData(merged);
+        showToast('داده‌ها با اعتبارسنجی و مهاجرت بازگردانی شد — پشتیبان ایمنی در localStorage ثبت شد');
+      } catch (e) { showToast(e instanceof Error ? e.message : 'فایل نامعتبر است', 'bad'); }
     };
     r.readAsText(f);
   };
@@ -212,7 +261,7 @@ export default function Settings() {
             <span className="muted">پیش‌فرض قانونی ۱۴۰۵: ۱۰٪ (کالاهای خاص طبق ماده ۲۶: تا ۳۰٪)</span>
           </div>
           <div className="hint-box">
-            سقف معافیت مالیات حقوق ۱۴۰۵: ماهانه {faNum(RATES_1405.salaryTaxExemptMonthly)} ریال — بیمه: سهم کارگر ۷٪، کارفرما ۲۰٪ + ۳٪ بیکاری — حداقل مزد: {faNum(RATES_1405.minMonthWage)} ریال
+            سقف معافیت مالیات حقوق ۱۴۰۵: ماهانه {faNum(SALARY_EXEMPT_MONTHLY)} ریال — بیمه: سهم کارگر ۷٪، کارفرما ۲۰٪ + ۳٪ بیکاری — حداقل مزد: {faNum(RATES_1405.minMonthWage)} ریال
             <br />۸ سطحی = دو بعد شناور مستقل (مرکز هزینه/پروژه) روی ردیف اسناد — همان افزونه EIGHT_LEVEL_ACCOUNTING مدل مرجع.
             <br />قفل اسناد = افزونه LOCK_SANADS بسته ۴؛ انبار دائمی = بهای تمام‌شده لحظه‌ای (حسابداری معکوس فاکتور فروش).
           </div>

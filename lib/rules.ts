@@ -2,35 +2,57 @@ import { todayStr, todayJ, parseJ, fmtJ, fmtJDate, gToJ, jToG, monthLength, MONT
 import { faNum } from './format';
 
 /* ============================================================
-   قوانین مالی و مالیاتی ۱۴۰۵ — مبنای: docs/11-official-rates-1405.md
-   (مصوبات بودجه ۱۴۰۵، شورای عالی کار، قانون تامین اجتماعی و
-   قانون مالیات‌های مستقیم — ارقام مطابق قانون مالیات‌های مستقیم ایران)
+   قوانین مالی و مالیاتی ۱۴۰۵ — با استناد رسمی (موج ۱ — DEC-12/13، رفع T-R28-1 و T-R33-1)
+   استنادهای ثابت‌ها (راستی‌آزمایی وب در ۱۴۰۵/۰۹/۲۶):
+   - حداقل مزد ماهانه/روزانه و پایه سنوات: مصوبه شورای عالی کار ۱۴۰۵ (افزایش ۶۰٪):
+     bimeh.com/mag/work-laws، fardadgroup.com (مزد روزانه ۵٬۵۴۱٬۸۵۰ — ماهانه ۱۶۶٬۲۵۵٬۵۰۰ ریال)،
+     پایه سنوات روزانه ۱۶۶٬۶۶۷ ریال (ماه ۳۰ روزه = ۵٬۰۰۰٬۰۰۰ ریال): sepidarsystem.com/blog/calculate-the-years، blog.finto.ir/399
+     (تفاوت گردکردن ۱۶۶٬۶۶۶/۷ بین منابع ثبت شد؛ رقم ماهانه ۵٬۰۰۰٬۰۰۰ مبنای مشترک منابع است)
+   - حق مسکن: مصوبه هیئت وزیران جلسه ۱۴۰۵/۰۲/۰۶ به استناد ماده ۲ اصلاحی قانون طبقه‌بندی مشاغل مصوب ۱۳۷۰:
+     «از ابتدای فروردین ۱۴۰۵ ماهانه ۳۰٬۰۰۰٬۰۰۰ ریال» (kartaban.com/blog/salary/workers-housing-and-food-allowance)
+   - بن کارگری: بخشنامه حقوق و دستمزد ۱۴۰۵ = ۲۲٬۰۰۰٬۰۰۰ ریال (bidbarg.net/blog/worker-coupon، iranestekhdam.ir)؛
+     مصوبه شورای عالی کار ۱۸ آذر ۱۴۰۵: از ۱ دی ۱۴۰۵ به ۵۲٬۰۰۰٬۰۰۰ ریال افزایش یافت (digikala.com/mag، bidbarg.net)
+     → از طریق basketOfMonth(yearMonth) اعمال می‌شود
+   - حق تاهل ۵٬۰۰۰٬۰۰۰ و حق اولاد ۱۰٪ حداقل مزد = ۱۶٬۶۲۵٬۵۵۰: جدول iranestekhdam.ir
+   - پله‌های مالیات حقوق: قانون بودجه ۱۴۰۵ / ماده ۸۴ ق.م.م — معاف ماهانه ۴۰۰٬۰۰۰٬۰۰۰ ریال
+     (جدول رسمی: sepidarsystem.com/blog/salary-tax؛ systemgroup.net؛ tadbirtp.ir)
+   - معافیت حق مسکن و بن از مبنای مالیات: ماده ۹۲ ق.م.م (رفع T-R28-2 در calcPayrollLine)
    ============================================================ */
 
 export const RATES_1405 = {
   /** نرخ عمومی مالیات و عوارض ارزش افزوده ۱۴۰۵ = ۱۰٪ */
   vat: 10,
-  /** بیمه تامین اجتماعی */
+  /** بیمه تامین اجتماعی — ماده ۲۸ قانون تامین اجتماعی (کارگر ۷٪، کارفرما ۲۰٪، بیکاری ۳٪، سقف ماده ۳۶ = ۷× حداقل مزد) */
   insurance: { worker: 7, employer: 20, unemployment: 3, capMultiplier: 7 },
-  /** حداقل مزد روزانه ۱۴۰۵ (ریال) */
+  /** حداقل مزد روزانه ۱۴۰۵ (ریال) — مصوبه شورای عالی کار ۱۴۰۵ */
   minDayWage: 5541850,
-  /** حداقل مزد ماهانه ۱۴۰۵ (ریال) */
+  /** حداقل مزد ماهانه ۱۴۰۵ (ریال — ماه ۳۰ روزه) — مصوبه شورای عالی کار ۱۴۰۵ */
   minMonthWage: 166255500,
-  /** پایه سنوات روزانه */
-  baseSeniors: 166666,
-  /** حق مسکن ماهانه */
+  /** پایه سنوات روزانه ۱۴۰۵ (ریال) — مصوبه شورای عالی کار ۱۴۰۵: ۱۶۶٬۶۶۷ (ماه ۳۰ روزه = ۵٬۰۰۰٬۰۰۰) */
+  baseSeniors: 166667,
+  /** حق مسکن ماهانه ۱۴۰۵ (ریال) — مصوبه هیئت وزیران جلسه ۱۴۰۵/۰۲/۰۶ */
   housing: 30000000,
-  /** بن کارگری ماهانه */
+  /** بن کارگری ماهانه ۱۴۰۵ (ریال) — بخشنامه حقوق و دستمزد ۱۴۰۵ (فروردین تا آذر) */
   basket: 22000000,
-  /** حق تاهل ماهانه */
+  /** بن کارگری از ۱ دی ۱۴۰۵ (ریال) — مصوبه شورای عالی کار جلسه ۱۸ آذر ۱۴۰۵ */
+  basketFromDey: 52000000,
+  /** حق تاهل ماهانه ۱۴۰۵ (ریال) */
   marriage: 5000000,
-  /** حق اولاد هر فرزند */
+  /** حق اولاد هر فرزند ۱۴۰۵ (ریال) = ۱۰٪ حداقل مزد ماهانه — سقف ۲ فرزند */
   child: 16625550,
-  /** سقف معافیت مالیات حقوق ماهانه (ریال) */
-  salaryTaxExemptMonthly: 400000000,
 } as const;
 
-/** پله‌های مالیات حقوق ۱۴۰۵ — ماهانه، ریال (ماده ۸۴ + بودجه ۱۴۰۵) */
+/** بن کارگری هر ماه بر اساس مصوبه افزایش از ۱ دی ۱۴۰۵ (DEC-13 — بدون حدس؛ مصوبه ۱۸ آذر ۱۴۰۵)
+ *  yearMonth قالب '1405-09' لاتین؛ سال‌های بعد از ۱۴۰۵ هم از رقم جدید استفاده می‌کنند تا
+ *  تا اعلام مصوبه سال بعد، آخرین رقم رسمی مبنای محاسبه باشد (با برچسب در گزارش موج) */
+export function basketOfMonth(yearMonth?: string): number {
+  if (yearMonth && yearMonth >= '1405-10') return RATES_1405.basketFromDey;
+  return RATES_1405.basket;
+}
+
+/** پله‌های مالیات حقوق ۱۴۰۵ — ماهانه، ریال (ماده ۸۴ + قانون بودجه ۱۴۰۵)
+ *  استناد جدول رسمی: sepidarsystem.com/blog/salary-tax (معاف تا ۴۰م تومان ماهانه؛ مازاد
+ *  ۴۰-۸۰م → ۱۰٪؛ ۸۰-۱۰۰م → ۱۵٪؛ ۱۰۰-۱۲۰م → ۲۰٪؛ ۱۲۰-۱۴۰م → ۲۵٪؛ مازاد ۱۴۰م تومان → ۳۰٪) */
 export const SALARY_TAX_BRACKETS_1405 = [
   { from: 0, to: 400_000_000, rate: 0, label: 'معاف' },
   { from: 400_000_000, to: 800_000_000, rate: 10 },
@@ -39,6 +61,9 @@ export const SALARY_TAX_BRACKETS_1405 = [
   { from: 1_200_000_000, to: 1_400_000_000, rate: 25 },
   { from: 1_400_000_001, to: Infinity, rate: 30 },
 ];
+
+/** سقف معافیت مالیات حقوق ماهانه — مشتق از پله اول (رفع T-R28-3: منبع یگانه) */
+export const SALARY_EXEMPT_MONTHLY = SALARY_TAX_BRACKETS_1405[0].to;
 
 export function calcSalaryTax(monthlyIncome: number): number {
   let tax = 0;
@@ -384,6 +409,8 @@ export type Invoice = {
   fromMoveId?: string;
   /** فاکتور مبدأ برای برگشت‌ها (اختیاری) */
   refInvoiceId?: string;
+  /** موج ۱ — انبار تعلق فاکتور (رفع T-R38-5): انبار گروه کالا هنگام ثبت؛ پیش‌فرض انبار مرکزی */
+  destWarehouseId?: string;
 };
 
 export type CheckStatus = 'flow' | 'collected' | 'bounced' | 'spent' | 'canceled';
@@ -470,6 +497,8 @@ export type CheckDoc = {
   id: string; no: number; checkNo: string; date: string; dueDate: string;
   kind: 'incoming' | 'outgoing'; bank: string; amount: number;
   partnerId: string; desc: string; status: CheckStatus; sanadId?: string;
+  /** موج ۱ — رفع T-R23-04: حساب طرف سند چک (اختیاری؛ پیش‌فرض ۱۱۰۴ دریافتنی / ۲۱۰۱ پرداختنی تجاری) */
+  counterAccId?: string;
   /* بند ۱۷ — صیاد */
   sayadId?: string;          // شناسه صیادی ۱۶ رقمی
   sayadStatus?: SayadStatus; // وضعیت صیاد فعلی
@@ -910,11 +939,14 @@ export function sanadRowsTreasury(t: TreasuryDoc): RowDraft[] {
 
 /** سند چک در چرخه مالی (بند ۱۹): issue ثبت، collect وصول/پرداخت، bounce برگشت،
  *  transfer خرج چک دریافتی به غیر، cancel ابطال/رد/عودت (معکوس ثبت — طلب/بدهی به حالت اول) */
+/* موج ۱ — رفع T-R23-04 (DEC-02): حساب طرف سند چک به‌جای همیشه ۱۱۰۴/۲۱۰۱؛
+   حساب واقعی طرف (سایر دریافتنی‌ها، شرکا...) از c.counterAccId خوانده می‌شود */
 export function sanadRowsCheck(c: CheckDoc, kind: 'issue' | 'collect' | 'bounce' | 'transfer' | 'cancel', acc: AccMap): RowDraft[] {
+  const party = c.counterAccId || (c.kind === 'incoming' ? acc.ar : acc.ap);
   if (c.kind === 'incoming') {
     if (kind === 'issue') return [
       { accountId: acc.checksIn, desc: `چک دریافتی شماره ${c.checkNo}`, bed: c.amount },
-      { accountId: acc.ar, desc: `طرف حساب چک دریافتی`, bes: c.amount },
+      { accountId: party, desc: `طرف حساب چک دریافتی`, bes: c.amount },
     ];
     if (kind === 'collect') return [
       { accountId: acc.bank, desc: `وصول چک شماره ${c.checkNo}`, bed: c.amount },
@@ -925,13 +957,13 @@ export function sanadRowsCheck(c: CheckDoc, kind: 'issue' | 'collect' | 'bounce'
       { accountId: acc.checksIn, desc: `چک دریافتی خرج شد`, bes: c.amount },
     ];
     return [ // bounce و cancel: طلب به حالت اول برمی‌گردد
-      { accountId: acc.ar, desc: `${kind === 'cancel' ? 'ابطال/عودت' : 'برگشت'} چک شماره ${c.checkNo}`, bed: c.amount },
+      { accountId: party, desc: `${kind === 'cancel' ? 'ابطال/عودت' : 'برگشت'} چک شماره ${c.checkNo}`, bed: c.amount },
       { accountId: acc.checksIn, desc: `چک دریافتی از جریان خارج شد`, bes: c.amount },
     ];
   }
   // outgoing
   if (kind === 'issue') return [
-    { accountId: acc.ap, desc: `طرف حساب چک پرداختی`, bed: c.amount },
+    { accountId: party, desc: `طرف حساب چک پرداختی`, bed: c.amount },
     { accountId: acc.checksOut, desc: `چک پرداختی شماره ${c.checkNo}`, bes: c.amount },
   ];
   if (kind === 'collect') return [ // پرداخت چک (خرج/وصول از بانک)
@@ -941,7 +973,7 @@ export function sanadRowsCheck(c: CheckDoc, kind: 'issue' | 'collect' | 'bounce'
   if (kind === 'transfer') return []; // انتقال برای چک پرداختی موضوع ندارد
   return [ // bounce و cancel: چک به جریان برمی‌گردد و بدهی احیا می‌شود
     { accountId: acc.checksOut, desc: `${kind === 'cancel' ? 'ابطال' : 'برگشت'} چک پرداختی شماره ${c.checkNo}`, bed: c.amount },
-    { accountId: acc.ap, desc: `${kind === 'cancel' ? 'ابطال' : 'برگشت'} چک پرداختی`, bes: c.amount },
+    { accountId: party, desc: `${kind === 'cancel' ? 'ابطال' : 'برگشت'} چک پرداختی`, bes: c.amount },
   ];
 }
 
@@ -1169,6 +1201,7 @@ export type AccMap = {
   guarRecv: string; guarIssued: string; guarCounter: string; // انتظامی تضمینی (بند ۱۸)
   wasteExp: string; carriageExp: string; ovhAbsorbed: string; // موج ۹ — بند ۲۲: ضایعات/حمل/سربار جذب‌شده
   transIn: string; transOut: string; convertDiff: string; // موج ۶ — انتقال انتظامی + اختلاف تبدیل
+  otherDedPay: string; // سایر کسورات پرداختنی (۲۱۰۷) — موج ۱
 };
 
 /** پیدا کردن حساب پیش‌فرض بر اساس کد معین (ساختار کدینگ استاندارد)
@@ -1190,6 +1223,7 @@ export const DEFAULT_CODES = {
   wasteExp: '5204', carriageExp: '5205', ovhAbsorbed: '5103', // موج ۹ — بند ۲۲: ضایعات/حمل/سربار جذب‌شده
   transIn: '8105', transOut: '8104', convertDiff: '5206', // موج ۶ — انتقال انتظامی + اختلاف بهای تبدیل
   guarRecv: '8101', guarIssued: '8102', guarCounter: '8103', // انتظامی تضمینی (بند ۱۸)
+  otherDedPay: '2107', // سایر کسورات پرداختنی (مساعده/وام کارکنان) — موج ۱: رفع T-R34-01
 } as const;
 
 /* ============================================================
@@ -1231,8 +1265,9 @@ export type PayrollLineResult = PayrollLineInput & {
   child: number;       // حق اولاد
   insBase: number;     // حقوق مشمول بیمه (سقف ۷× حداقل مزد)
   insWorker: number;   // بیمه سهم کارگر ۷٪
-  taxBase: number;     // درآمد مشمول مالیات
+  taxBase: number;     // درآمد مشمول مالیات (پس از معافیت ماده ۹۲ — رفع T-R28-2)
   tax: number;         // مالیات حقوق (پله‌های ۱۴۰۵)
+  capped: boolean;     // سقف بیمه ماده ۳۶ اعمال شد (رفع T-R33-2)
   gross: number;       // کل مزایا
   net: number;         // خالص پرداختی
 };
@@ -1243,7 +1278,7 @@ export type PayrollRun = {
 };
 
 /** ساعت عادی ماهانه = ۲۲۰ ساعت (۳۰ روز × ۷:۲۰) — مبنا: قانون کار */
-export function calcPayrollLine(emp: Employee, inp: PayrollLineInput, R = RATES_1405): PayrollLineResult {
+export function calcPayrollLine(emp: Employee, inp: PayrollLineInput, R = RATES_1405, yearMonth?: string): PayrollLineResult {
   const days = Math.max(0, Math.min(30, inp.days));
   const hourly = emp.baseSalary / 220;
   const base = Math.round(emp.baseSalary / 30 * days);
@@ -1252,22 +1287,28 @@ export function calcPayrollLine(emp: Employee, inp: PayrollLineInput, R = RATES_
   const shiftRate = emp.shiftType === 'me' ? 0.10 : emp.shiftType === 'mn' ? 0.225 : emp.shiftType === 'three' ? 0.15 : 0;
   const shiftAdd = Math.round(emp.baseSalary * shiftRate * (days / 30));
   const seniors = Math.round(R.baseSeniors * days);
+  /* مصوبه افزایش بن کارگری از ۱ دی ۱۴۰۵ (شورای عالی کار ۱۸ آذر ۱۴۰۵) — DEC-13 */
+  const basketRate = basketOfMonth(yearMonth);
   const housing = days >= 20 ? R.housing : Math.round(R.housing * days / 30);
-  const basket = days >= 20 ? R.basket : Math.round(R.basket * days / 30);
+  const basket = days >= 20 ? basketRate : Math.round(basketRate * days / 30);
   const marriage = emp.married && days >= 20 ? R.marriage : 0;
   const child = R.child * Math.min(emp.kids, 2) * (days >= 20 ? 1 : days / 30);
   // عائله‌مندی (تاهل/اولاد) مشمول بیمه و مالیات نیست
   const insBaseRaw = base + overtime + nightAdd + shiftAdd + seniors + inp.fixedAllow + housing + basket + inp.bonus;
   const cap = R.minMonthWage * R.insurance.capMultiplier;
+  const capped = insBaseRaw > cap; // پرچم اعمال سقف ماده ۳۶ (رفع T-R33-2)
   const insBase = Math.min(insBaseRaw, cap);
   const insWorker = Math.round(insBase * R.insurance.worker / 100);
-  const taxBase = Math.max(0, insBaseRaw - insWorker);
+  /* ماده ۹۲ ق.م.م (رفع بحرانی T-R28-2): حق مسکن و خواربار (بن) مشمول مالیات حقوق نیست؛
+     مبنای مالیات = مزایای مشمول منهای مسکن/بن، سپس کسر بیمه سهم کارگر */
+  const taxFree92 = housing + basket;
+  const taxBase = Math.max(0, insBaseRaw - taxFree92 - insWorker);
   const tax = calcSalaryTax(taxBase);
   const gross = insBaseRaw + marriage + child;
   const net = gross - insWorker - tax - inp.otherDed;
   return { ...inp, title: emp.title, nationalId: emp.nationalId,
     base, overtime, nightAdd, shiftAdd, seniors, housing, basket, marriage, child,
-    insBase, insWorker, taxBase, tax, gross, net };
+    insBase, insWorker, taxBase, tax, gross, net, capped };
 }
 
 export function payrollTotals(run: PayrollRun) {
@@ -1280,16 +1321,22 @@ export function payrollTotals(run: PayrollRun) {
   return { gross, net, insWorker, tax, otherDed, insEmp, insTotal: insWorker + insEmp };
 }
 
-/** سند لیست حقوق: بدهکار هزینه حقوق + بیمه کارفرما / بستانکار بیمه + مالیات حقوق + بانک */
-export function sanadRowsPayroll(run: PayrollRun, codes: { salary: string; insEmp: string; insPay: string; taxSal: string; bank: string }): RowDraft[] {
+/** سند لیست حقوق: بدهکار هزینه حقوق + بیمه کارفرما / بستانکار بیمه + مالیات حقوق + بانک + سایر کسورات
+ *  رفع بحرانی T-R34-01/T-R23-01 (DEC-02/03): بستانکار «سایر کسورات پرداختنی» (مساعده/وام — حساب ۲۱۰۷)
+ *  به مبلغ ΣotherDed اضافه شد؛ بدون آن سند به همان اندازه ناتراز بود. Assert تراز در addSanadAuto. */
+export function sanadRowsPayroll(run: PayrollRun, codes: { salary: string; insEmp: string; insPay: string; taxSal: string; bank: string; otherDedPay?: string }): RowDraft[] {
   const t = payrollTotals(run);
-  return [
+  const rows: RowDraft[] = [
     { accountId: codes.salary, desc: `هزینه حقوق و دستمزد ${run.yearMonth}`, bed: t.gross },
     { accountId: codes.insEmp, desc: `بیمه سهم کارفرما ${run.yearMonth}`, bed: t.insEmp },
     { accountId: codes.insPay, desc: `بیمه پرداختنی ${run.yearMonth}`, bes: t.insTotal },
     { accountId: codes.taxSal, desc: `مالیات حقوق پرداختنی ${run.yearMonth}`, bes: t.tax },
     { accountId: codes.bank, desc: `خالص پرداخت حقوق ${run.yearMonth}`, bes: t.net },
   ];
+  if (t.otherDed > 0 && codes.otherDedPay) {
+    rows.push({ accountId: codes.otherDedPay, desc: `سایر کسورات پرداختنی (مساعده/وام کارکنان) ${run.yearMonth}`, bes: t.otherDed });
+  }
+  return rows;
 }
 
 /* ============================================================
@@ -1358,6 +1405,8 @@ export type MoadianDoc = {
   taxNo?: string;      // شماره مالیاتی (پیش‌نویس در این نسخه)
   sentAt?: string; buyerRespAt?: string;
   note?: string;
+  /** موج ۱ — رفع T-R46-2: وضعیت/واکنشِ ثبت‌شده در شبیه‌ساز، از واقعی تمیز داده می‌شود */
+  simulated?: boolean;
 };
 
 const MOADIAN_KIND_LABEL: Record<MoadianKind, string> = {
@@ -1380,35 +1429,42 @@ export function draftTaxNo(nationalId: string, jy: number, serial: number): stri
   return `${nid}${year}${ser}00`;
 }
 
-/** خروجی JSON صورتحساب الکترونیکی (زیرمجموعه اسکیمای سامانه مودیان) */
-export function moadianJson(doc: MoadianDoc, inv: Invoice, partner: Partner | undefined, totals: ReturnType<typeof invoiceTotals>) {
+/** خروجی JSON صورتحساب الکترونیکی (زیرمجموعه اسکیمای سامانه مودیان)
+ *  موج ۱ — رفع بحرانی T-R46-1 (DEC-11):
+ *  - tins (شناسه ملی فروشنده) از مشخصات شرکت پر می‌شود نه خریدار — پیش‌تر هر دو فیلد
+ *    از partner.nationalId پر می‌شد و فایل برای سامانه واقعی معتبر نبود
+ *  - ins مطابق موضوع سند: اصلی=۱، اصلاحی=۲، ابطالی=۳، برگشت از فروش=۴ (پیش‌تر برگشت=۳ ابطالی می‌شد)
+ *  - کلیدها با ساختار مستند الگو هم‌نام شده‌اند (bid/bidtype)؛ خروجی دارای برچسب شبیه‌ساز */
+export function moadianJson(doc: MoadianDoc, inv: Invoice, partner: Partner | undefined, totals: ReturnType<typeof invoiceTotals>, seller: CompanyInfo, items?: Item[]) {
+  const insOf: Record<MoadianSubject, number> = { main: 1, edit: 2, cancel: 3, return: 4 };
   return {
-    Serial: doc.taxNo || '',
-    InD: inv.date,            // تاریخ صدور شمسی
-    InS: doc.subject === 'main' ? 1 : doc.subject === 'edit' ? 2 : 3,
-    Tins: partner?.nationalId || '',   // شناسه ملی فروشنده
-    Bid: partner?.nationalId || '',    // شناسه ملی خریدار
-    Bidtype: doc.kind === 'second' ? 2 : 1,
-    Inno: String(inv.no),
-    Tprdis: totals.gross,     // مبلغ کل قبل از تخفیف
-    Tdis: totals.discount,    // جمع تخفیف
-    Tadis: totals.net,        // مبلغ کل پس از تخفیف
-    Tvam: totals.vat,         // جمع مالیات و عوارض
-    Tbill: totals.total,      // مبلغ کل صورتحساب
-    Sbc: '',
+    serial: doc.taxNo || '',
+    ind: inv.date,                 // تاریخ صدور شمسی
+    ins: insOf[doc.subject],       // نوع سند: اصلی/اصلاحی/ابطالی/برگشت از فروش
+    tins: seller.nationalId || '', // شناسه ملی فروشنده = شرکت
+    bid: partner?.nationalId || '',// شناسه ملی خریدار
+    bidtype: doc.kind === 'second' ? 2 : 1,
+    inno: String(inv.no),
+    tprdis: totals.gross,          // مبلغ کل قبل از تخفیف
+    tdis: totals.discount,         // جمع تخفیف
+    tadis: totals.net,             // مبلغ کل پس از تخفیف
+    tvam: totals.vat,              // جمع مالیات و عوارض
+    tbill: totals.total,           // مبلغ کل صورتحساب
+    sbc: '',
+    simulated: true,               // خروجی در حالت شبیه‌ساز است (اتصال واقعی DEC-31 نیازمند توکن)
     items: inv.rows.map(r => {
       const c = rowCalc(r);
       return {
-        Ex: r.vatable ? '3' : '1',   // کد صنعت/نوع کالا (نمونه)
-        Am: r.qty,
-        Mu: r.vatable ? 'مشمول' : 'معاف',
-        Fee: r.price,
-        Prdis: c.gross,
-        Dis: r.discount,
-        Adis: c.net,
-        Vra: r.vatRate,
-        Vam: c.vat,
-        Tot: c.total,
+        sstid: items?.find(i => i.id === r.itemId)?.itemTaxId || '', // شناسه مالیاتی کالا
+        am: r.qty,
+        mu: r.vatable ? 'مشمول' : 'معاف',
+        fee: r.price,
+        prdis: c.gross,
+        dis: r.discount,
+        adis: c.net,
+        vra: r.vatRate,
+        vam: c.vat,
+        tot: c.total,
       };
     }),
   };
@@ -1517,7 +1573,9 @@ export function verifiersOf(verifiers: Verifier[], form: VerifierForm): Verifier
 export type PermAction = 'get' | 'create' | 'update' | 'delete' | 'define' | 'lock' | 'verify' | 'convert' | 'unlock';
 
 export type Role = { id: string; title: string; perms: string[] };
-export type User = { id: string; username: string; fullName: string; roleId: string; active: boolean };
+export type User = { id: string; username: string; fullName: string; roleId: string; active: boolean;
+  /** موج ۱ (DEC-01): هش رمز قفل برنامه — فرمت pbkdf2$iters$salt$hash؛ رشته خالی = باید در قفل اول رمز بسازد */
+  passwordHash?: string };
 export type CompanyInfo = {
   title: string; nationalId: string; economicCode: string;
   address: string; phone: string; moadianSellerId: string;
@@ -1650,25 +1708,29 @@ export function bookStock(data: { invoices: Invoice[]; wareMoves: WareMove[] }, 
 export function warehouseStock(data: { warehouses: Warehouse[]; invoices: Invoice[]; wareMoves: WareMove[] }, whId: string, itemId: string): number {
   const mainWh = data.warehouses[0];
   let q = 0;
+  /* موج ۱ — رفع T-R38-5: تعلق فاکتور به «انبار تعلق» (انبار گروه کالا هنگام ثبت در destWarehouseId)
+     و در نبود آن انبار مرکزی — پیش‌تر فاکتورها همیشه به مرکزی تعلق داشتند و انبار گروه صفر می‌ماند */
   const isMain = whId === mainWh?.id;
   for (const inv of data.invoices) {
     if (inv.fromMoveId) continue; // قانون یکپارچگی ماده ۴
-    if (isMain) {
-      if (inv.kind === 'buy') for (const r of inv.rows) if (r.itemId === itemId) q += r.qty;
-      if (inv.kind === 'sell') for (const r of inv.rows) if (r.itemId === itemId) q -= r.qty;
-      if (inv.kind === 'buyReturn') for (const r of inv.rows) if (r.itemId === itemId) q -= r.qty;
-      if (inv.kind === 'sellReturn') for (const r of inv.rows) if (r.itemId === itemId) q += r.qty;
-    }
+    const home = inv.destWarehouseId || mainWh?.id;
+    if (whId !== home) continue;
+    if (inv.kind === 'buy') for (const r of inv.rows) if (r.itemId === itemId) q += r.qty;
+    if (inv.kind === 'sell') for (const r of inv.rows) if (r.itemId === itemId) q -= r.qty;
+    if (inv.kind === 'buyReturn') for (const r of inv.rows) if (r.itemId === itemId) q -= r.qty;
+    if (inv.kind === 'sellReturn') for (const r of inv.rows) if (r.itemId === itemId) q += r.qty;
   }
   for (const m of data.wareMoves) {
     if (m.fromInvoiceId && (m.kind === 'in' || m.kind === 'out')) continue;
     if (m.itemId === itemId) {
       if (m.kind === 'in' && m.warehouseId === whId) q += m.qty;
       if ((m.kind === 'out' || m.kind === 'consume' || m.kind === 'waste' || m.kind === 'carriage') && m.warehouseId === whId) q -= m.qty;
+      /* موج ۱ — رفع بحرانی T-R38-1 (DEC-05): شرط سوم Legacy «خروج از مرکزی» حذف شد —
+         با شرط اول هم‌پوشانی داشت و وقتی مبدأِ انتقال خودِ مرکزی بود، موجودی مرکزی
+         دو برابر مقدار انتقال کم می‌شد (اثبات اجرایی ممیزی: رسید ۱۰ + انتقال ۳ → مرکزی ۴ به‌جای ۷) */
       if (m.kind === 'transfer') {
         if (m.warehouseId === whId) q -= m.qty;
         if (m.toWarehouseId === whId) q += m.qty;
-        if (isMain && m.warehouseId === mainWh?.id && m.toWarehouseId !== mainWh?.id) q -= m.qty; // خروج از مرکزی
       }
       if (m.kind === 'convert' && m.warehouseId === whId) q -= m.qty;
     }
@@ -1682,6 +1744,10 @@ export function weightedAvgCost(data: { invoices: Invoice[]; wareMoves: WareMove
   let qty = 0, val = 0;
   for (const inv of data.invoices) {
     if (inv.kind !== 'buy') continue;
+    /* موج ۱ — رفع T-R38-2 (DEC-07): فاکتور نمایشیِ رسید مبدأ رد می‌شود — قاعده مبدأ ماده ۴؛
+       بدون این فیلتر، وزن خریدِ زوج «رسید مبدأ + فاکتور نمایشی» دوبار شمرده می‌شد
+       (اثبات اجرایی ممیزی: ۱۳۳ به‌جای ۱۵۰) */
+    if (inv.fromMoveId) continue;
     for (const r of inv.rows) {
       if (r.itemId !== itemId) continue;
       qty += r.qty; val += r.qty * r.price;
@@ -2048,16 +2114,16 @@ export async function smsRealSend(cfg: SmsCfg, phone: string, text: string): Pro
 
 /* ---------------- شبیه‌ساز ابری سامانه مودیان ---------------- */
 
-/** پاسخ سامانه شبیه‌سازی‌شده: استعلام وضعیت کارپوشه
- *  سمت سرور واقعی: submit → pending → accepted/rejected؛ شماره مالیاتی نهایی سرور صادر می‌کند */
+/** پاسخ استعلام کارپوشه — موج ۱ (رفع T-R46-2، DEC-11):
+ *  استعلام با Math.random وضعیت مالیاتی کاربر را «قطعی» می‌کرد — حذف شد.
+ *  بدون شبکه واقعی (توکن سامانه مودیان — DEC-31)، پیام صریح برمی‌گردد و وضعیت تغییر نمی‌کند.
+ *  تعیین دستی وضعیت واکنش خریدار در ماژول با برچسب «شبیه‌ساز» باقی است (آزمون گردش کار). */
 export function moadianSimResponse(doc: MoadianDoc): { status: MoadianStatus; taxNoFinal?: string; note: string } {
   if (doc.status !== 'pending') return { status: doc.status, note: 'برای استعلام، صورتحساب باید ارسال‌شده باشد' };
-  // شبیه‌سازی: ۸۰٪ تأیید خریدار، ۲۰٪ رد
-  const accepted = Math.random() < 0.8;
-  if (accepted) {
-    return { status: 'accepted', taxNoFinal: doc.taxNo, note: 'صورتحساب در کارپوشه خریدار تأیید شد — شماره مالیاتی قطعی شد' };
-  }
-  return { status: 'rejected', note: 'خریدار صورتحساب را رد کرده است — نسبت به اصلاحی/ابطالی اقدام کنید' };
+  return {
+    status: doc.status,
+    note: 'استعلام واقعی نیازمند اتصال به سامانه مودیان است (توکن/گواهی — تصمیم DEC-31). در حالت شبیه‌ساز، وضعیت با دکمه «ثبت واکنش خریدار (شبیه‌ساز)» به‌صورت دستی و با برچسب شبیه‌سازی ثبت می‌شود.',
+  };
 }
 
 /* ============================================================
@@ -2128,4 +2194,126 @@ export function sanadRowsOpening(sanads: Sanad[], accounts: Account[]): RowDraft
     else if (b < 0) rows.push({ accountId: accId, desc: `مانده بستانکار ${a.title}`, bes: -b });
   }
   return rows;
+}
+
+
+/* ============================================================
+   موج ۱ — گاردهای مرکزی (DEC-01/02، T-R22-01، T-R35-003، T-R04-01 گارد)
+   ============================================================ */
+
+/** گارد حذف مبدأ بر اساس وضعیت سند (رفع بحرانی T-R22-01 — قانون یکپارچگی ماده ۶):
+ *  حذف مبدأ فقط وقتی مجاز است که سند آن پیش‌نویس باشد؛ قطعی → بازگشت به پیش‌نویس؛ قفل → بازگشایی با پرمیشن */
+export function assertSanadRemovable(s: Sanad | undefined, canUnlock: boolean): { ok: boolean; msg?: string } {
+  if (!s) return { ok: true };
+  if (s.status === 'locked') return { ok: false, msg: canUnlock
+    ? 'سند قفل است — ابتدا بازگشایی/بازگشت به پیش‌نویس انجام دهید'
+    : 'سند قفل است — بازگشایی نیازمند پرمیشن unlock است' };
+  if (s.status === 'final') return { ok: false, msg: 'سند قطعی حذف نمی‌شود (ماده ۶ قانون) — ابتدا بازگشت به پیش‌نویس در ماژول سند انجام دهید' };
+  return { ok: true };
+}
+
+/** گارد تراز سند خودکار (رفع DEC-02): هر سند خودکار باید متوازن باشد؛ در غیر این صورت ثبت ممنوع */
+export function assertSanadBalanced(drafts: RowDraft[]): { ok: boolean; bed: number; bes: number } {
+  let bed = 0, bes = 0;
+  for (const d of drafts) { bed += d.bed || 0; bes += d.bes || 0; }
+  return { ok: bed === bes, bed, bes };
+}
+
+/* ---------------- قفل برنامه با رمز (DEC-01 — رفع T-R09-01/T-R10-01/T-R12-01) ----------------
+ *  هش با PBKDF2-SHA256 (WebCrypto) — فرمت: pbkdf2$<iters>$<salt-hex>$<hash-hex>
+ *  حفاظت پایه محلی است (رأی شورا D2): ادعای امنیت مطلق نمی‌شود — سرورمحور در فاز ابری (DEC-29) */
+export type PasswordHash = string;
+
+const PBKDF2_ITERS = 150_000;
+
+function bufToHex(buf: ArrayBuffer): string {
+  return Array.from(new Uint8Array(buf)).map(b => b.toString(16).padStart(2, '0')).join('');
+}
+
+function randomSaltHex(): string {
+  const b = new Uint8Array(16);
+  if (typeof crypto !== 'undefined' && crypto.getRandomValues) crypto.getRandomValues(b);
+  else for (let i = 0; i < b.length; i++) b[i] = Math.floor(Math.random() * 256);
+  return bufToHex(b.buffer);
+}
+
+async function pbkdf2(password: string, saltHex: string, iters: number): Promise<string> {
+  const enc = new TextEncoder();
+  const key = await crypto.subtle.importKey('raw', enc.encode(password), 'PBKDF2', false, ['deriveBits']);
+  const salt = Uint8Array.from({ length: saltHex.length / 2 }, (_, i) => parseInt(saltHex.slice(i * 2, i * 2 + 2), 16));
+  const bits = await crypto.subtle.deriveBits({ name: 'PBKDF2', salt, iterations: iters, hash: 'SHA-256' }, key, 256);
+  return bufToHex(bits);
+}
+
+export async function hashPassword(password: string): Promise<PasswordHash> {
+  const salt = randomSaltHex();
+  const hash = await pbkdf2(password, salt, PBKDF2_ITERS);
+  return `pbkdf2$${PBKDF2_ITERS}$${salt}$${hash}`;
+}
+
+export async function verifyPassword(password: string, stored: PasswordHash | undefined): Promise<boolean> {
+  if (!stored) return false;
+  const parts = stored.split('$');
+  if (parts.length !== 4 || parts[0] !== 'pbkdf2') return false;
+  const iters = Number(parts[1]);
+  if (!Number.isFinite(iters) || iters < 1) return false;
+  const hash = await pbkdf2(password, parts[2], iters);
+  return hash === parts[3];
+}
+
+/** کاربر بدون رمز (داده‌های قبل از موج ۱): باید در قفل اول برنامه رمز بسازد — بدون رمز ورود ممکن نیست */
+export function userNeedsPasswordSetup(u: { passwordHash?: string }): boolean {
+  return !u?.passwordHash;
+}
+
+/* ---------------- حضور حداقلی (DEC-33 جزء — رفع T-R35-003 بحرانی) ----------------
+ *  رکورد خلاصه ماهانه حضور هر کارمند؛ روز کارکرد لیست حقوق از آن اشتقاق می‌یابد */
+export type AttDay = {
+  id: string; empId: string; yearMonth: string; // '1405-09'
+  present: number; leavePaid: number; leaveSick: number; leaveUnpaid: number; mission: number; absent: number;
+};
+
+/** روز کارکرد مزدبگیر از حضور: همه انواع جز مرخصی بدون حقوق و غیبت (مبنای ماده ۲۷ قانون کار) */
+export function attendanceWorkdays(a: AttDay | undefined): number | undefined {
+  if (!a) return undefined;
+  return a.present + a.leavePaid + a.leaveSick + a.mission;
+}
+
+/* ---------------- گارد سقف حجم localStorage (رفع T-R04-01 بخش گارد — موج ۱) ---------------- */
+export function storageUsage(key = 'tarazman-er-v1'): { bytes: number; warn: boolean; share: number } {
+  if (typeof localStorage === 'undefined') return { bytes: 0, warn: false, share: 0 };
+  const raw = localStorage.getItem(key) || '';
+  const bytes = raw.length * 2; // UTF-16
+  const QUOTA = 5 * 1024 * 1024;
+  return { bytes, warn: bytes > QUOTA * 0.7, share: bytes / QUOTA };
+}
+
+/* ---------------- حواله‌سازی مشترک فاکتور (رفع T-R40-1 — DEC-08) ----------------
+ *  منطق حواله متناظر فاکتور یک‌بار تعریف می‌شود و مسیر مستقیم فاکتور و مسیر تبدیل
+ *  پیش‌فاکتور هر دو از آن استفاده می‌کنند تا قانون یکپارچگی ماده ۱ در هر دو مسیر برقرار باشد */
+export function movesForInvoiceRows(
+  data: { items: Item[]; itemGroups?: ItemGroup[]; warehouses: Warehouse[] },
+  rows: { itemId: string; qty: number; price: number }[],
+  opts: { invKind: Invoice['kind']; invNo: number; invDate: string; invId: string; sanadId: string; destWarehouseId?: string; startNo: number; createdBy?: string; kindLabel: string },
+): { moves: WareMove[]; nextNo: number } {
+  const moves: WareMove[] = [];
+  let no = opts.startNo;
+  for (const r of rows) {
+    const it = data.items.find(i => i.id === r.itemId);
+    if (!it) continue;
+    /* انبار تعلق: انبار گروه کالا (بند ۳ پلن ۰۲) → انبار تعلق فاکتور → انبار مرکزی */
+    const chain = itemChain(data, it);
+    const whId = opts.destWarehouseId
+      || (chain.group?.warehouseId && data.warehouses.some(w => w.id === chain.group!.warehouseId) ? chain.group!.warehouseId : '')
+      || data.warehouses[0]?.id;
+    if (!whId) continue;
+    const finalKind: WareMove['kind'] = opts.invKind === 'buy' || opts.invKind === 'sellReturn' ? 'in' : 'out';
+    moves.push({
+      id: uid(), no: no++, date: opts.invDate, kind: finalKind,
+      warehouseId: whId, itemId: r.itemId, qty: r.qty, unitPrice: r.price,
+      desc: `${opts.kindLabel} شماره ${opts.invNo} — ${it.title}`,
+      sanadId: opts.sanadId, fromInvoiceId: opts.invId, createdBy: opts.createdBy,
+    });
+  }
+  return { moves, nextNo: no };
 }

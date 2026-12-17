@@ -2,7 +2,7 @@
 
 import React, { useMemo, useState } from 'react';
 import { useStore, accMap, addSanadAuto } from '@/lib/store';
-import { TreasuryDoc, uid, sanadRowsTreasury, toRial } from '@/lib/rules';
+import { TreasuryDoc, uid, sanadRowsTreasury, toRial , assertSanadRemovable } from '@/lib/rules';
 import { faNum } from '@/lib/format';
 import { todayStr } from '@/lib/jalali';
 import { MetalButton, Panel, Field, TextInput, NumberInput, DateInput, Select, Badge } from '@/components/ui';
@@ -59,6 +59,9 @@ export default function Treasury({ params }: { params?: any }) {
   };
 
   const delDoc = (d: TreasuryDoc) => {
+    /* موج ۱ (رفع بحرانی T-R22-01 — ماده ۶): حذف دریافت/پرداخت فقط با سند پیش‌نویس — قطعی/قفل مسدود */
+    const gate = assertSanadRemovable(data.sanads.find(s => s.id === d.sanadId), true);
+    if (!gate.ok) { showToast(gate.msg!, 'bad'); return; }
     if (!window.confirm(`${kind === 'receive' ? 'دریافت' : 'پرداخت'} شماره ${d.no} و سند آن حذف شود؟`)) return;
     setData({
       treasuries: data.treasuries.filter(x => x.id !== d.id),

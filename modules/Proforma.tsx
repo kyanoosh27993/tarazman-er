@@ -7,7 +7,7 @@
 import React, { useMemo, useState } from 'react';
 import { useStore, accMap, addSanadAuto, currentPerms } from '@/lib/store';
 import type { Proforma as ProformaDoc, ProformaStatus, InvoiceRow } from '@/lib/rules';
-import { uid, invoiceTotals, rowCalc, proformaExpired, sanadRowsInvoiceSell, sanadRowsInvoiceBuy, hasPerm, activeItems, catAccResolver } from '@/lib/rules';
+import { uid, invoiceTotals, rowCalc, proformaExpired, sanadRowsInvoiceSell, sanadRowsInvoiceBuy, hasPerm, activeItems, catAccResolver, movesForInvoiceRows, itemChain, weightedAvgCost, sanadRowsCogs } from '@/lib/rules';
 import { faNum } from '@/lib/format';
 import { todayStr, parseJ, gToJ, jToG, fmtJDate } from '@/lib/jalali';
 import { MetalButton, Panel, Field, TextInput, NumberInput, DateInput, Select, Badge, Modal } from '@/components/ui';
@@ -78,24 +78,44 @@ export default function Proforma({ params }: { params?: any }) {
     showToast(`وضعیت پیش‌فاکتور ${p.no}: ${STATUS_LABEL[status]}`);
   };
 
-  /** تبدیل پیش‌فاکتور به فاکتور فروش/خرید با صدور سند خودکار */
+  /** تبدیل پیش‌فاکتور به فاکتور فروش/خرید با صدور سند خودکار
+   *  موج ۱ (رفع بحرانی T-R40-1 — DEC-08، قانون یکپارچگی ماده ۱ و ۴): پیش‌تر فاکتورِ تبدیلی بدون
+   *  حواله متناظر ثبت می‌شد و بازرسی یکپارچگی خودش آن را block می‌زد (زوج نیمه‌کاره)؛ در انبار
+   *  دائمی هم COGS مسیر فروشِ تبدیلی جا می‌افتد. اکنون همان منطق مشترک مسیر مستقیم استفاده می‌شود. */
   const convert = (p: ProformaDoc) => {
     if (!canConvert) { showToast('پرمیشن تبدیل پیش‌فاکتور را ندارید (convert)', 'bad'); return; }
     if (p.status !== 'pending' && p.status !== 'accepted') { showToast('فقط پیش‌فاکتور در انتظار یا تأییدشده قابل تبدیل است', 'bad'); return; }
     const k = p.kind;
     const no = k === 'sell' ? data.counters.sell : data.counters.buy;
-    const inv = { id: uid(), no, date: todayStr(), kind: k, partnerId: p.partnerId, rows: p.rows, desc: p.desc || `تبدیل از پیش‌فاکتور ${p.no}` };
-    const drafts = k === 'sell' ? sanadRowsInvoiceSell(inv, am, { accOf: catAccResolver(data) }) : sanadRowsInvoiceBuy(inv, am, { accOf: catAccResolver(data) });
+    /* انبار تعلق از گروه کالای ردیف اول (بند ۳ پلن ۰۲) — رفع T-R38-5 در مسیر تبدیل هم */
+    const firstChain = itemChain(data, itemById.get(p.rows[0]?.itemId || '') || ({} as any));
+    const destWh = (firstChain.group?.warehouseId && data.warehouses.some(w => w.id === firstChain.group!.warehouseId))
+      ? firstChain.group!.warehouseId : undefined;
+    const inv = { id: uid(), no, date: todayStr(), kind: k, partnerId: p.partnerId, rows: p.rows, desc: p.desc || `تبدیل از پیش‌فاکتور ${p.no}`, destWarehouseId: destWh };
+    let drafts = k === 'sell' ? sanadRowsInvoiceSell(inv, am, { accOf: catAccResolver(data) }) : sanadRowsInvoiceBuy(inv, am, { accOf: catAccResolver(data) });
+    /* انبار دائمی — فروش تبدیلی هم COGS می‌گیرد (رفع بخش دوم T-R40-1: سود غلط) */
+    let cogsNote = '';
+    if (k === 'sell' && settings.perpetual) {
+      const cogs = sanadRowsCogs(inv, data.items, { cogs: am.cogs, inventory: am.inventory },
+        settings.cogsMethod === 'avg' ? (itemId) => weightedAvgCost(data, itemId, itemById.get(itemId)?.buyPrice || 0) : undefined);
+      if (cogs.length) { drafts = [...drafts, ...cogs]; cogsNote = ` + COGS ${faNum(cogs[0].bed || 0)}`; }
+    }
     if (drafts.some(d => !d.accountId)) { showToast('حساب‌های پیش‌فرض در کدینگ یافت نشد', 'bad'); return; }
     const auto = addSanadAuto(data, drafts, inv.date, `${INV_LABEL[k]} شماره ${no} — ${partnerById.get(inv.partnerId)?.title || ''}`, `${INV_LABEL[k]} ${no}`,
-      { locked: settings.lockSanads, createdBy: me.userId || undefined });
+      { locked: settings.lockSanads, createdBy: me.userId || undefined, sourceRef: { module: 'invoice', docId: inv.id, label: `${INV_LABEL[k]} شماره ${no}` } });
+    /* حواله‌های متناظر با همان منطق مشترک فاکتور (ماده ۱) */
+    const built = movesForInvoiceRows(data, p.rows, {
+      invKind: k, invNo: no, invDate: inv.date, invId: inv.id, sanadId: auto.sanad.id,
+      destWarehouseId: destWh, startNo: data.counters.ware, createdBy: me.userId || undefined, kindLabel: INV_LABEL[k],
+    });
     setData({
-      invoices: [...data.invoices, { ...inv, sanadId: auto.sanad.id }],
+      invoices: [...data.invoices, { ...inv, sanadId: auto.sanad.id, wareMoveIds: built.moves.map(m => m.id) }],
       sanads: auto.sanads,
-      counters: { ...auto.counters, [k]: no + 1, sanad: auto.counters.sanad } as any,
+      wareMoves: [...data.wareMoves, ...built.moves],
+      counters: { ...auto.counters, [k]: no + 1, ware: built.nextNo } as any,
       proformas: data.proformas.map(x => (x.id === p.id ? { ...x, status: 'converted' as ProformaStatus, convertedInvoiceId: inv.id } : x)),
     });
-    showToast(`${KIND_LABEL[p.kind]} ${p.no} به ${INV_LABEL[k]} شماره ${no} تبدیل شد — سند ${auto.sanad.no} صادر شد${settings.lockSanads ? ' (قفل‌شده)' : ''}`);
+    showToast(`${KIND_LABEL[p.kind]} ${p.no} به ${INV_LABEL[k]} شماره ${no} تبدیل شد — سند ${auto.sanad.no} صادر شد${built.moves.length ? ` + ${faNum(built.moves.length)} حواله متناظر` : ''}${settings.lockSanads ? ' (قفل‌شده)' : ''}${cogsNote}`);
   };
 
   const del = (p: ProformaDoc) => {

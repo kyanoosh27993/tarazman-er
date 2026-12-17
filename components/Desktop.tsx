@@ -7,6 +7,9 @@ import WindowManager from './WindowManager';
 import Taskbar from './Taskbar';
 import Icon from './Icon';
 import { longDate, todayJ } from '@/lib/jalali';
+import { verifyPassword, hashPassword, userNeedsPasswordSetup, storageUsage } from '@/lib/rules';
+import { faNum } from '@/lib/format';
+import { MetalButton, Field } from '@/components/ui';
 
 const BGS: Record<string, string> = {
   dark: '/bg/dark.png',
@@ -15,10 +18,52 @@ const BGS: Record<string, string> = {
 };
 
 export default function Desktop() {
-  const { settings, setSetting, single, setSingle, windows, activeWinId, openModule, toast } = useStore();
+  const { settings, setSetting, single, setSingle, windows, activeWinId, openModule, toast, locked, setLocked, data, dataLost, setData, showToast } = useStore();
   const [mounted, setMounted] = useState(false);
   const [openGroups, setOpenGroups] = useState<Set<string>>(new Set(MENU.map(g => g.label)));
   const t = todayJ();
+
+  /* ---------- موج ۱ — قفل برنامه (DEC-01) ----------
+     حفاظت پایه محلی (رأی شورا D2): رمز با PBKDF2 هش می‌شود؛ کاربر ناموجود/غیرفعال هویت ندارد
+     (fallback مدیر کامل در currentPerms حذف شده) — ادعای امنیت مطلق نمی‌شود؛ سرورمحور در فاز ابری */
+  const [loginUserId, setLoginUserId] = useState('');
+  const [loginPass, setLoginPass] = useState('');
+  const [loginErr, setLoginErr] = useState('');
+  const [newPass, setNewPass] = useState('');
+  const [newPass2, setNewPass2] = useState('');
+
+  const activeUser = data.users.find(u => u.id === settings.currentUserId) || data.users[0];
+  const lockTargetId = loginUserId || activeUser?.id || '';
+
+  const doLogin = async () => {
+    const u = data.users.find(x => x.id === lockTargetId);
+    if (!u || !u.active) { setLoginErr('کاربر ناموجود یا غیرفعال است'); return; }
+    if (userNeedsPasswordSetup(u)) { setLoginErr('این کاربر هنوز رمز ندارد — ابتدا رمز بسازید'); return; }
+    const ok = await verifyPassword(loginPass, u.passwordHash);
+    if (!ok) { setLoginErr('رمز نادرست است'); return; }
+    setSetting({ currentUserId: u.id });
+    setLocked(false);
+    setLoginPass(''); setLoginErr('');
+    const us = storageUsage();
+    if (us.warn) showToast(`حجم داده نزدیک سقف ذخیره‌سازی است (${faNum(Math.round(us.bytes / 1048576))}MB از ~۵MB) — پشتیبان بگیرید`, 'bad');
+  };
+
+  const doFirstSetup = async () => {
+    const u = data.users.find(x => x.id === lockTargetId);
+    if (!u || !u.active) { setLoginErr('کاربر ناموجود یا غیرفعال است'); return; }
+    if (newPass.length < 6) { setLoginErr('رمز باید حداقل ۶ نویسه باشد'); return; }
+    if (newPass !== newPass2) { setLoginErr('تکرار رمز مطابقت ندارد'); return; }
+    const h = await hashPassword(newPass);
+    setData({ users: data.users.map(x => (x.id === u.id ? { ...x, passwordHash: h } : x)) });
+    setSetting({ currentUserId: u.id });
+    setLocked(false);
+    setNewPass(''); setNewPass2(''); setLoginErr('');
+    showToast('رمز برنامه ثبت شد — از این پس ورود با رمز الزامی است');
+  };
+
+  /* ---------- مودال داده‌گمشده (رفع T-R50-2) ---------- */
+  const [lostAck, setLostAck] = useState(false);
+
 
   useEffect(() => setMounted(true), []);
 
@@ -57,6 +102,76 @@ export default function Desktop() {
   }, [single]);
 
   if (!mounted) return <div style={{ height: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center' }}><span>در حال بارگذاری ترازمان_ERP...</span></div>;
+
+  /* ---------- پرده قفل برنامه (DEC-01) — قبل از هر چیز ---------- */
+  if (locked) {
+    const target = data.users.find(u => u.id === lockTargetId);
+    const needsSetup = !!target && userNeedsPasswordSetup(target);
+    return (
+      <div style={{ position: 'relative', height: '100vh', zIndex: 1 }}>
+        <div className="bg-layer">
+          <img className="bg-img" src={BGS[settings.bgId] || BGS.dark} alt="" style={{ opacity: 1 }} />
+          <div className="bg-dim" />
+        </div>
+        <div style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+          <div className="glass-strong" style={{ padding: 26, borderRadius: 16, minWidth: 380 }}>
+            <div style={{ textAlign: 'center', marginBottom: 14 }}>
+              <b style={{ fontSize: 20 }}>ترازمان_ERP</b>
+              <div className="muted" style={{ marginTop: 4 }}>برنامه قفل است — ورود با رمز (حفاظت پایه — موج ۱)</div>
+            </div>
+            <div className="form-row">
+              <Field label="کاربر">
+                <select className="select" value={lockTargetId} onChange={e => { setLoginUserId(e.target.value); setLoginErr(''); }}>
+                  {data.users.filter(u => u.active).map(u => <option key={u.id} value={u.id}>{u.fullName} ({u.username})</option>)}
+                </select>
+              </Field>
+            </div>
+            {needsSetup ? (
+              <>
+                <div className="hint-box">کاربر انتخابی هنوز رمز ندارد — برای حفاظت داده مالی، رمز بسازید (حداقل ۶ نویسه).</div>
+                <div className="form-row">
+                  <Field label="رمز جدید"><input className="input" type="password" value={newPass} onChange={e => setNewPass(e.target.value)} /></Field>
+                  <Field label="تکرار رمز جدید"><input className="input" type="password" value={newPass2} onChange={e => setNewPass2(e.target.value)} /></Field>
+                </div>
+                <div className="toolbar">
+                  <MetalButton icon="lock" variant="gold" size="lg" onClick={doFirstSetup}>ثبت رمز و ورود</MetalButton>
+                </div>
+              </>
+            ) : (
+              <>
+                <div className="form-row">
+                  <Field label="رمز ورود"><input className="input" type="password" value={loginPass} onChange={e => setLoginPass(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') doLogin(); }} /></Field>
+                </div>
+                <div className="toolbar">
+                  <MetalButton icon="unlock" variant="gold" size="lg" onClick={doLogin}>ورود</MetalButton>
+                </div>
+              </>
+            )}
+            {loginErr && <div className="hint-box" style={{ color: 'var(--danger)', marginTop: 8 }}>{loginErr}</div>}
+            <div className="muted" style={{ fontSize: 10.5, marginTop: 12 }}>
+              رمز به‌صورت هش PBKDF2 نگه‌داری می‌شود؛ این قفل حفاظت پایه محلی است (مستند شورا D2) — نه امنیت مطلق.
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  /* ---------- مودال داده‌گمشده (رفع T-R50-2 — داده قبلی یافت نشد) ---------- */
+  const lostModal = dataLost && !lostAck ? (
+    <div style={{ position: 'fixed', inset: 0, zIndex: 999, display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'rgba(0,0,0,.55)' }}>
+      <div className="glass-strong" style={{ padding: 24, borderRadius: 16, maxWidth: 520 }}>
+        <b style={{ color: 'var(--danger)' }}>داده پیشین یافت نشد</b>
+        <div style={{ marginTop: 10, lineHeight: 2 }}>
+          داده‌های ذخیره‌شده قبلی در این دستگاه قابل بازیابی نیست؛ برنامه اکنون با «داده نمونه» اجرا شده است.
+          اگر پشتیبان دارید، از تنظیمات «بازگردانی از فایل» استفاده کنید. روی داده نمونه عملیات مالی ثبت نکنید.
+        </div>
+        <div className="toolbar" style={{ marginTop: 12 }}>
+          <MetalButton icon="check" variant="gold" onClick={() => setLostAck(true)}>متوجه شدم — ادامه با داده نمونه</MetalButton>
+        </div>
+      </div>
+    </div>
+  ) : null;
 
   const activeModule = single?.module || 'dashboard';
 
@@ -145,6 +260,7 @@ export default function Desktop() {
           {toast.msg}
         </div>
       )}
+      {lostModal}
     </div>
   );
 }

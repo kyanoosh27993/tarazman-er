@@ -3,7 +3,7 @@
  * اجرای کاملاً مستقل و آفلاین: محتوای export ایستا (پوشه out/) از طریق
  * پروتکل داخلی app:// سرو می‌شود تا localStorage و مسیرهای مطلق Next کار کنند.
  */
-const { app, BrowserWindow, protocol, net, shell, Menu, ipcMain, dialog } = require('electron');
+const { app, BrowserWindow, protocol, net, shell, Menu, ipcMain, dialog, safeStorage } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const { pathToFileURL } = require('url');
@@ -50,6 +50,50 @@ function createWindow() {
  * renderer با پل preload امن (window.tarazmanPDF.save) HTML چاپی را می‌فرستد؛
  * اینجا در پنجره مخفی رندر و با printToPDF تبدیل و با دیالوگ ویندوز ذخیره می‌شود.
  */
+/* ============================================================
+   موج ۱ — vault داده مالی (رفع بحرانی T-R11-01 — مسیر دسکتاپ):
+   کل persisted-state برنامه با safeStorage (DPAPI ویندوز) رمزنگاری و
+   در فایل vault-store.txt زیر userData ذخیره می‌شود؛ localStorage دیگر
+   حامل داده مالی نیست. در نبود DPAPI (سایر پلتفرم‌ها) با برچسب صادقانه
+   plaintext ذخیره می‌شود و UI هشدار می‌دهد (هیچ ادعای امنیت بدون DPAPI نمی‌شود).
+   بازیابی قدیمی: اگر vault خالی است، مقدار legacy از localStorage خوانده و مهاجرت می‌شود. */
+const VAULT_FILE = () => path.join(app.getPath('userData'), 'vault-store.txt');
+
+ipcMain.handle('vault:read', async () => {
+  try {
+    const f = VAULT_FILE();
+    if (!fs.existsSync(f)) return { ok: true, data: null, encrypted: false, migrated: false };
+    const raw = fs.readFileSync(f, 'utf8');
+    if (raw.startsWith('enc:v1:')) {
+      const buf = Buffer.from(raw.slice(7), 'base64');
+      const plain = safeStorage.decryptString(buf);
+      return { ok: true, data: plain, encrypted: true, migrated: false };
+    }
+    return { ok: true, data: raw, encrypted: false, migrated: false }; // fallback بدون DPAPI
+  } catch (e) {
+    return { ok: false, error: String(e && e.message || e) };
+  }
+});
+
+ipcMain.handle('vault:write', async (_e, value) => {
+  try {
+    const f = VAULT_FILE();
+    if (!value) { try { fs.unlinkSync(f); } catch {} return { ok: true, encrypted: false }; }
+    let raw;
+    let encrypted = false;
+    if (safeStorage.isEncryptionAvailable()) {
+      raw = 'enc:v1:' + safeStorage.encryptString(String(value)).toString('base64');
+      encrypted = true;
+    } else {
+      raw = String(value); // صادقانه: بدون DPAPI رمزنگاری نمی‌شود
+    }
+    fs.writeFileSync(f, raw, 'utf8');
+    return { ok: true, encrypted };
+  } catch (e) {
+    return { ok: false, error: String(e && e.message || e) };
+  }
+});
+
 ipcMain.handle('pdf:save', async (_e, payload) => {
   let pw = null;
   let tmpFile = null;

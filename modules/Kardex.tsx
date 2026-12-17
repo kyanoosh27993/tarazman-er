@@ -10,6 +10,7 @@
 import React, { useMemo, useState } from 'react';
 import { useStore } from '@/lib/store';
 import { cmpDate, todayJ } from '@/lib/jalali';
+import { weightedAvgCost } from '@/lib/rules';
 import { faNum, faNumOpt } from '@/lib/format';
 import { downloadCsv } from '@/lib/export';
 import { saveTablePdf } from '@/lib/pdf';
@@ -35,7 +36,7 @@ export default function Kardex({ itemId, onClose }: { itemId: string; onClose: (
   const whById = useMemo(() => new Map(data.warehouses.map(w => [w.id, w])), [data.warehouses]);
   const sanadById = useMemo(() => new Map(data.sanads.map(s => [s.id, s])), [data.sanads]);
 
-  const avgCost = item ? (weightedAvgOf(data, itemId, item.buyPrice)) : 0;
+  const avgCost = item ? (weightedAvgCost(data, itemId, item.buyPrice)) : 0;
 
   /* خط زمانی کامل حرکات کالا (برای مانده پس از هر ردیف) */
   const timeline = useMemo<Mov[]>(() => {
@@ -179,15 +180,3 @@ export default function Kardex({ itemId, onClose }: { itemId: string; onClose: (
   );
 }
 
-function weightedAvgOf(data: { invoices: { kind: string; rows: { itemId: string; qty: number; price: number }[] }[]; wareMoves: { itemId: string; kind: string; qty: number; unitPrice: number }[] }, itemId: string, fallback: number): number {
-  let qty = 0, val = 0;
-  for (const inv of data.invoices) {
-    if (inv.kind !== 'buy') continue;
-    for (const r of inv.rows) { if (r.itemId === itemId) { qty += r.qty; val += r.qty * r.price; } }
-  }
-  for (const m of data.wareMoves) {
-    if (m.itemId !== itemId || m.kind !== 'in') continue;
-    qty += m.qty; val += m.qty * m.unitPrice;
-  }
-  return qty > 0 ? Math.round(val / qty) : fallback;
-}
