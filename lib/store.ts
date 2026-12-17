@@ -7,8 +7,9 @@ import {
   Employee, PayrollRun, Proforma, InvCount, MoadianDoc, Reminder,
   FloatGroup, FloatAccount, Verifier, Role, User, CompanyInfo,
   Warehouse, WareMove, CurrencyRate, SmsCfg, GuaranteeDoc, CheckbookDoc, ProductionDoc,
+  ItemGroup, ItemSub, ItemCat,
   uid, newSanadNo, sanadFromDraft, RowDraft, AccMap, DEFAULT_CODES, findAccByCode,
-  newAatf, ensureAatf,
+  newAatf, ensureAatf, itemChain, nextItemCode,
 } from './rules';
 import { todayStr, todayJ, fmtJ } from './jalali';
 
@@ -75,6 +76,10 @@ export type Data = {
   checkbooks: CheckbookDoc[];  // دسته‌چک‌ها و وضعیت برگ‌ها
   /* موج ۹ — بند ۲۲ بخش دوم */
   productions: ProductionDoc[]; // دستورات تولید (حواله مواد + رسید محصول + سند خودکار)
+  /* موج ۲ پلن ۰۲ — کدینگ سه‌سطحی کالا و خدمات */
+  itemGroups: ItemGroup[];      // گروه‌های کالا و خدمات (مثل حساب کل)
+  itemSubs: ItemSub[];          // زیرگروه‌ها (مثل کل)
+  itemCats: ItemCat[];          // دسته‌ها با سرفصل‌های مالی (مثل معین)
   counters: { sanad: number; sell: number; buy: number; treasury: number; petty: number; proforma: number; invCount: number; moadian: number; sms: number; ware: number; guar: number; checkbook: number; production: number };
 };
 
@@ -190,19 +195,41 @@ export function seedData(): Data {
   const d1 = fmtJ(jy, jm, Math.max(1, jd - 4));
   const d2 = fmtJ(jy, jm, Math.max(1, jd - 2));
   const today = fmtJ(jy, jm, jd);
-  const k101 = uid(), k102 = uid(), k103 = uid();
-  const items: Item[] = [
-    { id: k101, code: 'K-101', title: 'روغن موتور ۴ لیتری', unit: 'عدد', buyPrice: 1_800_000, sellPrice: 2_100_000, vatable: true, barcode: '6260000101001', unit2: 'کارتن', unit2Coef: 12, vatRate: 10 },
-    { id: k102, code: 'K-102', title: 'فیلتر هوا', unit: 'عدد', buyPrice: 350_000, sellPrice: 450_000, vatable: true, barcode: '6260000102008', vatRate: 10 },
-    { id: k103, code: 'K-103', title: 'خدمات سرویس دوره‌ای', unit: 'خدمت', buyPrice: 0, sellPrice: 3_500_000, vatable: false, vatRate: 0 },
-    /* محصول تولیدی نمونه با ریسیپی (موج ۹ — بند ۲۲ بخش دوم) */
-    {
-      id: uid(), code: 'K-104', title: 'بسته سرویس کامل روغن و فیلتر', unit: 'بسته', buyPrice: 0, sellPrice: 3_200_000,
-      vatable: true, vatRate: 10, barcode: '6260000104015',
-      recipe: [{ itemId: k101, qty: 1, wastePct: 10 }, { itemId: k102, qty: 2, wastePct: 0 }],
-      overheadPct: 15, targetMargin: 25, leadDays: 7, safetyQty: 5,
-    },
+  /* موج ۲ پلن ۰۲ — کدینگ سه‌سطحی کالا و خدمات: گروه‌ها طبق بند ۳ (۰۱ خدمات، ۰۲ کالای غیرغذایی، ۰۳ کالای غذایی) */
+  const g1 = uid(), g2 = uid(), g3 = uid();
+  const itemGroups: ItemGroup[] = [
+    { id: g1, code: '01', title: 'خدمات', active: true },
+    { id: g2, code: '02', title: 'کالای غیرغذایی', active: true },
+    { id: g3, code: '03', title: 'کالای غذایی', active: true },
   ];
+  const s11 = uid(), s21 = uid();
+  const itemSubs: ItemSub[] = [
+    { id: s11, code: '01', title: 'خدمات عمومی', groupId: g1, active: true },
+    { id: s21, code: '01', title: 'قطعات و لوازم', groupId: g2, active: true },
+  ];
+  const c11 = uid(), c21 = uid();
+  const itemCats: ItemCat[] = [
+    { id: c11, code: '01', title: 'خدمات تعمیر و نگهداری', subId: s11, active: true },
+    { id: c21, code: '01', title: 'قطعات خودرو', subId: s21, active: true },
+  ];
+  /* کد ساختاری کالا (GGSSCC-NNN) توسط برنامه و به‌ترتیب تفضیلی هر دسته ساخته می‌شود (بند ۶) */
+  const items: Item[] = [];
+  const mkItem = (catId: string, base: Omit<Item, 'id' | 'code' | 'catId' | 'active'>) => {
+    const code = nextItemCode({ items, itemGroups, itemSubs, itemCats }, catId);
+    const it: Item = { id: uid(), code, catId, active: true, ...base };
+    items.push(it);
+    return it.id;
+  };
+  const k101 = mkItem(c21, { title: 'روغن موتور ۴ لیتری', unit: 'عدد', buyPrice: 1_800_000, sellPrice: 2_100_000, vatable: true, barcode: '6260000101001', unit2: 'کارتن', unit2Coef: 12, vatRate: 10 });
+  const k102 = mkItem(c21, { title: 'فیلتر هوا', unit: 'عدد', buyPrice: 350_000, sellPrice: 450_000, vatable: true, barcode: '6260000102008', vatRate: 10 });
+  mkItem(c11, { title: 'خدمات سرویس دوره‌ای', unit: 'خدمت', buyPrice: 0, sellPrice: 3_500_000, vatable: false, vatRate: 0 });
+  /* محصول تولیدی نمونه با ریسیپی (موج ۹ — بند ۲۲ بخش دوم) */
+  mkItem(c21, {
+    title: 'بسته سرویس کامل روغن و فیلتر', unit: 'بسته', buyPrice: 0, sellPrice: 3_200_000,
+    vatable: true, vatRate: 10, barcode: '6260000104015',
+    recipe: [{ itemId: k101, qty: 1, wastePct: 10 }, { itemId: k102, qty: 2, wastePct: 0 }],
+    overheadPct: 15, targetMargin: 25, leadDays: 7, safetyQty: 5,
+  });
   const partners: Partner[] = [
     { id: uid(), code: 'P-01', title: 'شرکت پخش البرز', type: 'supplier', phone: '02133445566', nationalId: '10101234567' },
     { id: uid(), code: 'P-02', title: 'تعمیرگاه مرکزی رضایی', type: 'customer', phone: '09121112233', nationalId: '14009876543' },
@@ -265,6 +292,7 @@ export function seedData(): Data {
     smsLog: [], wooCfg: { url: '', key: '', secret: '', enabled: false, lastSync: '' },
     floatGroups, floats, verifiers, roles, users, company,
     warehouses, wareMoves: [], currencies, smsCfg: { provider: 'sim', apiKey: '', sender: '', origin: '' },
+    itemGroups, itemSubs, itemCats,
     guarantees: [], checkbooks: [], productions: [],
     counters: { sanad: 2, sell: 1, buy: 1, treasury: 1, petty: 1, proforma: 1, invCount: 1, moadian: 1, sms: 1, ware: 1, guar: 1, checkbook: 1, production: 1 } };
 }
@@ -282,6 +310,7 @@ const emptyData: Data = { accounts: [], sanads: [], treasuries: [], items: [], p
   company: { title: '', nationalId: '', economicCode: '', address: '', phone: '', moadianSellerId: '' },
   warehouses: [], wareMoves: [], currencies: [], smsCfg: { provider: 'sim', apiKey: '', sender: '', origin: '' },
   guarantees: [], checkbooks: [], productions: [],
+  itemGroups: [], itemSubs: [], itemCats: [],
   counters: { sanad: 1, sell: 1, buy: 1, treasury: 1, petty: 1, proforma: 1, invCount: 1, moadian: 1, sms: 1, ware: 1, guar: 1, checkbook: 1, production: 1 } };
 
 /** پرکردن فیلدهای جدید داده برای نسخه‌های ذخیره‌شده قبلی */
@@ -305,10 +334,30 @@ function fillMissing(d: Partial<Data> | undefined): Data {
     guarantees: d.guarantees || [],       // بند ۱۸ (موج ۵)
     checkbooks: d.checkbooks || [],       // بند ۱۹ (موج ۵)
     productions: d.productions || [],     // بند ۲۲ (موج ۹)
+    itemGroups: d.itemGroups || [],       // موج ۲ پلن ۰۲ — کدینگ سه‌سطحی کالا
+    itemSubs: d.itemSubs || [],
+    itemCats: d.itemCats || [],
   } as Data;
   out.accounts = ensureDefaultAccounts(out.accounts);
   out.sanads = ensureAatf(out.sanads || []); // مهاجرت شماره عطف (موج ۲ — بند ۴)
   out.counters = { ...out.counters, production: out.counters?.production || 1 }; // مهاجرت شمارنده تولید (موج ۹)
+  /* موج ۲ پلن ۰۲ — مهاجرت کدینگ سه‌سطحی کالا و خدمات:
+     اگر ساختار گروه/زیرگروه/دسته خالی است، سه‌گانه پیش‌فرض «۰۱ کالای عمومی» ساخته می‌شود
+     و کالاهای بدون دسته به آن مهاجرت می‌کنند: کد قبلی در legacyCode و کد ساختاری جدید GGSSCC-NNN */
+  if (!out.itemGroups.length) {
+    out.itemGroups = [{ id: 'ig-def', code: '01', title: 'کالای عمومی', active: true }];
+    out.itemSubs = [{ id: 'is-def', code: '01', title: 'عمومی', groupId: 'ig-def', active: true }];
+    out.itemCats = [{ id: 'ic-def', code: '01', title: 'کالای عمومی', subId: 'is-def', active: true }];
+  }
+  const defCat = out.itemCats[0];
+  /* رشد تدریجی شماره تفضیلی: هر کالا با دیدن کالاهای مهاجرت‌شده قبلی کد می‌گیرد تا کد تکراری ساخته نشود */
+  const migratedItems: Item[] = [];
+  for (const it of (out.items || [])) {
+    if (it.catId && out.itemCats.some(c => c.id === it.catId)) { migratedItems.push(it); continue; }
+    const code = nextItemCode({ ...out, items: migratedItems }, defCat.id);
+    migratedItems.push({ ...it, legacyCode: it.code, code, catId: defCat.id });
+  }
+  out.items = migratedItems;
   /* ارجاع مستقیم به رکورد مبدأ برای اسناد خودکار تنخواه موجود (موج ۶ — بند ۲۰):
      اسناد خودکارِ رکوردهای تنخواه، sourceRef می‌گیرند تا از پنجره سند باز شوند */
   const pettyBySanad = new Map<string, PettyDoc>((out.petty || []).filter(p => p.sanadId).map(p => [p.sanadId!, p]));

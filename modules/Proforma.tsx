@@ -7,7 +7,7 @@
 import React, { useMemo, useState } from 'react';
 import { useStore, accMap, addSanadAuto, currentPerms } from '@/lib/store';
 import type { Proforma as ProformaDoc, ProformaStatus, InvoiceRow } from '@/lib/rules';
-import { uid, invoiceTotals, rowCalc, proformaExpired, sanadRowsInvoiceSell, sanadRowsInvoiceBuy, hasPerm } from '@/lib/rules';
+import { uid, invoiceTotals, rowCalc, proformaExpired, sanadRowsInvoiceSell, sanadRowsInvoiceBuy, hasPerm, activeItems, catAccResolver } from '@/lib/rules';
 import { faNum } from '@/lib/format';
 import { todayStr, parseJ, gToJ, jToG, fmtJDate } from '@/lib/jalali';
 import { MetalButton, Panel, Field, TextInput, NumberInput, DateInput, Select, Badge, Modal } from '@/components/ui';
@@ -83,7 +83,7 @@ export default function Proforma({ params }: { params?: any }) {
     const k = p.kind;
     const no = k === 'sell' ? data.counters.sell : data.counters.buy;
     const inv = { id: uid(), no, date: todayStr(), kind: k, partnerId: p.partnerId, rows: p.rows, desc: p.desc || `تبدیل از پیش‌فاکتور ${p.no}` };
-    const drafts = k === 'sell' ? sanadRowsInvoiceSell(inv, am) : sanadRowsInvoiceBuy(inv, am);
+    const drafts = k === 'sell' ? sanadRowsInvoiceSell(inv, am, { accOf: catAccResolver(data) }) : sanadRowsInvoiceBuy(inv, am, { accOf: catAccResolver(data) });
     if (drafts.some(d => !d.accountId)) { showToast('حساب‌های پیش‌فرض در کدینگ یافت نشد', 'bad'); return; }
     const auto = addSanadAuto(data, drafts, inv.date, `${INV_LABEL[k]} شماره ${no} — ${partnerById.get(inv.partnerId)?.title || ''}`, `${INV_LABEL[k]} ${no}`,
       { locked: settings.lockSanads, createdBy: me.userId || undefined });
@@ -146,7 +146,7 @@ export default function Proforma({ params }: { params?: any }) {
                       <Select value={r.itemId} onChange={v => {
                         const item = itemById.get(v);
                         upd(r.id, { itemId: v, price: kind === 'sell' ? (item?.sellPrice || 0) : (item?.buyPrice || 0), vatable: item ? item.vatable : true, vatRate: item?.vatable ? vatDefault : 0 });
-                      }} options={data.items.map(i => ({ value: i.id, label: `${i.code} — ${i.title}` }))} />
+                      }} options={activeItems(data).map(i => ({ value: i.id, label: `${i.code} — ${i.title}` }))} />
                     </td>
                     <td><NumberInput value={r.qty} onChange={v => upd(r.id, { qty: v })} /></td>
                     <td><NumberInput value={r.price} onChange={v => upd(r.id, { price: v })} /></td>

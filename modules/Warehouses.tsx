@@ -6,7 +6,7 @@
 
 import React, { useMemo, useState } from 'react';
 import { useStore, accMap, addSanadAuto, currentPerms } from '@/lib/store';
-import { Warehouse, WareMove, WareMoveKind, uid, bookStock, warehouseStock, weightedAvgCost, hasPerm } from '@/lib/rules';
+import { Warehouse, WareMove, WareMoveKind, uid, bookStock, warehouseStock, weightedAvgCost, hasPerm, activeItems } from '@/lib/rules';
 import { sanadRowsWareMove } from '@/lib/rules';
 import { faNum, faNumOpt } from '@/lib/format';
 import { todayStr } from '@/lib/jalali';
@@ -217,7 +217,7 @@ export default function Warehouses() {
               <Select value={mvForm.itemId} onChange={v => {
                 const it = itemById.get(v);
                 setMvForm({ ...mvForm, itemId: v, unitPrice: mvForm.kind === 'in' ? (it?.buyPrice || 0) : weightedAvgCost(data, v, it?.buyPrice || 0) });
-              }} options={data.items.map(i => ({ value: i.id, label: `${i.code} — ${i.title}` }))} />
+              }} options={activeItems(data).map(i => ({ value: i.id, label: `${i.code} — ${i.title}` }))} />
             </Field>
             <Field label="مقدار"><NumberInput value={mvForm.qty} onChange={v => setMvForm({ ...mvForm, qty: v })} /></Field>
             <Field label={mvForm.kind === 'in' ? 'بهای واحد خرید' : 'بهای واحد (میانگین موزون)'}>

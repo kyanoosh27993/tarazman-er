@@ -10,7 +10,7 @@
 
 import React, { useEffect, useMemo, useState } from 'react';
 import { useStore, accMap, addSanadAuto, currentPerms } from '@/lib/store';
-import {
+import { itemActive, 
   ProductionDoc, uid, bookStock, weightedAvgCost, hasPerm,
   recipeCost, avgDailyUsage, reorderPoint, suggestedPrice, sanadRowsProduction,
   rowCalc,
@@ -157,7 +157,7 @@ export default function Production({ params }: { params?: any }) {
                 <SearchableSelect value={form.productItemId} onChange={v => {
                   const it = itemById.get(v);
                   setForm({ ...form, productItemId: v, overheadPct: it?.overheadPct ?? 0 });
-                }} options={data.items.filter(i => hasRecipe(i)).map(i => ({ value: i.id, label: `${i.code} — ${i.title}`, keywords: [i.code, i.title] }))} placeholder="جستجوی محصول…" />
+                }} options={data.items.filter(i => hasRecipe(i) && itemActive(data, i)).map(i => ({ value: i.id, label: `${i.code} — ${i.title}`, keywords: [i.code, i.title] }))} placeholder="جستجوی محصول…" />
               </Field>
               <Field label="مقدار تولید"><NumberInput value={form.qty} onChange={v => setForm({ ...form, qty: v })} /></Field>
               <Field label="سربار واقعی (٪ از بهای مواد)"><NumberInput value={form.overheadPct} onChange={v => setForm({ ...form, overheadPct: v })} /></Field>

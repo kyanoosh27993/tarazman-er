@@ -2,7 +2,7 @@
 
 import React, { useMemo, useState } from 'react';
 import { useStore, accMap, addSanadAuto, currentPerms } from '@/lib/store';
-import { Invoice, InvoiceRow, uid, invoiceTotals, rowCalc, sanadRowsInvoiceSell, sanadRowsInvoiceBuy, sanadRowsCogs, hasPerm, weightedAvgCost, itemVatRate, unit2ToBase } from '@/lib/rules';
+import { Invoice, InvoiceRow, uid, invoiceTotals, rowCalc, sanadRowsInvoiceSell, sanadRowsInvoiceBuy, sanadRowsCogs, hasPerm, weightedAvgCost, itemVatRate, unit2ToBase, activeItems, catAccResolver } from '@/lib/rules';
 import { faNum, faNumOpt } from '@/lib/format';
 import { todayStr, parseJ, toEnDigits } from '@/lib/jalali';
 import { MetalButton, Panel, Field, TextInput, NumberInput, DateInput, Select, Badge, Modal } from '@/components/ui';
@@ -36,14 +36,15 @@ export default function Invoices({ params }: { params?: any }) {
     setForm(f => ({ ...f, rows: [...f.rows, { id: uid(), itemId: '', qty: 1, price: 0, discount: 0, vatRate: 0, vatable: false }] }));
   };
 
-  /* اسکن/تایپ بارکد یا کد کالا → ساخت ردیف با نرخ VAT از کالا (موج ۷ — بند ۲۲) */
+  /* اسکن/تایپ بارکد یا کد کالا → ساخت ردیف با نرخ VAT از کالا (موج ۷ — بند ۲۲) — فقط کالاهای فعال (بند ۶ پلن ۰۲) */
   const scanAdd = () => {
     const q = toEnDigits(barcodeInput).trim().toLowerCase();
     if (!q) return;
-    const item = data.items.find(i => (i.barcode || '').toLowerCase() === q)
-      || data.items.find(i => i.code.toLowerCase() === q)
-      || data.items.find(i => i.title.toLowerCase().includes(q));
-    if (!item) { showToast('کالایی با این بارکد/کد/عنوان یافت نشد', 'bad'); return; }
+    const pool = activeItems(data);
+    const item = pool.find(i => (i.barcode || '').toLowerCase() === q)
+      || pool.find(i => i.code.toLowerCase() === q)
+      || pool.find(i => i.title.toLowerCase().includes(q));
+    if (!item) { showToast('کالایی با این بارکد/کد/عنوان یافت نشد (فقط کالاهای فعال)', 'bad'); return; }
     setForm(f => ({ ...f, rows: [...f.rows, {
       id: uid(), itemId: item.id, qty: 1,
       price: kind === 'sell' ? (item.sellPrice || 0) : (item.buyPrice || 0),
@@ -76,7 +77,9 @@ export default function Invoices({ params }: { params?: any }) {
     if (!valid.length) { showToast('حداقل یک ردیف کالا با مقدار و مبلغ لازم است', 'bad'); return; }
     const no = kind === 'sell' ? data.counters.sell : data.counters.buy;
     const inv: Invoice = { id: uid(), no, date: form.date, kind, partnerId: form.partnerId, rows: valid, desc: form.desc, createdBy: me.userId || undefined };
-    let drafts = kind === 'sell' ? sanadRowsInvoiceSell(inv, am) : sanadRowsInvoiceBuy(inv, am);
+    /* سرفصل درست از دسته کالا (بند ۵ پلن ۰۲) */
+    const catCtx = { accOf: catAccResolver(data) };
+    let drafts = kind === 'sell' ? sanadRowsInvoiceSell(inv, am, catCtx) : sanadRowsInvoiceBuy(inv, am, catCtx);
     /* فاز ۳-۷: حسابداری معکوس فاکتور فروش — سیستم انبار دائمی:
        بدهکار بهای تمام‌شده فروش‌رفته / بستانکار موجودی کالا (بهای خرید) */
     let cogsNote = '';
@@ -185,7 +188,7 @@ export default function Invoices({ params }: { params?: any }) {
                           vatable: itemVatRate(it) > 0,
                           vatRate: itemVatRate(it),
                         });
-                      }} options={data.items.map(x => ({ value: x.id, label: `${x.code} — ${x.title}` }))} />
+                      }} options={activeItems(data).map(x => ({ value: x.id, label: `${x.code} — ${x.title}` }))} />
                       {item?.unit2 && <div className="muted" style={{ fontSize: 11, marginTop: 3 }}>واحد دوم: {item.unit2} = {faNum(item.unit2Coef || 0)} {item.unit}</div>}
                     </td>
                     <td><NumberInput value={r.qty} onChange={v => updateRow(r.id, { qty: v })} /></td>

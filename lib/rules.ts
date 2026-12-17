@@ -123,6 +123,27 @@ export type Item = {
   leadDays?: number;
   /** موجودی احتیاطی — جزء ثابت نقطه سفارش */
   safetyQty?: number;
+  /* ---- موج ۲ پلن ۰۲ — کدینگ سه‌سطحی کالا و خدمات (بندهای ۲–۵) ---- */
+  /** گروه ← زیرگروه ← دسته (ساختار مثل کدینگ حسابداری) */
+  groupId?: string;
+  subId?: string;
+  catId?: string;
+  /** حذف‌ناپذیری — فقط غیرفعال‌سازی (بند ۶) */
+  active?: boolean;
+  /** کد قبلی پیش از مهاجرت به کد ساختاری */
+  legacyCode?: string;
+};
+
+/* ---- موج ۲ پلن ۰۲ — کدینگ سه‌سطحی کالا و خدمات ----
+   گروه کالا و خدمات (مثل حساب کل) ← زیرگروه (مثل کل) ← دسته (مثل معین) ← کالا (مثل تفضیلی)
+   هیچ سطحی حذف نمی‌شود؛ فقط غیرفعال‌سازی آبشاری و فعال‌سازی آبشاری (بندهای ۴ و ۵)
+   سرفصل‌های مالی هر دسته (خرید/موجودی/فروش) منبع اسناد اتوماتیک است (بند ۵) */
+export type ItemGroup = { id: string; code: string; title: string; active: boolean; /** لینک گروه به انبار مربوطه (بند ۳) */ warehouseId?: string };
+export type ItemSub = { id: string; code: string; title: string; groupId: string; active: boolean };
+export type ItemCat = {
+  id: string; code: string; title: string; subId: string; active: boolean;
+  /** سرفصل‌های مالی عملیات این دسته — اسناد اتوماتیک از اینجا خوانده می‌شود (بند ۵) */
+  purchAccId?: string; invAccId?: string; salesAccId?: string;
 };
 
 /** بهای تمام‌شده یک واحد محصول از روی ریسیپی (موج ۹ — بند ۲۲):
@@ -656,24 +677,113 @@ export function sanadFromDraft(no: number, date: string, desc: string, drafts: R
 }
 
 /** سند فاکتور فروش: بدهکار دریافتنی (کل) / بستانکار فروش (خالص) + مالیات فروش */
-export function sanadRowsInvoiceSell(inv: Invoice, acc: AccMap): RowDraft[] {
+export function sanadRowsInvoiceSell(inv: Invoice, acc: AccMap, ctx?: CatAccCtx): RowDraft[] {
   const t = invoiceTotals(inv);
-  const p = inv.rows.length ? inv : inv;
-  return [
+  /* سرفصل درست فروش از دسته کالا (بند ۵ پلن ۰۲) — تجمیع خالص هر ردیف در حساب فروش دسته خودش */
+  const netBy = new Map<string, number>();
+  for (const r of inv.rows) {
+    const h = ctx?.accOf?.(r.itemId);
+    const key = h?.salesAccId || acc.sales;
+    netBy.set(key, (netBy.get(key) || 0) + (r.qty * r.price - r.discount));
+  }
+  const rows: RowDraft[] = [
     { accountId: acc.ar, desc: `فاکتور فروش شماره ${inv.no}`, bed: t.total },
-    { accountId: acc.sales, desc: `فروش فاکتور شماره ${inv.no}`, bes: t.net },
+    ...[...netBy.entries()].map(([accountId, sum]) => ({ accountId, desc: `فروش فاکتور شماره ${inv.no}`, bes: sum })),
     ...(t.vat ? [{ accountId: acc.vatOut, desc: `مالیات ارزش افزوده فروش فاکتور ${inv.no}`, bes: t.vat }] : []),
-  ].map(r => ({ ...r, desc: r.desc || '' })) as RowDraft[];
+  ] as RowDraft[];
+  return rows;
+}
+
+/* ---- موج ۲ پلن ۰۲ — زمینه سرفصل دسته کالا برای اسناد اتوماتیک ---- */
+export type CatAccCtx = { accOf?: (itemId: string) => { purchAccId?: string; invAccId?: string; salesAccId?: string } | undefined };
+
+/** ساخت resolver سرفصل هر کالا از روی دسته آن — منبع یگانه اسناد اتوماتیک (بند ۵ پلن ۰۲) */
+export function catAccResolver(data: { items: Item[]; itemCats?: ItemCat[] }): CatAccCtx['accOf'] {
+  const catById = new Map((data.itemCats || []).map(c => [c.id, c]));
+  return (itemId: string) => {
+    const it = data.items.find(i => i.id === itemId);
+    if (!it?.catId) return undefined;
+    const cat = catById.get(it.catId);
+    if (!cat) return undefined;
+    return { purchAccId: cat.purchAccId, invAccId: cat.invAccId, salesAccId: cat.salesAccId };
+  };
+}
+
+/* ---- کدهای خودکار کدینگ سه‌سطحی کالا (بندهای ۳ و ۶) ---- */
+/** کد گروه: کوچک‌ترین عدد دو رقمی آزاد از ۰۱ */
+export function nextGroupCode(groups: ItemGroup[]): string {
+  const used = new Set(groups.map(g => g.code));
+  for (let i = 1; i <= 99; i++) {
+    const c = String(i).padStart(2, '0');
+    if (!used.has(c)) return c;
+  }
+  return String(groups.length + 1).padStart(3, '0');
+}
+/** کد زیرگروه: دو رقمی درون گروه */
+export function nextSubCode(subs: ItemSub[], groupId: string): string {
+  const used = new Set(subs.filter(s => s.groupId === groupId).map(s => s.code));
+  for (let i = 1; i <= 99; i++) {
+    const c = String(i).padStart(2, '0');
+    if (!used.has(c)) return c;
+  }
+  return String(subs.length + 1).padStart(3, '0');
+}
+/** کد دسته: دو رقمی درون زیرگروه */
+export function nextCatCode(cats: ItemCat[], subId: string): string {
+  const used = new Set(cats.filter(c => c.subId === subId).map(c => c.code));
+  for (let i = 1; i <= 99; i++) {
+    const c = String(i).padStart(2, '0');
+    if (!used.has(c)) return c;
+  }
+  return String(cats.length + 1).padStart(3, '0');
+}
+/** کد کالا = GGSSCC-NNN بر اساس گروه/زیرگروه/دسته و شماره تفضیلی (بند ۶) */
+export function nextItemCode(data: { items: Item[]; itemGroups?: ItemGroup[]; itemSubs?: ItemSub[]; itemCats?: ItemCat[] }, catId: string): string {
+  const cat = (data.itemCats || []).find(c => c.id === catId);
+  const sub = cat ? (data.itemSubs || []).find(s => s.id === cat.subId) : undefined;
+  const group = sub ? (data.itemGroups || []).find(g => g.id === sub.groupId) : undefined;
+  const gg = group?.code || '00', ss = sub?.code || '00', cc = cat?.code || '00';
+  const prefix = `${gg}${ss}${cc}`;
+  const used = new Set(data.items.filter(i => (i.code || '').startsWith(prefix)).map(i => i.code));
+  for (let i = 1; i <= 999; i++) {
+    const code = `${prefix}-${String(i).padStart(3, '0')}`;
+    if (!used.has(code)) return code;
+  }
+  return `${prefix}-${String(data.items.length + 1).padStart(4, '0')}`;
+}
+/** زنجیره ساختاری کالا */
+export function itemChain(data: { itemGroups?: ItemGroup[]; itemSubs?: ItemSub[]; itemCats?: ItemCat[] }, item: Item): { group?: ItemGroup; sub?: ItemSub; cat?: ItemCat } {
+  const cat = item.catId ? (data.itemCats || []).find(c => c.id === item.catId) : undefined;
+  const sub = cat ? (data.itemSubs || []).find(s => s.id === cat.subId) : undefined;
+  const group = sub ? (data.itemGroups || []).find(g => g.id === sub.groupId) : undefined;
+  return { group, sub, cat };
+}
+/** فعال بودن کامل کالا: خودش + کل زنجیره بالادست (غیرفعال‌سازی آبشاری — بندهای ۴/۵) */
+export function itemActive(data: { itemGroups?: ItemGroup[]; itemSubs?: ItemSub[]; itemCats?: ItemCat[] }, item: Item): boolean {
+  if (item.active === false) return false;
+  const { group, sub, cat } = itemChain(data, item);
+  if (cat?.active === false || sub?.active === false || group?.active === false) return false;
+  return true;
+}
+/** فقط کالاهای فعال — برای همه انتخاب‌کننده‌های ماژول‌های دیگر */
+export function activeItems(data: { items: Item[]; itemGroups?: ItemGroup[]; itemSubs?: ItemSub[]; itemCats?: ItemCat[] }): Item[] {
+  return data.items.filter(i => itemActive(data, i));
 }
 
 /** سند فاکتور خرید: بدهکار خرید (خالص) + مالیات خرید / بستانکار پرداختنی (کل) */
-export function sanadRowsInvoiceBuy(inv: Invoice, acc: AccMap): RowDraft[] {
+export function sanadRowsInvoiceBuy(inv: Invoice, acc: AccMap, ctx?: CatAccCtx): RowDraft[] {
   const t = invoiceTotals(inv);
-  return [
-    { accountId: acc.purchases, desc: `خرید فاکتور شماره ${inv.no}`, bed: t.net },
-    ...(t.vat ? [{ accountId: acc.vatIn, desc: `مالیات ارزش افزوده خرید فاکتور ${inv.no}`, bed: t.vat }] : []),
-    { accountId: acc.ap, desc: `فاکتور خرید شماره ${inv.no}`, bes: t.total },
-  ];
+  /* سرفصل درست هر ردیف از دسته کالای آن ردیف (بند ۵ پلن ۰۲) — بدون دسته، حساب خرید پیش‌فرض کدینگ */
+  const netBy = new Map<string, number>();
+  for (const r of inv.rows) {
+    const h = ctx?.accOf?.(r.itemId);
+    const key = h?.purchAccId || acc.purchases;
+    netBy.set(key, (netBy.get(key) || 0) + (r.qty * r.price - r.discount));
+  }
+  const rows: RowDraft[] = [...netBy.entries()].map(([accountId, sum]) => ({ accountId, desc: `خرید فاکتور شماره ${inv.no}`, bed: sum }));
+  if (t.vat) rows.push({ accountId: acc.vatIn, desc: `مالیات ارزش افزوده خرید فاکتور ${inv.no}`, bed: t.vat });
+  rows.push({ accountId: acc.ap, desc: `فاکتور خرید شماره ${inv.no}`, bes: t.total });
+  return rows;
 }
 
 /** سند دریافت/پرداخت خزانه‌داری */
