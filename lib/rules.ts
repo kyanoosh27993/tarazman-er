@@ -1,5 +1,5 @@
-import { todayStr, todayJ, parseJ, fmtJ, fmtJDate, gToJ, jToG, monthLength, MONTHS, JDate, cmpDate } from './jalali';
-import { faNum } from './format';
+import { todayStr, todayJ, parseJ, fmtJ, fmtJDate, gToJ, jToG, monthLength, MONTHS, JDate, cmpDate, toEnDigits, toFaDigits } from './jalali';
+import { faNum, faNumOpt } from './format';
 
 /* ============================================================
    قوانین مالی و مالیاتی ۱۴۰۵ — با استناد رسمی (موج ۱ — DEC-12/13، رفع T-R28-1 و T-R33-1)
@@ -1245,6 +1245,12 @@ export type Employee = {
   shiftType: 'none' | 'me' | 'mn' | 'three'; // بدون نوبت‌کاری / صبح‌عصر / صبح‌شب / سه‌نوبت
   accountNo: string;
   active: boolean;
+  /* موج ۵ (DEC-33 — رفع T-R35-001/002): لایه HR — پرونده پرسنلی و چرخه استخدام/قرارداد */
+  hireDate?: string;       // تاریخ استخدام
+  insuranceNo?: string;    // شماره بیمه تأمین اجتماعی
+  contractNo?: string;     // شماره قرارداد
+  contractEnd?: string;    // پایان قرارداد
+  terminatedAt?: string;   // تاریخ خروج (تسویه)
 };
 
 export type PayrollLineInput = {
@@ -1495,7 +1501,7 @@ export function vatDeadline(jy: number, jm: number): { label: string; date: stri
 
 /** لیست یادآوری خودکار از داده‌های فعلی */
 export function autoReminders(data: {
-  checks: CheckDoc[]; proformas: Proforma[]; payrolls: PayrollRun[];
+  checks: CheckDoc[]; proformas: Proforma[]; payrolls: PayrollRun[]; moadian?: MoadianDoc[];
 }, t: JDate): Reminder[] {
   const out: Reminder[] = [];
   const today = fmtJ(t.jy, t.jm, t.jd);
@@ -1530,7 +1536,30 @@ export function autoReminders(data: {
   out.push({ id: 'vat-' + t.jy + '-' + t.jm, title: label, date, note: 'ارسال اظهارنامه و پرداخت مالیات ارزش افزوده از طریق سامانه efarakesh', source: 'auto', done: false, refModule: 'reports' });
   out.push({ id: 'sal-' + t.jy + '-' + t.jm, title: 'مهلت پرداخت مالیات حقوق ماه قبل', date: fmtJ(t.jy, t.jm, monthLength(t.jy, t.jm)), note: 'مالیات حقوق تا پایان ماه بعد (ماده ۸۶ ق.م.م)', source: 'auto', done: false, refModule: 'payroll' });
   out.push({ id: 'ins-' + t.jy + '-' + t.jm, title: 'مهلت ارسال لیست بیمه و پرداخت حق بیمه ماه قبل', date: fmtJ(t.jy, t.jm, monthLength(t.jy, t.jm)), note: 'سامانه Tamin.ir — تا پایان ماه بعد', source: 'auto', done: false, refModule: 'payroll' });
-  if (t.jm === 4) out.push({ id: 'dz-' + t.jy, title: 'مهلت ارسال اظهارنامه مالیاتی عملکرد سال ' + faNum(t.jy - 1), date: fmtJ(t.jy, 4, 31), note: 'طبق ماده ۱۱۰ ق.م.م — سه ماه پس از پایان سال مالی', source: 'auto', done: false, refModule: 'reports' });
+  /* موج ۵ (رفع T-R27-1/T-R31-1): یادآور اظهارنامه عملکرد «همیشه» هست — نه فقط تیر؛
+     تا پایان تیر سال جاری برای سال قبل، و پس از آن با برچسب جریمه برای سال بعد */
+  {
+    const opY = (t.jm <= 4) ? t.jy - 1 : t.jy;
+    const dl = fmtJ(t.jy, 4, 31);
+    const late = t.jm > 4 || (t.jm === 4 && t.jd > 31);
+    out.push({
+      id: 'dz-' + opY, date: dl,
+      title: (late ? 'جریمه ۳۰/۴۰٪ در جریان — اظهارنامه عملکرد سال ' : 'مهلت اظهارنامه عملکرد سال ') + faNum(opY),
+      note: 'طبق ماده ۱۱۰ ق.م.م — سه ماه پس از پایان سال مالی؛ جریمه عدم تسلیم طبق ماده ۱۹۲ (۴۰٪ حقوقی / ۳۰٪ حقیقی — غیرقابل بخشودگی)',
+      source: 'auto', done: false, refModule: 'tax',
+    });
+  }
+  /* موج ۵ (رفع T-R31-2): پیگیری کارپوشه مودیان — صورتحساب ارسال‌شده بدون واکنش خریدار */
+  for (const d of (data.moadian || [])) {
+    if (d.status === 'sent' || d.status === 'pending') {
+      out.push({
+        id: 'mdn-' + d.id, date: todayStr(),
+        title: 'کارپوشه مودیان: صورتحساب شماره ' + faNum(d.no) + ' منتظر واکنش/تأیید خریدار',
+        note: 'مهلت واکنش خریدار ۳۰ روز است (سامانه مودیان) — وضعیت را در ماژول مودیان پیگیری کنید',
+        source: 'auto', done: false, refModule: 'moadian',
+      });
+    }
+  }
   return out.sort((a, b) => a.date.localeCompare(b.date));
 }
 
@@ -2469,4 +2498,134 @@ export function movesForInvoiceRows(
     });
   }
   return { moves, nextNo: no };
+}
+
+/* ============================================================
+   موج ۵ (v6.5.0) — DEC-22: گزارش‌های مالیاتی + DEC-33: لایه HR
+   نرخ‌های جرایم با جست‌وجوی منابع رسمی راستی‌آزمایی شد (گزارش موج ۵ بند ۸) —
+   محاسبات «هشداری» است؛ قطعیت نهایی با سازمان امور مالیاتی است.
+   ============================================================ */
+
+/** انواع جریمه مالیاتی با استناد قانونی — رفع بحرانی T-R30-1/T-R31-3 */
+export type TaxPenaltyKind = 'file-legal' | 'file-real' | 'vat-file' | 'late-pay';
+
+export const TAX_PENALTY_LABEL: Record<TaxPenaltyKind, string> = {
+  'file-legal': 'عدم تسلیم اظهارنامه — اشخاص حقوقی (ماده ۱۹۲ ق.م.م — ۴۰٪ غیرقابل بخشودگی)',
+  'file-real': 'عدم تسلیم اظهارنامه — مشاغل حقیقی بند ج ماده ۹۵ (ماده ۱۹۲ — ۳۰٪ غیرقابل بخشودگی)',
+  'vat-file': 'عدم تسلیم اظهارنامه ارزش افزوده (قانون تازه ماده ۱۹ — ۱۰٪ + ۱٪ در ماه، حداکثر ۱۵ ماه)',
+  'late-pay': 'دیرکرد پرداخت مالیات (ماده ۱۵۷ ق.م.م — ۲.۵٪ در ماه)',
+};
+
+/** محاسبه هشداری جریمه مالیاتی — monthsLate: ماه‌های تأخیر از مهلت قانونی */
+export function taxPenalty(kind: TaxPenaltyKind, taxAmount: number, monthsLate: number): number {
+  if (taxAmount <= 0) return 0;
+  const m = Math.max(0, monthsLate);
+  switch (kind) {
+    case 'file-legal': return Math.round(taxAmount * 0.40);
+    case 'file-real': return Math.round(taxAmount * 0.30);
+    case 'vat-file': return Math.round(taxAmount * (0.10 + Math.min(m, 15) * 0.01));
+    case 'late-pay': return Math.round(taxAmount * Math.min(m, 12) * 0.025);
+  }
+}
+
+/** مالیات تکلیفی ماده ۱۰۴ — کارمزد پرداختی: ۳٪ به اشخاص حقوقی / ۱۰٪ اشخاص حقیقی غیرمشمول */
+export function art104Tax(base: number, person: 'legal' | 'real'): number {
+  return Math.round(base * (person === 'legal' ? 0.03 : 0.10));
+}
+
+export type TaxCheckItem = {
+  id: string; label: string; due: string;
+  note: string; refModule?: string;
+  kind: 'operational' | 'vat' | 'salary' | 'insurance' | 'art104' | 'moadian';
+  /** وضعیت نسبت به امروز — در taxChecklist محاسبه می‌شود */
+  status?: 'overdue' | 'due';
+};
+
+/** چک‌لیست مالیاتی سال — رفع T-R27-1/T-R31-1 (بدون شرط فصلی) — قابل خروجی (معیار DEC-22) */
+export function taxChecklist(jy: number, jm: number, jd: number): TaxCheckItem[] {
+  const today = fmtJ(jy, jm, jd);
+  const monthEnd = (y: number, m: number) => fmtJ(y, m, monthLength(y, m));
+  const items: TaxCheckItem[] = [];
+  // عملکرد — همیشه: تا پایان تیر سال جاری برای سال قبل؛ پس از آن «در جریان با جریمه»
+  items.push({
+    id: 'op', kind: 'operational',
+    label: `اظهارنامه عملکرد سال ${jy - 1} (ماده ۱۱۰)`,
+    due: fmtJ(jy, 4, 31),
+    note: cmpDate(today, fmtJ(jy, 4, 31)) > 0 ? 'مهلت گذشته — جریمه ماده ۱۹۲ در جریان (۴۰٪ حقوقی / ۳۰٪ حقیقی)' : 'مهلت تا پایان تیر',
+    refModule: 'tax',
+  });
+  // ارزش افزوده فصل قبل/جاری
+  for (const q of [Math.ceil((jm - 1 > 0 ? jm - 1 : 12) / 3), Math.ceil(jm / 3)]) {
+    const endMonth = q * 3;
+    const endY = (jm === 1 && q === 4) ? jy - 1 : jy;
+    const dueM = endMonth + 1 <= 12 ? endMonth + 1 : 1;
+    const dueY = endMonth + 1 <= 12 ? endY : endY + 1;
+    items.push({
+      id: 'vat-q' + q, kind: 'vat',
+      label: `اظهارنامه ارزش افزوده فصل ${q} (${MONTHS[endMonth - 3]}/${MONTHS[endMonth - 1]})`,
+      due: fmtJ(dueY, dueM, 15),
+      note: '۱۵ روز پس از پایان فصل — سامانه efarakesh',
+      refModule: 'tax',
+    });
+  }
+  // مالیات حقوق + لیست بیمه ماه قبل (ماده ۸۶ ق.م.م)
+  const prevM = jm > 1 ? jm - 1 : 12, prevY = jm > 1 ? jy : jy - 1;
+  items.push({
+    id: 'sal', kind: 'salary',
+    label: `مالیات حقوق ${MONTHS[prevM - 1]} ${prevY} (ماده ۸۶)`,
+    due: monthEnd(jy, jm),
+    note: 'تا پایان ماه بعد — کسر و پرداخت به حساب سازمان امور مالیاتی',
+    refModule: 'payroll',
+  });
+  items.push({
+    id: 'ins', kind: 'insurance',
+    label: `لیست بیمه و حق بیمه ${MONTHS[prevM - 1]} ${prevY}`,
+    due: monthEnd(jy, jm),
+    note: 'تا پایان ماه بعد — سامانه Tamin.ir (خروجی CSV استاندارد از ماژول HR)',
+    refModule: 'hr',
+  });
+  // ماده ۱۰۴ — کارمزد پرداختی ماه قبل
+  items.push({
+    id: 'art104', kind: 'art104',
+    label: `مالیات تکلیفی کارمزد پرداختی ${MONTHS[prevM - 1]} (ماده ۱۰۴)`,
+    due: monthEnd(jy, jm),
+    note: '۳٪ اشخاص حقوقی / ۱۰٪ اشخاص حقیقی غیرمشمول — تا پایان ماه بعد',
+    refModule: 'tax',
+  });
+  return items.map(i => ({ ...i, status: (cmpDate(today, i.due) > 0 ? 'overdue' : 'due') as 'overdue' | 'due' }));
+}
+
+/** تسویه خروج کارمند (DEC-33 — رفع T-R35-002) — استنادها:
+ *  سنوات: ماده ۲۴ ق.کار (هر سال خدمت = معادل یک ماه آخرین حقوق، مبنای روزهای خدمت)
+ *  عیدی/سنوات پایان خدمت: مصوبه عیدی ۱۴۰۵ = دو برابر پایه روزانه سنوات به‌ازای هر روز کارکرد
+ *  مرخصی ذخیره: ماده ۶۶ ق.کار (حقوق کامل روزهای مرخصی ذخیره) */
+export function endOfServiceSettlement(p: { monthlyWage: number; daysOfService: number; unusedLeaveDays: number }): { seniat: number; eydi: number; leavePay: number; total: number } {
+  const daily = p.monthlyWage / 30;
+  const seniat = Math.round(p.monthlyWage * p.daysOfService / 365);
+  const eydi = Math.round(RATES_1405.baseSeniors * 2 * p.daysOfService / 365);
+  const leavePay = Math.round(daily * p.unusedLeaveDays);
+  return { seniat, eydi, leavePay, total: seniat + eydi + leavePay };
+}
+
+/** خروجی CSV استاندارد لیست بیمه (رفع T-R35-005) — ستون‌های شناسایی استاندارد سامانه Tamin.ir
+ *  (نام و نام خانوادگی، کد ملی، شماره بیمه، از/تاریخ، مزد مشمول، سهم کارگر، سهم کارفرما+بیکاری) */
+export function insuranceListCsv(run: PayrollRun, employees: Employee[]): { headers: string[]; rows: string[][] } {
+  const byId = new Map(employees.map(e => [e.id, e]));
+  const rows = run.lines.map(l => {
+    const e = byId.get(l.empId);
+    return [
+      e?.title || l.title,
+      toEnDigits(e?.nationalId || ''),
+      toEnDigits(e?.insuranceNo || ''),
+      toEnDigits(run.yearMonth + '-01'),
+      toEnDigits(run.yearMonth + '-' + String(monthLength(parseInt(run.yearMonth.slice(0, 4), 10), parseInt(run.yearMonth.slice(5, 7), 10))).padStart(2, '0')),
+      String(l.insBase),
+      String(l.insWorker),
+      String(Math.round(l.insBase * RATES_1405.insurance.employer / 100) + Math.round(l.insBase * RATES_1405.insurance.unemployment / 100)),
+    ];
+  });
+  return {
+    headers: ['نام و نام خانوادگی', 'کد ملی', 'شماره بیمه', 'از تاریخ', 'تا تاریخ', 'مزد مشمول بیمه (ریال)', 'سهم کارگر (ریال)', 'سهم کارفرما + بیکاری (ریال)'],
+    rows,
+  };
 }

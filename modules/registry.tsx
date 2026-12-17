@@ -34,6 +34,8 @@ import DailyConsolidated from './DailyConsolidated';
 import ComingSoon from './ComingSoon';
 import Financials from './Financials';
 import AuditLog from './AuditLog';
+import TaxCenter from './TaxCenter';
+import Hr from './Hr';
 
 export type ModuleComp = (props: { params?: any }) => React.ReactNode;
 
@@ -58,6 +60,8 @@ export const MODULES: Record<string, ModuleComp> = {
   reports: (p) => <Reports params={p?.params} />,
   financials: () => <Financials />,
   auditlog: () => <AuditLog />,
+  tax: () => <TaxCenter />,
+  hr: () => <Hr />,
   ledger: (p) => <Ledger params={p?.params} />,
   floatrep: (p) => <FloatReport />,
   accreview: (p) => <AccountReview params={p?.params} />,
@@ -83,6 +87,7 @@ export const MENU: MenuGroup[] = [
       { label: 'داشبورد', module: 'dashboard', title: 'داشبورد', icon: 'dashboard' },
       { label: 'یادآوری', module: 'reminders', title: 'یادآوری', icon: 'bell' },
       { label: 'دفتر رخدادها (Audit)', module: 'auditlog', title: 'دفتر رخدادها — Audit Trail', icon: 'clock' },
+      { label: 'منابع انسانی (HR)', module: 'hr', title: 'لایه HR — پرونده/تسویه/بیمه', icon: 'users' },
     ],
   },
   {
@@ -96,6 +101,7 @@ export const MENU: MenuGroup[] = [
       { label: 'تراز آزمایشی', module: 'reports', title: 'تراز آزمایشی', icon: 'scale', params: { tab: 'trial' } },
       { label: 'صورت‌های مالی (ترازنامه/سود و زیان)', module: 'financials', title: 'صورت‌های مالی استاندارد', icon: 'chart' },
       { label: 'بستن سال مالی', module: 'yearend', title: 'بستن سال مالی', icon: 'exchange' },
+      { label: 'مرکز مالیات', module: 'tax', title: 'مرکز مالیات — چک‌لیست/۱۰۴/جرایم', icon: 'stamp' },
     ],
   },
   {

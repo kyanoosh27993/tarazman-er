@@ -645,7 +645,7 @@ describe('تقویم و قالب فارسی', () => {
 
 describe('موج ۲ — زیرساخت dataStamp / partialize / پشتیبان (DEC-15 و DEC-10)', () => {
   it('نسخه برنامه و هم‌نسخگی package.json', () => {
-    expect(APP_VERSION).toBe('6.4.0');
+    expect(APP_VERSION).toBe('6.5.0');
     expect(packageVersionMatchesApp()).toBe(true);
   });
 
@@ -952,6 +952,72 @@ describe('موج ۴ — audit trail، COGS برگشتی، POS، صورت‌ها�
     expect(codes).toContain('520701');
     expect(R.findAccByCode(accs, '8106')).not.toBe('');
     expect(R.findAccByCode(accs, '5207')).not.toBe('');
+  });
+})
+
+describe('موج ۵ — گزارش‌های مالیاتی و لایه HR (DEC-22/DEC-33)', () => {
+  it('taxPenalty با استناد قانونی: ماده ۱۹۲ (۴۰٪/۳۰٪)، ماده ۱۵۷ (۲.۵٪ در ماه)، ارزش افزوده (۱۰٪+۱٪/ماه تا ۱۵) (رفع T-R31-3)', () => {
+    expect(R.taxPenalty('file-legal', 1_000_000, 0)).toBe(400_000);
+    expect(R.taxPenalty('file-real', 1_000_000, 0)).toBe(300_000);
+    expect(R.taxPenalty('vat-file', 1_000_000, 3)).toBe(130_000);   // 10% + 3%
+    expect(R.taxPenalty('vat-file', 1_000_000, 20)).toBe(250_000);  // سقف ۱۵ ماه
+    expect(R.taxPenalty('late-pay', 1_000_000, 6)).toBe(150_000);   // 6×2.5%
+    expect(R.taxPenalty('late-pay', 1_000_000, 24)).toBe(300_000);  // سقف ۱۲ ماه
+    expect(R.taxPenalty('late-pay', 0, 5)).toBe(0);
+  });
+
+  it('art104Tax: ۳٪ حقوقی / ۱۰٪ حقیقی (رفع بحرانی T-R30-1)', () => {
+    expect(R.art104Tax(1_000_000, 'legal')).toBe(30_000);
+    expect(R.art104Tax(1_000_000, 'real')).toBe(100_000);
+  });
+
+  it('taxChecklist: همیشه کامل — عملکرد/ارزش افزوده/حقوق/بیمه/ماده ۱۰۴ بدون شرط تیر (رفع T-R27-1/T-R31-1)', () => {
+    const cl1 = R.taxChecklist(1405, 1, 15); // فروردین — خارج از تیر
+    const kinds1 = new Set(cl1.map(i => i.kind));
+    expect(kinds1.has('operational')).toBe(true);
+    expect(cl1.find(i => i.id === 'op')!.label).toContain('1404');
+    const cl2 = R.taxChecklist(1405, 7, 1); // مهر — پس از تیر
+    const op2 = cl2.find(i => i.id === 'op')!;
+    expect(op2.label).toContain('1404');
+    expect(op2.note).toContain('۱۹۲'); // برچسب جریمه
+    // همه اقلام دارای مهلت معتبر
+    for (const it of [...cl1, ...cl2]) expect(it.due).toMatch(/^140[56]\//);
+  });
+
+  it('autoReminders: یادآور عملکرد در همه ماه‌ها + کارپوشه مودیان (رفع T-R31-1/T-R31-2)', () => {
+    const base = { checks: [], proformas: [], payrolls: [], moadian: [{ id: 'm1', no: 5, invoiceId: 'x', kind: 'first', subject: 'main', date: '', status: 'sent' }] as any };
+    const t1 = { jy: 1405, jm: 2, jd: 10 } as any; // اردیبهشت — قبلاً یادآور عملکرد غایب بود
+    const rem1 = R.autoReminders(base, t1);
+    expect(rem1.some(r => r.id.startsWith('dz-'))).toBe(true);
+    expect(rem1.some(r => r.refModule === 'moadian')).toBe(true);
+    const t2 = { jy: 1405, jm: 4, jd: 1 } as any;
+    expect(R.autoReminders(base, t2).some(r => r.id.startsWith('dz-'))).toBe(true);
+    const noMoadian = R.autoReminders({ checks: [], proformas: [], payrolls: [] }, t1);
+    expect(noMoadian.some(r => r.refModule === 'moadian')).toBe(false);
+  });
+
+  it('endOfServiceSettlement: سنوات ماده ۲۴ + عیدی مصوبه ۱۴۰۵ + مرخصی ماده ۶۶ (رفع T-R35-002)', () => {
+    const r = R.endOfServiceSettlement({ monthlyWage: 166_255_500, daysOfService: 365, unusedLeaveDays: 10 });
+    expect(r.seniat).toBe(166_255_500);       // یک سال خدمت = یک ماه حقوق
+    expect(r.eydi).toBe(Math.round(166_667 * 2)); // یک سال × ۲×پایه روزانه
+    expect(r.leavePay).toBe(Math.round(166_255_500 / 30 * 10));
+    expect(r.total).toBe(r.seniat + r.eydi + r.leavePay);
+    const half = R.endOfServiceSettlement({ monthlyWage: 100_000_000, daysOfService: 183, unusedLeaveDays: 0 });
+    expect(half.seniat).toBe(Math.round(100_000_000 * 183 / 365));
+  });
+
+  it('insuranceListCsv: ستون‌های استاندارد شناسایی (رفع T-R35-005)', () => {
+    const line = R.calcPayrollLine(emp(), { empId: 'e1', days: 30, overtimeHours: 0, nightHours: 0, fixedAllow: 0, bonus: 0, otherDed: 0 } as any);
+    const run = { id: 'r1', yearMonth: '1405-09', date: '1405-09-26', desc: '', lines: [line] } as any;
+    const { headers, rows } = R.insuranceListCsv(run, [emp({ nationalId: '0079123456', insuranceNo: '1234567' }) as any]);
+    expect(headers).toContain('کد ملی');
+    expect(headers).toContain('شماره بیمه');
+    expect(headers).toContain('مزد مشمول بیمه (ریال)');
+    expect(rows[0][0]).toBe('علی');
+    expect(rows[0][1]).toBe('0079123456');
+    expect(rows[0][2]).toBe('1234567');
+    expect(rows[0][4]).toBe('1405-09-30'); // تا تاریخ = پایان ماه
+    expect(rows[0][5]).toBe(String(line.insBase));
   });
 })
 

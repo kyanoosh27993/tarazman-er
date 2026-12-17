@@ -1,10 +1,10 @@
 # وضعیت فعلی پروژه (CURRENT-STATUS)
 
-> **تاریخ:** ۱۴۰۵/۰۹/۲۶ — **نسخه کد:** 6.4.0 — **قانون:** این فایل پس از هر موج/نشست به‌روز می‌شود؛ هر ادامه‌ی کار اول آن را می‌خواند.
+> **تاریخ:** ۱۴۰۵/۰۹/۲۶ — **نسخه کد:** 6.5.0 — **قانون:** این فایل پس از هر موج/نشست به‌روز می‌شود؛ هر ادامه‌ی کار اول آن را می‌خواند.
 
 ## آخرین رویداد
 
-**موج ۴ نقشه راه ممیزی — حسابداری و مالی (v6.4.0) اجرا و راستی‌آزمایی شد.** خروجی‌ها در همین کامیت/تگ:
+**موج ۵ نقشه راه ممیزی — مالیات/حقوق/HR (v6.5.0) اجرا و راستی‌آزمایی شد.** خروجی‌ها: گزارش ۱۷ بندی `docs/reports/WAVE-5-REPORT.md` + ماژول‌های TaxCenter/Hr + taxChecklist/art104Tax/taxPenalty/endOfServiceSettlement/insuranceListCsv + یادآور عملکرد همیشگی و کارپوشه — vitest **۱۰۱/۱۰۱** · هارنس ۲۳/۲۳ · tsc/build سبز. (رویداد قبلی: موج ۴ — audit trail/COGS برگشتی/POS/صورت‌های مالی.) خروجی‌ها در همین کامیت/تگ:
 - گزارش رسمی ۱۷ بندی: `docs/reports/WAVE-4-REPORT.md`
 - Audit Trail (DEC-18): `data.auditLog` + `store.audit` + پنجره `modules/AuditLog.tsx`
 - COGS برگشتی (DEC-19): `sanadRowsCogsReturn` + POS واسط ۸۱۰۶ + تسویه با کارمزد ۵۲۰۷
@@ -22,7 +22,7 @@
 | موج ۲ — زیرساخت (v6.2.0) | Implemented | docs/reports/WAVE-2-REPORT.md |
 | موج ۳ — فرم‌ها/RTL/چاپ (v6.3.0) | Implemented | docs/reports/WAVE-3-REPORT.md |
 | موج ۴ — حسابداری و مالی (v6.4.0) | **Implemented** | docs/reports/WAVE-4-REPORT.md |
-| موج ۵ — مالیات/حقوق/HR (v6.5.0) | Not Started | docs/roadmap/wave-05.md |
+| موج ۵ — مالیات/حقوق/HR (v6.5.0) | **Implemented** | docs/reports/WAVE-5-REPORT.md |
 | موج ۶..۹ | Not Started | docs/roadmap/wave-0X.md |
 
 ## شواهد پایه
@@ -33,4 +33,4 @@
 
 ## نقطه دقیق ادامه
 
-**شروع موج ۵ (v6.5.0)** طبق `docs/roadmap/wave-05.md` — مالیات/حقوق/HR: گزارش مالیاتی حقوق (DEC-22)، اظهارنامه ارزش افزوده (DEC-12 بخش گزارش)، HR کامل (DEC-33، K13).
+**شروع موج ۶ (v6.6.0)** طبق `docs/roadmap/wave-06.md` — مغایرت‌گیری بانکی (DEC-23 — T-R37-1)، چرخه خرید (DEC-24)، aging پرداختنی‌ها (DEC-25).
