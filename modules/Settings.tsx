@@ -1,9 +1,10 @@
 'use client';
 
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useStore, currentPerms } from '@/lib/store';
 import { RATES_1405, SALARY_EXEMPT_MONTHLY } from '@/lib/rules';
 import { useStore as useStoreFull } from '@/lib/store';
+import { buildBackupPayload } from '@/lib/dataStamp';
 import { faNum } from '@/lib/format';
 import { MetalButton, Panel, Field, TextInput, NumberInput, Select } from '@/components/ui';
 import Icon from '@/components/Icon';
@@ -58,29 +59,17 @@ export default function Settings() {
   };
 
   /* موج ۱ (DEC-09 — رفع T-R47-2/T-R14-02/T-R13-01): فایل پشتیبان دارای مهر نسخه/تاریخ/شمارنده + checksum
-     SHA-256 + بدون رازها (کلیدهای ووکامرس/پیامک هرگز وارد فایل نمی‌شوند) */
+     SHA-256 + بدون رازها (کلیدهای ووکامرس/پیامک هرگز وارد فایل نمی‌شوند)
+     موج ۲: payload از سازندهٔ مشترک buildBackupPayload (نسخه برنامه از APP_VERSION — هم‌نسخه با پشتیبان خودکار) */
   const exportJson = () => {
-    const stripSecrets = (d: typeof data) => ({
-      ...d,
-      wooCfg: { ...d.wooCfg, key: '', secret: '' },
-      smsCfg: { ...d.smsCfg, apiKey: '' },
-    });
-    const payload = {
-      app: 'tarazman-er',
-      appVersion: '6.1.0',
-      schemaVersion: 6,
-      exportedAt: new Date().toISOString(),
-      settings,
-      data: stripSecrets(data),
-    };
-    const text = JSON.stringify(payload, null, 2);
-    const blob = new Blob([text], { type: 'application/json' });
+    const { json } = buildBackupPayload(settings, data as unknown as Record<string, any>);
+    const blob = new Blob([json], { type: 'application/json' });
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
     const jy = new Date().toISOString().slice(0, 10);
     a.download = `tarazman-er-backup-${jy}.json`;
     a.click();
-    showToast('خروجی گرفته شد — بدون رازهای اتصال + با checksum و مهر نسخه');
+    showToast('خروجی گرفته شد — بدون رازهای اتصال + با مهر نسخه');
   };
 
   /* موج ۱ (DEC-09 — رفع بحرانی T-R47-1/T-R14-01): بازیابی فقط پس از اعتبارسنجی ساختار + checksum +
@@ -278,6 +267,7 @@ export default function Settings() {
           <MetalButton icon="spark" variant="dark" onClick={() => { if (window.confirm('بازگشت به داده‌های نمونه اولیه؟')) { resetData(false); showToast('داده‌های نمونه بازنشانی شد'); } }}>بازنشانی به نمونه</MetalButton>
         </div>
         <div className="hint-box">داده‌ها در همین مرورگر ذخیره می‌شوند (localStorage)؛ برای جابه‌جایی بین دستگاه‌ها از خروجی/بازگردانی استفاده کنید.</div>
+        <AutoBackupStatus />
       </Panel>
     </div>
   );
@@ -285,4 +275,34 @@ export default function Settings() {
 
 function BadgeLike({ children }: { children: React.ReactNode }) {
   return <span className="badge info" style={{ alignSelf: 'center' }}>{children}</span>;
+}
+
+/* موج ۲ (DEC-10) — وضعیت پشتیبان خودکار دوره‌ای Electron (userData/auto-backups، چرخش ۳۰ نسخه) */
+function AutoBackupStatus() {
+  const [info, setInfo] = useState<{ count: number; last: string; at: string } | null>(null);
+  useEffect(() => {
+    const bridge = (globalThis as any).window?.tarazmanBackup;
+    if (!bridge?.list) return;
+    let alive = true;
+    bridge.list().then((r: any) => {
+      if (!alive || !r?.ok || !r.files?.length) return;
+      const f0 = r.files[0];
+      setInfo({ count: r.files.length, last: f0.name, at: f0.at });
+    }).catch(() => {});
+    return () => { alive = false; };
+  }, []);
+  if (!info) {
+    return (
+      <div className="hint-box" style={{ marginTop: 8 }}>
+        پشتیبان خودکار دوره‌ای (هر ۲۴ ساعت، نگه‌داری ۳۰ نسخه) فقط در نسخهٔ دسکتاپ ویندوز (Electron) فعال است؛
+        در مرورگر از «خروجی JSON» دستی استفاده کنید.
+      </div>
+    );
+  }
+  return (
+    <div className="hint-box" style={{ marginTop: 8 }}>
+      پشتیبان خودکار فعال — {faNum(info.count)} نسخه در دادهٔ برنامه ویندوز نگه‌داری می‌شود؛ آخرین: <b>{info.last}</b> ({faNum(info.at.slice(0, 19).replace('T', ' '))})
+      <br />نسخه‌های قبلی با «بازگردانی از فایل» و انتخاب همان فایل از مسیر دادهٔ برنامه (userData/auto-backups) بازیابی‌پذیرند.
+    </div>
+  );
 }

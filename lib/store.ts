@@ -12,6 +12,10 @@ import {
   newAatf, ensureAatf, itemChain, nextItemCode, assertSanadBalanced, AttDay, hashPassword,
 } from './rules';
 import { todayStr, todayJ, fmtJ } from './jalali';
+import {
+  APP_VERSION, DataStamp, makeDataStamp, extractStamp, decideStampConflict,
+  semverGreater, persistPartialize, PERSIST_UI_KEYS, StampVerdict,
+} from './dataStamp';
 
 export type Settings = {
   openMode: 'mdi' | 'single';
@@ -95,6 +99,10 @@ type Store = {
   locked: boolean;
   /** موج ۱ (رفع T-R50-2): داده قبلی یافت نشد اما نشانه‌های استفاده قبلی وجود داشت — مودال بازیابی */
   dataLost: boolean;
+  /** موج ۲ (DEC-15 — رفع T-R01-01): نمونهٔ دیگری از برنامه داده را نوشته است — هشدار دو نمونه */
+  stampVerdict: StampVerdict;
+  /** موج ۲ (DEC-10 — رفع T-R50-3): نوشتن حامل داده ناموفق بوده (پر شدن سقف/خطای vault) — هشدار صریح */
+  storageError: boolean;
   settings: Settings;
   data: Data;
   windows: WinState[];
@@ -104,6 +112,8 @@ type Store = {
   toast: Toast;
   setSetting: (k: Partial<Settings>) => void;
   setLocked: (locked: boolean) => void;
+  setStampVerdict: (v: StampVerdict) => void;
+  setStorageError: (v: boolean) => void;
   showToast: (msg: string, kind?: 'ok' | 'bad' | 'info') => void;
   openModule: (module: string, title: string, params?: any) => void;
   closeWindow: (id: string) => void;
@@ -527,25 +537,78 @@ function ensureDefaultAccounts(accounts: Account[]): Account[] {
    مهاجرت یک‌طرفه: اولین نوشتن پس از خواندن legacy، داده را به vault منتقل می‌کند. */
 type VaultReadResult = { ok: boolean; data?: string | null; encrypted?: boolean; error?: string };
 
+/* ---------- موج ۲ (DEC-15) — مهر داده (dataStamp) و هشدار نوشتن نمونهٔ دیگر ----------
+   هر نوشتن با dataStamp (نسخه/زمان/شناسه نمونه) مهر می‌شود؛ پیش از هر نوشتن، مهرِ مقدارِ
+   موجود در حامل خوانده می‌شود: اگر مهرِ شناخته‌شدهٔ ما با موجود تفاوت داشته باشد، نمونهٔ
+   دیگری از برنامه داده را نوشته است (T-R01-01) → هشدار نسخه داده به UI.
+   همچنین شکست نوشتن (پر شدن سقف localStorage / خطای vault — T-R50-3) هشدار صریح می‌دهد. */
+const INSTANCE_ID = (typeof crypto !== 'undefined' && crypto.randomUUID
+  ? crypto.randomUUID()
+  : 'inst-' + Math.random().toString(36).slice(2) + Date.now().toString(36));
+
+export type PersistAlert = { kind: 'write' | 'external-write' | 'newer-version'; at: string };
+let persistAlertFn: ((a: PersistAlert) => void) | null = null;
+/** UI (Desktop) با این تابع به هشدارهای لایه ذخیره‌سازی گوش می‌دهد */
+export function onPersistAlert(fn: ((a: PersistAlert) => void) | null) { persistAlertFn = fn; }
+function raisePersistAlert(kind: PersistAlert['kind']) {
+  try { persistAlertFn?.({ kind, at: new Date().toISOString() }); } catch {}
+}
+
+let lastKnownStamp: DataStamp | null = null;
+
 const vaultStorage: StateStorage = {
   getItem: async (name) => {
     const bridge = (globalThis as any).window?.tarazmanVault;
-    if (!bridge) { try { return localStorage.getItem(name); } catch { return null; } }
-    const res: VaultReadResult = await bridge.read();
-    if (!res.ok) { console.error('vault read failed', res.error); return null; }
-    if (res.data) return res.data;
-    /* مهاجرت legacy: داده در localStorage (نسخه‌های قبل) — خوانده و به vault منتقل می‌شود */
-    try {
-      const legacy = localStorage.getItem(name);
-      if (legacy) { await bridge.write(legacy); }
-    } catch {}
-    return null;
+    let raw: string | null = null;
+    if (!bridge) { try { raw = localStorage.getItem(name); } catch { raw = null; } }
+    else {
+      const res: VaultReadResult = await bridge.read();
+      if (!res.ok) { console.error('vault read failed', res.error); raw = null; }
+      else if (res.data) { raw = res.data; }
+      else {
+        /* مهاجرت legacy: داده در localStorage (نسخه‌های قبل) — خوانده و به vault منتقل می‌شود.
+           موج ۲ — اصلاح: مقدار legacy همین‌جا برگردانده می‌شود تا اولین اجرای پس از مهاجرت
+           همان داده را بار کند (قبلاً null برمی‌گشت و seed روی داده مهاجرت‌شده نوشته می‌شد) */
+        try {
+          const legacy = localStorage.getItem(name);
+          if (legacy) { await bridge.write(legacy); raw = legacy; }
+        } catch {}
+      }
+    }
+    lastKnownStamp = extractStamp(raw);
+    /* هشدار نسخه: داده با نسخهٔ جدیدترِ برنامه نوشته شده است (T-R08-01) */
+    if (lastKnownStamp && semverGreater(String(lastKnownStamp.appVersion || ''), APP_VERSION)) {
+      raisePersistAlert('newer-version');
+    }
+    return raw;
   },
   setItem: async (name, value) => {
     const bridge = (globalThis as any).window?.tarazmanVault;
-    if (!bridge) { try { localStorage.setItem(name, value); } catch {} return; }
-    const res = await bridge.write(value);
-    if (!res.ok) console.error('vault write failed');
+    /* تشخیص نوشتن نمونهٔ دیگر: مهر موجود در حامل در برابر آخرین مهرِ شناخته‌شدهٔ ما */
+    let currentRaw: string | null = null;
+    if (!bridge) { try { currentRaw = localStorage.getItem(name); } catch {} }
+    else {
+      try {
+        const res: VaultReadResult = await bridge.read();
+        if (res.ok && res.data) currentRaw = res.data;
+      } catch {}
+    }
+    const verdict = decideStampConflict(extractStamp(currentRaw), lastKnownStamp || undefined, APP_VERSION);
+    if (verdict === 'external-write' || verdict === 'newer-version') raisePersistAlert(verdict);
+    /* نوشتن با مهر تازه (نسخه/زمان/نمونهٔ جاری) */
+    let toWrite = value;
+    try {
+      const j = JSON.parse(value);
+      toWrite = JSON.stringify({ ...j, dataStamp: makeDataStamp(INSTANCE_ID) });
+    } catch {}
+    lastKnownStamp = extractStamp(toWrite);
+    if (!bridge) {
+      try { localStorage.setItem(name, toWrite); }
+      catch (e) { console.error('persist write failed (quota?)', e); raisePersistAlert('write'); }
+      return;
+    }
+    const res = await bridge.write(toWrite);
+    if (!res.ok) { console.error('vault write failed'); raisePersistAlert('write'); }
   },
   removeItem: async (name) => {
     const bridge = (globalThis as any).window?.tarazmanVault;
@@ -560,6 +623,8 @@ export const useStore = create<Store>()(
       ready: false,
       locked: true,
       dataLost: false,
+      stampVerdict: 'none' as StampVerdict,
+      storageError: false,
       settings: defaultSettings,
       data: emptyData,
       windows: [],
@@ -569,6 +634,8 @@ export const useStore = create<Store>()(
       toast: null,
       setSetting: (k) => set(s => ({ settings: { ...s.settings, ...k } })),
       setLocked: (locked) => set({ locked }),
+      setStampVerdict: (v) => set({ stampVerdict: v }),
+      setStorageError: (v) => set({ storageError: v }),
       showToast: (msg, kind = 'ok') => {
         set({ toast: { msg, kind } });
         setTimeout(() => set(s => (s.toast?.msg === msg ? { toast: null } : {})), 2600);
@@ -627,11 +694,18 @@ export const useStore = create<Store>()(
     }),
     {
       name: 'tarazman-er-v1',
-      version: 6,
+      version: 7,
       storage: createJSONStorage(() => vaultStorage),
+      /* موج ۲ (DEC-15 — رفع T-R08-01/T-R04-02): وضعیت UI خارج از persist —
+         فقط data و settings در حامل داده ذخیره می‌شود (کاهش حجم + بدون وضعیت نشست دیگر نمونه) */
+      partialize: (s) => persistPartialize(s as unknown as Record<string, unknown>) as any,
       migrate: (persisted: any) => {
         // نسخه ۱: بدون ماژول‌های قدرتمند؛ نسخه ۲: بدون فیلدهای فاز ۳؛ نسخه ۵: موج ۵؛
         // نسخه ۶ (موج ۱): حساب ۲۱۰۷/۱۱۰۶ + attendance + passwordHash کاربران + قفل برنامه
+        // نسخه ۷ (موج ۲ — DEC-15): کلیدهای وضعیت UI از حامل داده حذف می‌شوند (partialize)
+        if (persisted && typeof persisted === 'object') {
+          for (const k of PERSIST_UI_KEYS) delete persisted[k];
+        }
         if (persisted?.data) {
           persisted.data = fillMissing(persisted.data);
           /* کاربران داده‌های قبل رمز ندارند — در قفل اول باید رمز بسازند (بدون رمز پیش‌فرض از سمت برنامه) */
@@ -656,6 +730,12 @@ export const useStore = create<Store>()(
           // کاربر پیش‌فرض: اولین کاربر (مدیر سیستم) — سازگاری با داده‌های نسخه‌های قبل
           if (!state.settings.currentUserId && state.data.users.length) {
             state.settings.currentUserId = state.data.users[0].id;
+          }
+          /* موج ۲ (DEC-15 — T-R08-01): هشدار نسخه داده در بارگذاری — اگر مهرِ داده
+             از نسخهٔ جدیدترِ برنامه آمده باشد (داده با نسخه قدیمی‌تر باز شده) */
+          const st = (state as any).dataStamp;
+          if (st?.savedAt && semverGreater(String(st.appVersion || ''), APP_VERSION)) {
+            state.stampVerdict = 'newer-version';
           }
           /* موج ۱ (DEC-01): هنگام هر بارگذاری برنامه قفل است — با رمز باز می‌شود */
           state.locked = true;

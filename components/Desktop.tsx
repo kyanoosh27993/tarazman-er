@@ -1,7 +1,8 @@
 'use client';
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { useStore } from '@/lib/store';
+import { useStore, onPersistAlert, PersistAlert } from '@/lib/store';
+import { buildBackupPayload } from '@/lib/dataStamp';
 import { MODULES, MENU } from '@/modules/registry';
 import WindowManager from './WindowManager';
 import Taskbar from './Taskbar';
@@ -18,7 +19,8 @@ const BGS: Record<string, string> = {
 };
 
 export default function Desktop() {
-  const { settings, setSetting, single, setSingle, windows, activeWinId, openModule, toast, locked, setLocked, data, dataLost, setData, showToast } = useStore();
+  const { settings, setSetting, single, setSingle, windows, activeWinId, openModule, toast, locked, setLocked, data, dataLost, setData, showToast,
+    stampVerdict, setStampVerdict, storageError, setStorageError } = useStore();
   const [mounted, setMounted] = useState(false);
   const [openGroups, setOpenGroups] = useState<Set<string>>(new Set(MENU.map(g => g.label)));
   const t = todayJ();
@@ -63,6 +65,47 @@ export default function Desktop() {
 
   /* ---------- مودال داده‌گمشده (رفع T-R50-2) ---------- */
   const [lostAck, setLostAck] = useState(false);
+
+  /* ---------- موج ۲ (DEC-15 — رفع T-R01-01) — هشدار دو نمونه / نسخه داده ----------
+     لایه ذخیره‌سازی پیش از هر نوشتن مهر حامل را می‌خواند؛ اگر نمونهٔ دیگری داده را
+     نوشته باشد یا داده از نسخهٔ جدیدترِ برنامه آمده باشد، از همین مسیر هشدار می‌آید */
+  useEffect(() => {
+    const fn = (a: PersistAlert) => {
+      if (a.kind === 'write') {
+        setStorageError(true);
+        showToast('ذخیره‌سازی داده ناموفق بود — سقف ذخیره‌سازی پر است یا خطای vault؛ فوراً پشتیبان بگیرید', 'bad');
+      } else {
+        setStampVerdict(a.kind);
+      }
+    };
+    onPersistAlert(fn);
+    return () => onPersistAlert(null);
+  }, []);
+
+  /* ---------- موج ۲ (DEC-10 — رفع T-R50-1) — پشتیبان خودکار دوره‌ای Electron ----------
+     هر ۲۴ ساعت یک نسخهٔ بازیابی‌پذیر (بدون راز + مهر نسخه) در userData/auto-backups
+     ذخیره می‌شود (چرخش ۳۰ نسخه در main). اگر آخرین پشتیبان بیش از ۲۴ ساعت قبل باشد،
+     در شروع برنامه جبران می‌شود. در مرورگر: پشتیبان دستی از تنظیمات. */
+  const AUTO_BACKUP_MS = 24 * 60 * 60 * 1000;
+  useEffect(() => {
+    if (!mounted) return;
+    const bridge = (globalThis as any).window?.tarazmanBackup;
+    if (!bridge) return;
+    const run = () => {
+      try {
+        const st = useStore.getState();
+        const { json } = buildBackupPayload(st.settings, st.data as unknown as Record<string, any>);
+        bridge.autoSave(json);
+        try { localStorage.setItem('tarazman-autobackup-at', new Date().toISOString()); } catch {}
+      } catch {}
+    };
+    let last = 0;
+    try { last = Date.parse(localStorage.getItem('tarazman-autobackup-at') || '') || 0; } catch {}
+    /* جبران عقب‌افتادگی: آخرین پشتیبان خودکار بیش از ۲۴ ساعت قبل بوده → در شروع، یک نسخه بگیر */
+    if (!last || Date.now() - last >= AUTO_BACKUP_MS) setTimeout(run, 8000);
+    const t = setInterval(run, AUTO_BACKUP_MS);
+    return () => clearInterval(t);
+  }, [mounted]);
 
 
   useEffect(() => setMounted(true), []);
@@ -116,6 +159,8 @@ export default function Desktop() {
         <div style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
           <div className="glass-strong" style={{ padding: 26, borderRadius: 16, minWidth: 380 }}>
             <div style={{ textAlign: 'center', marginBottom: 14 }}>
+              {/* موج ۲ — لوگوی رسمی در پرده قفل */}
+              <img src="/logo.png" alt="لوگوی ترازمان" style={{ width: 190, maxWidth: '80%', borderRadius: 10, display: 'block', margin: '0 auto 8px' }} />
               <b style={{ fontSize: 20 }}>ترازمان_ERP</b>
               <div className="muted" style={{ marginTop: 4 }}>برنامه قفل است — ورود با رمز (حفاظت پایه — موج ۱)</div>
             </div>
@@ -187,11 +232,13 @@ export default function Desktop() {
 
       <div style={{ display: 'flex', height: '100%' }}>
         {/* منوی کناری (راست‌چین) */}
-        <aside className="sidebar glass">
-          <div className="brand">
-            <b>ترازمان_ERP</b>
-            <span>حسابداری ابری — تم شیشه‌ای و متال</span>
-          </div>
+          <aside className="sidebar glass">
+            <div className="brand">
+              {/* موج ۲ — لوگوی رسمی ترازمان (public/logo.png) جایگزین نشان متنی */}
+              <img src="/logo.png" alt="لوگوی ترازمان" style={{ width: '100%', maxWidth: 170, borderRadius: 8, display: 'block' }} />
+              <b>ترازمان_ERP</b>
+              <span>حسابداری ابری — تم شیشه‌ای و متال</span>
+            </div>
           <div style={{ overflowY: 'auto', flex: 1 }}>
             {MENU.map(g => (
               <div key={g.label}>
@@ -261,6 +308,40 @@ export default function Desktop() {
         </div>
       )}
       {lostModal}
+
+      {/* ---------- موج ۲ — بنرهای هشدار ذخیره‌سازی (DEC-15 دو نمونه / DEC-10 شکست نوشتن) ---------- */}
+      {stampVerdict !== 'none' && (
+        <div style={{ position: 'fixed', bottom: 66, left: 16, right: 'auto', zIndex: 998, maxWidth: 460, direction: 'rtl' }}>
+          <div className="glass-strong" style={{ padding: 14, borderRadius: 12, border: '1px solid var(--danger)' }}>
+            <b style={{ color: 'var(--danger)' }}>
+              {stampVerdict === 'newer-version' ? 'هشدار نسخه داده' : 'هشدار دو نمونه'}
+            </b>
+            <div style={{ marginTop: 6, lineHeight: 1.9, fontSize: 12.5 }}>
+              {stampVerdict === 'newer-version'
+                ? 'این داده با نسخهٔ جدیدتری از برنامه ذخیره شده است. ادامهٔ کار با نسخهٔ قدیمی ممکن است تغییرات نسخهٔ جدید را بازنویسی کند.'
+                : 'داده توسط نمونهٔ دیگری از برنامه (پنجره/دستگاه دیگر) تغییر کرده است. ادامهٔ کار و ذخیره در همین نمونه می‌تواند تغییرات آن نمونه را از بین ببرد.'}
+            </div>
+            <div className="toolbar" style={{ marginTop: 8 }}>
+              <MetalButton icon="refresh" onClick={() => { try { location.reload(); } catch {} }}>بازخوانی برنامه</MetalButton>
+              <MetalButton icon="x" onClick={() => setStampVerdict('none')}>متوجه شدم</MetalButton>
+            </div>
+          </div>
+        </div>
+      )}
+      {storageError && (
+        <div style={{ position: 'fixed', bottom: 66, left: 16, right: 'auto', zIndex: 997, maxWidth: 460, direction: 'rtl' }}>
+          <div className="glass-strong" style={{ padding: 14, borderRadius: 12, border: '1px solid var(--danger)' }}>
+            <b style={{ color: 'var(--danger)' }}>ذخیره‌سازی ناموفق</b>
+            <div style={{ marginTop: 6, lineHeight: 1.9, fontSize: 12.5 }}>
+              آخرین تلاش برای ذخیرهٔ داده شکست خورد (سقف حامل داده پر است یا vault در دسترس نیست).
+              تغییرات جدید تا رفع مشکل ذخیره نمی‌شوند — از تنظیمات «خروجی پشتیبان» بگیرید و داده‌های کم‌استفاده (لاگ پیامک/پس‌زمینه سفارشی) را پاک کنید.
+            </div>
+            <div className="toolbar" style={{ marginTop: 8 }}>
+              <MetalButton icon="check" onClick={() => setStorageError(false)}>متوجه شدم</MetalButton>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

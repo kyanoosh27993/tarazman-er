@@ -488,9 +488,12 @@ export function sayadFinancialEffect(kind: 'incoming' | 'outgoing', st: SayadSta
   return null;
 }
 
-/** اعتبارسنجی شناسه صیادی: دقیقاً ۱۶ رقم عددی */
+/** اعتبارسنجی شناسه صیادی: دقیقاً ۱۶ رقم عددی
+ *  موج ۲ (باگ کشف‌شده توسط تست واحد): تبدیل ارقام فارسی ۰-۹ با «اندیس کاراکتر» درست
+ *  انجام نمی‌شد (indexOf روی رشتهٔ ASCII همیشه -۱ می‌داد) — اکنون با اختلاف کد یونیکد */
 export function validSayadId(s: string): boolean {
-  return /^\d{16}$/.test((s || '').replace(/[\u06F0-\u06F9]/g, d => String('0123456789'.indexOf(d))));
+  const en = (s || '').replace(/[\u06F0-\u06F9]/g, d => String(d.charCodeAt(0) - 0x06F0));
+  return /^\d{16}$/.test(en);
 }
 
 export type CheckDoc = {
@@ -2279,13 +2282,20 @@ export function attendanceWorkdays(a: AttDay | undefined): number | undefined {
   return a.present + a.leavePaid + a.leaveSick + a.mission;
 }
 
-/* ---------------- گارد سقف حجم localStorage (رفع T-R04-01 بخش گارد — موج ۱) ---------------- */
+/* ---------------- گارد سقف حجم localStorage (رفع T-R04-01 بخش گارد — موج ۱) ----------------
+   موج ۲ (DEC-10 — رفع T-R50-3): مرز هشدار صریح «سقف حجم» طبق مصوبه شورا = ۸۰٪ (قبلاً ۷۰٪) */
+export const STORAGE_WARN_SHARE = 0.8;
+
+/** تصمیم خالص هشدار سقف — قابل تست واحد (سهم > ۸۰٪ → هشدار صریح) */
+export function capWarn(bytes: number, quota = 5 * 1024 * 1024): { warn: boolean; share: number } {
+  return { warn: bytes > quota * STORAGE_WARN_SHARE, share: bytes / quota };
+}
+
 export function storageUsage(key = 'tarazman-er-v1'): { bytes: number; warn: boolean; share: number } {
   if (typeof localStorage === 'undefined') return { bytes: 0, warn: false, share: 0 };
   const raw = localStorage.getItem(key) || '';
   const bytes = raw.length * 2; // UTF-16
-  const QUOTA = 5 * 1024 * 1024;
-  return { bytes, warn: bytes > QUOTA * 0.7, share: bytes / QUOTA };
+  return { bytes, ...capWarn(bytes) };
 }
 
 /* ---------------- حواله‌سازی مشترک فاکتور (رفع T-R40-1 — DEC-08) ----------------

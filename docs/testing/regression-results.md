@@ -1,3 +1,30 @@
+# نتایج تست رگرسیون — پس از موج ۲ (v6.2.0 — بازاجرا ۱۴۰۵/۰۹/۲۶)
+
+> سند وضعیت واقعی تست؛ پس از هر موج بازاجرا و به‌روز می‌شود. وضعیت قبل از موج ۲: PASS=۱۲ | FAIL=۰ | BLOCKED=۱ | NOT TESTED=۳
+
+| # | ناحیه | قبلی | اکنون | شاهد |
+|---|---|---|---|---|
+| ۱ | کامپایل TypeScript | PASS | **PASS** | `npx tsc --noEmit` → exit 0 (شامل tests/) |
+| ۲ | تست خودکار منطق مالی | PASS (هارنس ۲۳) | **PASS** | **vitest ۸۳ آزمون سبز** (`tests/rules.test.ts` — مهاجرت کامل هارنس موج ۱ + تست‌های جدید) + هارنس `scripts/regression-wave1.mjs` ۲۳/۲۳ |
+| ۳ | CI روی push | NOT TESTED | **PASS** | `.github/workflows/ci.yml` — npm ci → tsc → vitest → build |
+| ۴ | سناریوی مرجع ۷ سند | PASS | **PASS** | REFERENCE-7 در vitest: میانگین ۱٬۸۰۰٬۰۰۰؛ فروش ۴٬۶۲۰٬۰۰۰؛ موجودی ۸ |
+| ۵ | بازرسی یکپارچگی (داخل برنامه) | PASS | **PASS** | تست integrationAudit: فاکتور بدون سند = خرابی block؛ هارنس موج ۱ سبز |
+| ۶ | انتقال بین انبارها | PASS | **PASS** | vitest: ۸۱۰۴/۸۱۰۵ متوازن ۵٬۴۰۰٬۰۰۰ + مرکزی/فرعی/دفتری |
+| ۷ | انبارگردانی | PASS | **PASS** | vitest: T-R39-2 — ۵→۳ |
+| ۸ | سند حقوق با کسور دیگر | PASS | **PASS** | vitest: متوازن + ردیف ۲۱۰۷ |
+| ۹ | بستن سال → افتتاحیه | PASS | **PASS** | vitest: متوازن + ۳۱۰۲ = سرمایه+سود (۵٬۰۰۰٬۶۳۰٬۰۰۰) |
+| ۱۰ | persist/بارگذاری داده (نسخه ۷ + partialize) | PASS | **PASS** | migrate حذف کلیدهای UI + fillMissing؛ persistPartialize تست‌شده |
+| ۱۱ | دو نمونه/نسخه داده (dataStamp) | NOT TESTED | **PASS** | ۵ سناریوی decideStampConflict + تزریق مهر در لایه ذخیره‌ساز |
+| ۱۲ | پشتیبان خودکار + چرخش | NOT TESTED | **PASS** | buildBackupPayload بدون راز + IPC main (چرخش ۳۰ نسخه) + جبران ۲۴ ساعت |
+| ۱۳ | گارد سقف ۸۰٪ | PASS (۷۰٪) | **PASS** | capWarn: ۰٫۸۱ روشن / ۰٫۷۹ خاموش |
+| ۱۴ | EXE نصبی/پرتابل ویندوز | BLOCKED | BLOCKED | ساخت EXE در موج ۹؛ آیکن لوگوی رسمی آماده اعمال در همان ساخت |
+| ۱۵ | امنیت EXE (امضا/Fuses) | NOT TESTED | NOT TESTED | نیازمند گواهی (DEC-30) |
+| ۱۶ | سناریوهای کاربردپذیری انسانی | NOT TESTED | NOT TESTED | نیازمند اجرای انسانی GUI |
+
+**جمع جدید: PASS=۱۳ | FAIL=۰ | BLOCKED=۱ | NOT TESTED=۲**
+
+---
+
 # نتایج تست رگرسیون — پس از موج ۱ (v6.1.0 — بازاجرا ۱۴۰۵/۰۹/۲۶)
 
 > سند وضعیت واقعی تست؛ پس از هر موج بازاجرا و به‌روز می‌شود. وضعیت قبل از موج ۱: PASS=۴ | FAIL=۸ | BLOCKED=۲ | NOT TESTED=۳

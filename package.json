@@ -1,6 +1,6 @@
 {
   "name": "tarazman-er",
-  "version": "6.1.0",
+  "version": "6.2.0",
   "private": true,
   "description": "ترازمان_ERP — نرم‌افزار حسابداری و مالی یکپارچه با تقویم هجری شمسی و قوانین مالی ۱۴۰۵ (نسخه دسکتاپ ویندوز)",
   "author": "kyanoosh27993",
@@ -9,6 +9,9 @@
     "dev": "next dev -p 3000",
     "build": "next build",
     "start": "next start -p 3000",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "regression:wave1": "node scripts/regression-wave1.mjs",
     "dist:win": "next build && electron-builder --win nsis portable"
   },
   "build": {
@@ -69,6 +72,7 @@
     "@types/react-dom": "^19",
     "electron": "^45.7.0",
     "electron-builder": "^26.18.0",
-    "typescript": "^5"
+    "typescript": "^5",
+    "vitest": "^3.2.4"
   }
 }

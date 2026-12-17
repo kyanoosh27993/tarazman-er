@@ -1,0 +1,779 @@
+/* ============================================================
+   موج ۲ (DEC-14 — رفع T-R06-01/T-R07-01) — تست‌های واحد مالی ترازمان_ERP
+   چارچوب: vitest — محیط: node (منطق خالص rules/jalali/format/dataStamp)
+   بخش اول = مهاجرت دقیق ۲۳ آزمون هارنس رگرسیون موج ۱ (scripts/regression-wave1.mjs)
+   بخش دوم = تست‌های جدید زیرساخت و حسابداری تا بیش از ۵۰ آزمون الزامی شورا
+   اجرا: npx vitest run
+   ============================================================ */
+import { describe, it, expect } from 'vitest';
+import * as R from '../lib/rules';
+import * as J from '../lib/jalali';
+import * as F from '../lib/format';
+import { seedAccounts } from '../lib/store';
+import {
+  APP_VERSION, makeDataStamp, decideStampConflict, extractStamp, semverGreater,
+  persistPartialize, buildBackupPayload, PERSIST_UI_KEYS,
+} from '../lib/dataStamp';
+import { packageVersionMatchesApp } from './helpers';
+
+/* ---------- کمکی‌های سناریو (همان ساختار هارنس موج ۱) ---------- */
+function mkData(): any {
+  return {
+    warehouses: [
+      { id: 'wh-main', code: 'W1', title: 'انبار مرکزی', keeper: '' },
+      { id: 'wh-b', code: 'W2', title: 'انبار فرعی', keeper: '' },
+    ],
+    invoices: [], wareMoves: [],
+    items: [{ id: 'i1', code: 'K1', title: 'روغن', unit: 'عدد', buyPrice: 100, sellPrice: 120, vatable: false }],
+    sanads: [], accounts: [], partners: [], checks: [], petty: [], productions: [],
+  };
+}
+const row = (itemId: string, qty: number, price: number, extra?: object) =>
+  ({ id: 'r' + Math.random().toString(36).slice(2), itemId, qty, price, discount: 0, vatRate: 0, vatable: false, ...extra });
+const inv = (id: string, kind: any, rows: any[], extra?: object) =>
+  ({ id, no: 1, date: '1405-09-20', kind, partnerId: 'p1', rows, desc: '', ...extra });
+const move = (id: string, kind: any, warehouseId: string, itemId: string, qty: number, unitPrice: number, extra?: object) =>
+  ({ id, no: 1, date: '1405-09-20', kind, warehouseId, itemId, qty, unitPrice, desc: '', ...extra });
+const emp = (over?: Partial<R.Employee>): R.Employee => ({
+  id: 'e1', code: 'E1', title: 'علی', nationalId: '0079123456', personnelNo: '۱',
+  baseSalary: 220_000_000, kids: 1, married: true, shiftType: 'none', accountNo: '', active: true, ...over,
+});
+
+const sum = (rows: { bed?: number; bes?: number }[]) => ({
+  bed: rows.reduce((t, d) => t + (d.bed || 0), 0),
+  bes: rows.reduce((t, d) => t + (d.bes || 0), 0),
+});
+
+/* ============================================================
+   بخش اول — مهاجرت ۲۳ آزمون هارنس موج ۱
+   ============================================================ */
+describe('موج ۱ — رگرسیون بحرانی‌ها (مهاجرت به vitest)', () => {
+  it('T-R38-1: کسر دوبار انتقال رفع شده — مرکزی ۷ / فرعی ۳ / دفتری ۱۰', () => {
+    const d = mkData();
+    d.invoices.push(inv('buy1', 'buy', [row('i1', 10, 100)]));
+    d.wareMoves.push(move('mv-disp', 'in', 'wh-main', 'i1', 10, 100, { fromInvoiceId: 'buy1' }));
+    d.invoices.push(inv('buy2', 'buy', [row('i1', 10, 100)], { fromMoveId: 'mv-disp' }));
+    d.wareMoves.push(move('mv-t', 'transfer', 'wh-main', 'i1', 3, 100, { toWarehouseId: 'wh-b' }));
+    expect(R.warehouseStock(d, 'wh-main', 'i1')).toBe(7);
+    expect(R.warehouseStock(d, 'wh-b', 'i1')).toBe(3);
+    expect(R.bookStock(d, 'i1')).toBe(10);
+  });
+
+  it('T-R38-1b: انتقال فرعی→مرکزی بدون دوبارشماری', () => {
+    const d = mkData();
+    d.invoices.push(inv('buy1', 'buy', [row('i1', 10, 100)]));
+    d.wareMoves.push(move('mv-t', 'transfer', 'wh-b', 'i1', 3, 100, { toWarehouseId: 'wh-main' }));
+    expect(R.warehouseStock(d, 'wh-main', 'i1')).toBe(13);
+    expect(R.warehouseStock(d, 'wh-b', 'i1')).toBe(-3);
+  });
+
+  it('T-R38-2: فاکتور نمایشی از میانگین حذف شده — ۱۵۰ نه ۱۳۳', () => {
+    const d = mkData();
+    d.wareMoves.push(move('mv-src', 'in', 'wh-main', 'i1', 5, 100));
+    d.invoices.push(inv('inv-disp', 'buy', [row('i1', 5, 100)], { fromMoveId: 'mv-src' }));
+    d.invoices.push(inv('inv-norm', 'buy', [row('i1', 5, 200)]));
+    expect(R.weightedAvgCost(d, 'i1', 0)).toBe(150);
+  });
+
+  it('T-R38-2b: مسیر معکوس هم ۱۵۰', () => {
+    const d = mkData();
+    d.invoices.push(inv('inv-src', 'buy', [row('i1', 5, 100)]));
+    d.wareMoves.push(move('mv-disp', 'in', 'wh-main', 'i1', 5, 100, { fromInvoiceId: 'inv-src' }));
+    d.invoices.push(inv('inv-norm', 'buy', [row('i1', 5, 200)]));
+    expect(R.weightedAvgCost(d, 'i1', 0)).toBe(150);
+  });
+
+  it('T-R38-5: فاکتور با destWarehouseId در انبار تعلق شمرده می‌شود', () => {
+    const d = mkData();
+    d.invoices.push(inv('buy1', 'buy', [row('i1', 10, 100)], { destWarehouseId: 'wh-b' }));
+    expect(R.warehouseStock(d, 'wh-b', 'i1')).toBe(10);
+    expect(R.warehouseStock(d, 'wh-main', 'i1')).toBe(0);
+  });
+
+  it('T-R34-01: سند حقوق با کسورات دیگر متوازن (بستانکار ۲۱۰۷)', () => {
+    const line = R.calcPayrollLine(emp(), { empId: 'e1', days: 30, overtimeHours: 0, nightHours: 0, fixedAllow: 0, bonus: 0, otherDed: 20_000_000 } as any);
+    const run = { id: 'r1', yearMonth: '1405-09', date: '1405-09-26', desc: '', lines: [line] };
+    const drafts = R.sanadRowsPayroll(run as any, { salary: '5201', insEmp: '5202', insPay: '2106', taxSal: '2105', bank: '1102', otherDedPay: '2107' });
+    const t = sum(drafts);
+    expect(t.bed).toBe(t.bes);
+    const loan = drafts.find(d => d.accountId === '2107');
+    expect(loan?.bes || 0).toBe(20_000_000);
+  });
+
+  it('T-R28-2: مبنای مالیات حقوق طبق ماده ۹۲ (مسکن/بن معاف) با بازمحاسبه مستقل', () => {
+    const line = R.calcPayrollLine(emp({ baseSalary: 500_000_000, kids: 0, married: false }), { empId: 'e1', days: 30, overtimeHours: 0, nightHours: 0, fixedAllow: 0, bonus: 0, otherDed: 0 } as any);
+    const seniors = Math.round(R.RATES_1405.baseSeniors * 30);
+    const insRaw = 500_000_000 + seniors + R.RATES_1405.housing + R.RATES_1405.basket;
+    const insW = Math.round(Math.min(insRaw, R.RATES_1405.minMonthWage * 7) * 0.07);
+    const expectBase = insRaw - R.RATES_1405.housing - R.RATES_1405.basket - insW;
+    const expectTax = Math.round((expectBase - 400_000_000) * 0.10);
+    expect(line.taxBase).toBe(expectBase);
+    expect(line.tax).toBe(expectTax);
+  });
+
+  it('T-R28-2b: حداقل‌بگیر — مالیات صفر', () => {
+    const line = R.calcPayrollLine(emp({ baseSalary: R.RATES_1405.minMonthWage, kids: 0, married: false }), { empId: 'e1', days: 30, overtimeHours: 0, nightHours: 0, fixedAllow: 0, bonus: 0, otherDed: 0 } as any);
+    expect(line.tax).toBe(0);
+  });
+
+  it('DEC-13: بن کارگری آذر ۲۲م / دی ۵۲م؛ سنوات ۱۶۶٬۶۶۷', () => {
+    expect(R.basketOfMonth('1405-09')).toBe(22_000_000);
+    expect(R.basketOfMonth('1405-10')).toBe(52_000_000);
+    expect(R.basketOfMonth('1406-01')).toBe(52_000_000);
+    expect(R.RATES_1405.baseSeniors).toBe(166_667);
+  });
+
+  it('DEC-13b: لیست دی — بن ۵۲٬۰۰۰٬۰۰۰', () => {
+    const line = R.calcPayrollLine(emp({ baseSalary: R.RATES_1405.minMonthWage, kids: 0, married: false }), { empId: 'e1', days: 30, overtimeHours: 0, nightHours: 0, fixedAllow: 0, bonus: 0, otherDed: 0 } as any, R.RATES_1405, '1405-10');
+    expect(line.basket).toBe(52_000_000);
+  });
+
+  it('T-R23-04: حساب طرف سند چک = counterAccId', () => {
+    const am = { checksIn: '1105', ar: '1104', ap: '2101', bank: '1102', checksOut: '2102' } as any;
+    const c = { id: 'c1', no: 1, checkNo: '12345', date: '', dueDate: '', kind: 'incoming', bank: '', amount: 10_000_000, partnerId: '', desc: '', status: 'flow', counterAccId: '1106' };
+    const bes = R.sanadRowsCheck(c as any, 'issue', am).find(r => r.bes && r.bes > 0);
+    expect(bes?.accountId).toBe('1106');
+  });
+
+  it('T-R23-04b: بدون counterAccId → پیش‌فرض ۱۱۰۴', () => {
+    const am = { checksIn: '1105', ar: '1104', ap: '2101', bank: '1102', checksOut: '2102' } as any;
+    const c = { id: 'c1', no: 1, checkNo: '12345', date: '', dueDate: '', kind: 'incoming', bank: '', amount: 10_000_000, partnerId: '', desc: '', status: 'flow' };
+    const bes = R.sanadRowsCheck(c as any, 'issue', am).find(r => r.bes && r.bes > 0);
+    expect(bes?.accountId).toBe('1104');
+  });
+
+  it('T-R26-02: بستن سال قفل + افتتاحیه متوازن با ۳۱۰۲ (سرمایه+سود) بدون نشت موقت', () => {
+    const s: any[] = [];
+    const mk = (no: number, desc: string, rows: any[][], locked: boolean) => ({
+      id: 's' + no, no, date: '1405-09-20', desc,
+      rows: rows.map((r, i) => ({ id: 'r' + no + '-' + i, accountId: r[0], desc: r[1], bed: r[2] || 0, bes: r[3] || 0 })),
+      status: locked ? 'locked' : 'final', auto: true, ref: '', aatf: no,
+    });
+    s.push(mk(1, 'افتتاحیه', [['110201', 'ورود سرمایه', 5_000_000_000, 0], ['310201', 'سرمایه', 0, 5_000_000_000]], false));
+    s.push(mk(2, 'فروش', [['110401', 'دریافتنی', 4_620_000, 0], ['410101', 'فروش', 0, 4_200_000], ['210401', 'مالیات فروش', 0, 420_000]], false));
+    s.push(mk(3, 'COGS', [['510201', 'بهای فروش‌رفته', 3_570_000, 0], ['120101', 'موجودی', 0, 3_570_000]], false));
+    const accounts = [
+      { id: '110201', code: '110201', title: 'بانک', group: 'asset', kind: 'debtor', isLeaf: true },
+      { id: '310201', code: '310201', title: 'سرمایه', group: 'equity', kind: 'creditor', isLeaf: true },
+      { id: '110401', code: '110401', title: 'دریافتنی', group: 'asset', kind: 'debtor', isLeaf: true },
+      { id: '410101', code: '410101', title: 'فروش', group: 'income', kind: 'creditor', isLeaf: true },
+      { id: '210401', code: '210401', title: 'مالیات فروش', group: 'liability', kind: 'creditor', isLeaf: true },
+      { id: '510201', code: '510201', title: 'بهای فروش‌رفته', group: 'expense', kind: 'debtor', isLeaf: true },
+      { id: '120101', code: '120101', title: 'موجودی', group: 'asset', kind: 'debtor', isLeaf: true },
+    ] as any[];
+    const closeRows = R.sanadRowsCloseYear(s, accounts, '310201');
+    const ct = sum(closeRows);
+    expect(ct.bed).toBe(ct.bes);
+    s.push({ id: 's-close', no: 4, date: '1405-12-29', desc: 'بستن', rows: closeRows.map((r, i) => ({ id: 'cr' + i, accountId: r.accountId, desc: r.desc, bed: r.bed || 0, bes: r.bes || 0 })), status: 'locked', auto: true, ref: 'بستن سال مالی', aatf: 4 });
+    const openRows = R.sanadRowsOpening(s, accounts);
+    const ot = sum(openRows);
+    expect(ot.bed).toBe(ot.bes);
+    const acc3102 = openRows.find(r => r.accountId === '310201');
+    expect(acc3102?.bes || 0).toBe(5_000_630_000);
+    expect(openRows.some(r => r.accountId === '410101' || r.accountId === '510201')).toBe(false);
+  });
+
+  it('T-R39-2: اصلاحیه انبارگردانی با حواله واقعی — شمارش بعدی صفر مغایرت', () => {
+    const d = mkData();
+    d.invoices.push(inv('buy1', 'buy', [row('i1', 5, 100)]));
+    expect(R.bookStock(d, 'i1')).toBe(5);
+    const avg = R.weightedAvgCost(d, 'i1', 0);
+    d.wareMoves.push(move('mv-ic', 'out', 'wh-main', 'i1', 2, avg, { desc: 'اصلاحیه انبارگردانی شماره ۱ — کسری ۲' }));
+    expect(R.bookStock(d, 'i1')).toBe(3);
+  });
+
+  it('T-R46-1: JSON مودیان — tins=شرکت، bid=خریدار، برگشت=۴، sstid از کالا', () => {
+    const d = mkData();
+    d.items[0].itemTaxId = 'AP270099900000010008';
+    const p = { id: 'p1', code: 'P1', title: 'خریدار', type: 'customer', phone: '', nationalId: '14009876543' } as any;
+    const company = { title: 'شرکت', nationalId: '14005556677', economicCode: '', address: '', phone: '', moadianSellerId: '' };
+    const doc = { id: 'm1', no: 1, invoiceId: 'x', kind: 'first', subject: 'return', date: '', status: 'draft' } as any;
+    const invx = inv('x', 'sell', [row('i1', 2, 1_000, { vatable: true, vatRate: 10 })]);
+    const j = R.moadianJson(doc, invx, p, R.invoiceTotals(invx), company, d.items);
+    expect(j.tins).toBe('14005556677');
+    expect(j.bid).toBe('14009876543');
+    expect(j.ins).toBe(4);
+    expect(j.items[0].sstid).toBe('AP270099900000010008');
+  });
+
+  it('T-R46-2: استعلام شبیه‌ساز بدون تصادف و بدون تغییر وضعیت', () => {
+    const doc = { id: 'm1', no: 1, invoiceId: 'x', kind: 'first', subject: 'main', date: '', status: 'pending' };
+    const a = R.moadianSimResponse(doc as any);
+    const b = R.moadianSimResponse(doc as any);
+    expect(a.status).toBe('pending');
+    expect(b.status).toBe('pending');
+    expect(a.note).toBe(b.note);
+    expect(a.note.includes('مودیان')).toBe(true);
+  });
+
+  it('T-R22-01: گارد حذف — پیش‌نویس مجاز، قطعی/قفل مسدود', () => {
+    const mk = (status: any) => R.assertSanadRemovable({ status, auto: true, no: 1, date: '', desc: '', rows: [], ref: '', aatf: 1 } as any, true);
+    expect(mk('draft').ok).toBe(true);
+    expect(mk('final').ok).toBe(false);
+    expect(mk('locked').ok).toBe(false);
+  });
+
+  it('T-R40-1: حواله متناظر مشترک — خرید→رسید در انبار تعلق؛ فروش→حواله خروج', () => {
+    const d = mkData();
+    const res = R.movesForInvoiceRows(d, [row('i1', 4, 100)], { invKind: 'buy', invNo: 1, invDate: '1405-09-20', invId: 'i-buy', sanadId: 's1', destWarehouseId: 'wh-b', startNo: 1, kindLabel: 'فاکتور خرید' });
+    const res2 = R.movesForInvoiceRows(d, [row('i1', 2, 200)], { invKind: 'sell', invNo: 2, invDate: '1405-09-20', invId: 'i-sell', sanadId: 's2', startNo: res.nextNo, kindLabel: 'فاکتور فروش' });
+    expect(res.moves.length).toBe(1);
+    expect(res.moves[0].kind).toBe('in');
+    expect(res.moves[0].warehouseId).toBe('wh-b');
+    expect(res.moves[0].fromInvoiceId).toBe('i-buy');
+    expect(res2.moves[0].kind).toBe('out');
+  });
+
+  it('T-R35-003: کارکرد از حضور — ۲ روز مرخصی بدون حقوق از ۳۰ روز = ۲۸', () => {
+    const a = { id: 'a1', empId: 'e1', yearMonth: '1405-09', present: 27, leavePaid: 1, leaveSick: 0, leaveUnpaid: 2, mission: 0, absent: 0 };
+    expect(R.attendanceWorkdays(a as any)).toBe(28);
+  });
+
+  it('T-R04-01: storageUsage بدون localStorage — صفر و بدون خطا', () => {
+    const u = R.storageUsage();
+    expect(u.bytes).toBe(0);
+    expect(u.warn).toBe(false);
+  });
+
+  it('DEC-01: هش/راستی رمز PBKDF2 — درست/غلط/خالی + salt یکتا', async () => {
+    const h1 = await R.hashPassword('secret123');
+    const h2 = await R.hashPassword('secret123');
+    expect(await R.verifyPassword('secret123', h1)).toBe(true);
+    expect(await R.verifyPassword('wrong', h1)).toBe(false);
+    expect(await R.verifyPassword('secret123', undefined)).toBe(false);
+    expect(h1.split('$')[2]).not.toBe(h2.split('$')[2]);
+  });
+
+  it('T-R50-2: منطق dataLost — اولین اجرا/سالم/نابودی', () => {
+    function rehydrate(accounts: any[], heartbeat: string | null) {
+      let dataLost = false;
+      const wasEverUsed = heartbeat === '1';
+      if (!accounts.length) { if (wasEverUsed) dataLost = true; }
+      return dataLost;
+    }
+    expect(rehydrate([], null)).toBe(false);
+    expect(rehydrate([{}], '1')).toBe(false);
+    expect(rehydrate([], '1')).toBe(true);
+  });
+
+  it('REFERENCE-7: سناریوی مرجع ۷ سند — اعداد طلایی PROGRESS', () => {
+    const d = mkData();
+    d.invoices.push(inv('b1', 'buy', [row('i1', 10, 1_800_000, { vatable: true, vatRate: 10 })]));
+    d.invoices.push(inv('s1', 'sell', [row('i1', 2, 2_100_000, { vatable: true, vatRate: 10 })]));
+    const avg = R.weightedAvgCost(d, 'i1', 0);
+    const tb = d.invoices.map(x => R.invoiceTotals(x));
+    expect(avg).toBe(1_800_000);
+    expect(tb[0].total).toBe(19_800_000);
+    expect(tb[1].total).toBe(4_620_000);
+    expect(R.bookStock(d, 'i1')).toBe(8);
+  });
+});
+
+/* ============================================================
+   بخش دوم — موج ۲: حسابداری، قوانین ۱۴۰۵، زیرساخت dataStamp/persist/پشتیبان
+   ============================================================ */
+describe('اسناد خودکار — تراز و سرفصل درست (قانون یکپارچگی)', () => {
+  const am = (over?: object) => ({
+    cash: '1101', bank: '1102', petty: '1103', ar: '1104', ap: '2101',
+    sales: '4101', purchases: '5101', vatIn: '2103', vatOut: '2104',
+    checksIn: '1105', checksOut: '2102', inventory: '1201',
+    salaryExp: '5201', insEmpExp: '5202', adminExp: '5203',
+    salaryTaxPay: '2105', insPayable: '2106', cogs: '5102',
+    guarRecv: '8101', guarIssued: '8102', guarCounter: '8103',
+    wasteExp: '5204', carriageExp: '5205', ovhAbsorbed: '5103',
+    transIn: '8105', transOut: '8104', convertDiff: '5206', otherDedPay: '2107', ...over,
+  }) as any;
+
+  it('سند فاکتور فروش متوازن است (AR=فروش+مالیات)', () => {
+    const invx = inv('s1', 'sell', [row('i1', 2, 1_000_000, { vatable: true, vatRate: 10 })]) as any;
+    const rows = R.sanadRowsInvoiceSell(invx, am());
+    const t = sum(rows);
+    expect(t.bed).toBe(t.bes);
+    expect(rows[0].accountId).toBe('1104');
+    expect(rows[0].bed).toBe(2_200_000);
+  });
+
+  it('سند برگشت از فروش معکوس فروش است (بدهکار فروش/مالیات — بستانکار دریافتنی)', () => {
+    const invx = inv('sr1', 'sellReturn', [row('i1', 1, 1_000_000, { vatable: true, vatRate: 10 })]) as any;
+    const rows = R.sanadRowsInvoiceSell(invx, am());
+    const t = sum(rows);
+    expect(t.bed).toBe(t.bes);
+    expect(rows.some(r => r.accountId === '4101' && r.bed)).toBe(true);
+    expect(rows.some(r => r.accountId === '1104' && r.bes)).toBe(true);
+  });
+
+  it('سند فاکتور فروش با ctx دسته کالا در سرفصل دسته ثبت می‌شود (ماده ۲)', () => {
+    const invx = inv('s1', 'sell', [row('i1', 1, 500_000, { vatable: false })]) as any;
+    const ctx = { accOf: () => ({ salesAccId: '410199' }) };
+    const rows = R.sanadRowsInvoiceSell(invx, am(), ctx);
+    expect(rows.some(r => r.accountId === '410199' && r.bes)).toBe(true);
+  });
+
+  it('سند رسید انبار متوازن (موجودی بدهکار / طرف حساب بستانکار)', () => {
+    const rows = R.sanadRowsWareMove(move('m1', 'in', 'wh-main', 'i1', 5, 200) as any, am(), '2101');
+    const t = sum(rows);
+    expect(t.bed).toBe(t.bes);
+    expect(t.bed).toBe(1_000);
+  });
+
+  it('سند حواله مصرفی در حساب مصرف می‌رود (۵۲۰۳)', () => {
+    const rows = R.sanadRowsWareMove(move('m1', 'consume', 'wh-main', 'i1', 2, 150) as any, am(), '');
+    expect(rows[0].accountId).toBe('5203');
+    const t = sum(rows);
+    expect(t.bed).toBe(t.bes);
+  });
+
+  it('سند انتقال بین انبارها انتظامی ۸۱۰۴/۸۱۰۵ متوازن', () => {
+    const rows = R.sanadRowsWareMove(move('m1', 'transfer', 'wh-main', 'i1', 3, 1_800_000, { toWarehouseId: 'wh-b' }) as any, am(), '');
+    expect(rows.map(r => r.accountId).sort()).toEqual(['8104', '8105']);
+    const t = sum(rows);
+    expect(t.bed).toBe(t.bes);
+    expect(t.bed).toBe(5_400_000);
+  });
+
+  it('سند حواله ضایعات در ۵۲۰۴ و حمل در ۵۲۰۵', () => {
+    const w = R.sanadRowsWareMove(move('m1', 'waste', 'wh-main', 'i1', 1, 90) as any, am(), '');
+    const c = R.sanadRowsWareMove(move('m2', 'carriage', 'wh-main', 'i1', 1, 40) as any, am(), '');
+    expect(w[0].accountId).toBe('5204');
+    expect(c[0].accountId).toBe('5205');
+  });
+
+  it('سند تبدیل کالا با اختلاف بهاء متوازن است (هر دو جهت)', () => {
+    const plus = R.sanadRowsWareMove(move('m1', 'convert', 'wh-main', 'i1', 1, 100, { toQty: 1, toUnitPrice: 120 }) as any, am(), '');
+    expect(sum(plus).bed).toBe(sum(plus).bes);
+    expect(plus.some(r => r.accountId === '5206' && r.bes)).toBe(true);
+    const minus = R.sanadRowsWareMove(move('m2', 'convert', 'wh-main', 'i1', 1, 150, { toQty: 1, toUnitPrice: 120 }) as any, am(), '');
+    expect(sum(minus).bed).toBe(sum(minus).bes);
+    expect(minus.some(r => r.accountId === '5206' && r.bed)).toBe(true);
+  });
+
+  it('سند دریافت/پرداخت خزانه متوازن و در حساب درست', () => {
+    const rec = R.sanadRowsTreasury({ id: 't1', no: 1, date: '1405-09-20', type: 'receive', method: 'bank', treasuryAccId: '110201', counterAccId: '110401', amount: 5_000_000, desc: '' } as any);
+    const pay = R.sanadRowsTreasury({ id: 't2', no: 2, date: '1405-09-20', type: 'pay', method: 'cash', treasuryAccId: '110101', counterAccId: '210101', amount: 2_000_000, desc: '' } as any);
+    expect(sum(rec).bed).toBe(sum(rec).bes);
+    expect(sum(pay).bed).toBe(sum(pay).bes);
+    expect(rec[0].accountId).toBe('110201');
+    expect(pay.find(r => r.bes)!.accountId).toBe('110101');
+  });
+
+  it('سند تخصیص تنخواه متوازن (تنخواه بدهکار / صندوق بستانکار)', () => {
+    const rows = R.sanadRowsPetty({ id: 'p1', no: 1, date: '1405-09-20', type: 'allocate', amount: 10_000_000, desc: '', accountId: '' } as any, am());
+    expect(sum(rows).bed).toBe(sum(rows).bes);
+    expect(rows[0].accountId).toBe('1103');
+    expect(rows[1].accountId).toBe('1101');
+  });
+
+  it('سند تضمین دریافتی انتظامی متوازن (گروه ۸)', () => {
+    const g = { id: 'g1', no: 1, date: '1405-09-20', kind: 'check', direction: 'received', amount: 50_000_000, desc: '', partnerId: 'p1', status: 'held', counterAccId: '110401' } as any;
+    const rows = R.sanadRowsGuarantee(g, am());
+    const t = sum(rows);
+    expect(t.bed).toBe(t.bes);
+  });
+
+  it('سند COGS فروش در انبار دائمی (۵۱۰۲ بدهکار / ۱۲۰۱ بستانکار)', () => {
+    const invx = inv('s1', 'sell', [row('i1', 2, 1_000_000)]) as any;
+    const rows = R.sanadRowsCogs(invx, [{ id: 'i1' } as any], { cogs: '5102', inventory: '1201' }, () => 600_000);
+    const t = sum(rows);
+    expect(t.bed).toBe(t.bes);
+    expect(t.bed).toBe(1_200_000);
+  });
+
+  it('addSanadAuto منطق تراز: assert سند ناتراز را رد می‌کند', () => {
+    const bad = [{ accountId: '110201', desc: 'a', bed: 100 }, { accountId: '310201', desc: 'b', bes: 90 }];
+    const res = R.assertSanadBalanced(bad);
+    expect(res.ok).toBe(false);
+    expect(res.bed - res.bes).toBe(10);
+    const good = [{ accountId: '110201', desc: 'a', bed: 100 }, { accountId: '310201', desc: 'b', bes: 100 }];
+    expect(R.assertSanadBalanced(good).ok).toBe(true);
+  });
+
+  it('بازرسی یکپارچگی: فاکتور بدون سند = خرابی block (ماده ۸)', () => {
+    const d = mkData();
+    d.invoices.push(inv('s1', 'sell', [row('i1', 1, 100)]));
+    d.wareMoves.push(move('m1', 'out', 'wh-main', 'i1', 1, 100, { fromInvoiceId: 's1' }));
+    const issues = R.integrationAudit({ invoices: d.invoices, wareMoves: d.wareMoves, sanads: [], productions: [] });
+    expect(issues.some(i => i.severity === 'block' && i.scope === 'فاکتور')).toBe(true);
+  });
+});
+
+describe('قوانین مالی ۱۴۰۵ — استنادهای رسمی', () => {
+  it('ثابت‌های مصوب ۱۴۰۵', () => {
+    expect(R.RATES_1405.minMonthWage).toBe(166_255_500);
+    expect(R.RATES_1405.minDayWage).toBe(5_541_850);
+    expect(R.RATES_1405.housing).toBe(30_000_000);
+    expect(R.RATES_1405.baseSeniors).toBe(166_667);
+    expect(R.RATES_1405.vat).toBe(10);
+  });
+
+  it('معافیت مالیات حقوق از پله اول مشتق می‌شود (منبع یگانه)', () => {
+    expect(R.SALARY_EXEMPT_MONTHLY).toBe(400_000_000);
+    expect(R.SALARY_EXEMPT_MONTHLY).toBe(R.SALARY_TAX_BRACKETS_1405[0].to);
+  });
+
+  it('مالیات حقوق: پله ۱۰٪ مازاد ۴۰۰م و سقف ۳۰٪ مازاد ۱٫۴ میلیارد', () => {
+    expect(R.calcSalaryTax(400_000_000)).toBe(0);
+    expect(R.calcSalaryTax(800_000_000)).toBe(40_000_000);
+    // 400..800=10% → 40M؛ 800..1000=15% → 30M؛ 1000..1200=20% → 40M؛ 1200..1400=25% → 50M؛ مازاد 200M×30%=60M
+    expect(R.calcSalaryTax(1_600_000_000)).toBe(220_000_000);
+  });
+
+  it('اضافه‌کاری ×۱٫۴ مبنای ۲۲۰ ساعت', () => {
+    const line = R.calcPayrollLine(emp(), { empId: 'e1', days: 30, overtimeHours: 10, nightHours: 0, fixedAllow: 0, bonus: 0, otherDed: 0 } as any);
+    expect(line.overtime).toBe(Math.round((220_000_000 / 220) * 1.4 * 10));
+  });
+
+  it('شب‌کاری ۳۵٪', () => {
+    const line = R.calcPayrollLine(emp(), { empId: 'e1', days: 30, overtimeHours: 0, nightHours: 8, fixedAllow: 0, bonus: 0, otherDed: 0 } as any);
+    expect(line.nightAdd).toBe(Math.round((220_000_000 / 220) * 0.35 * 8));
+  });
+
+  it('نوبت‌کاری صبح‌عصر ۱۰٪ / سه‌نوبت ۱۵٪', () => {
+    const me = R.calcPayrollLine(emp({ shiftType: 'me' }), { empId: 'e1', days: 30, overtimeHours: 0, nightHours: 0, fixedAllow: 0, bonus: 0, otherDed: 0 } as any);
+    const three = R.calcPayrollLine(emp({ shiftType: 'three' }), { empId: 'e1', days: 30, overtimeHours: 0, nightHours: 0, fixedAllow: 0, bonus: 0, otherDed: 0 } as any);
+    expect(me.shiftAdd).toBe(Math.round(220_000_000 * 0.10));
+    expect(three.shiftAdd).toBe(Math.round(220_000_000 * 0.15));
+  });
+
+  it('سقف بیمه ماده ۳۶ = ۷× حداقل مزد با پرچم capped', () => {
+    const line = R.calcPayrollLine(emp({ baseSalary: 2_000_000_000, kids: 0, married: false }), { empId: 'e1', days: 30, overtimeHours: 0, nightHours: 0, fixedAllow: 0, bonus: 0, otherDed: 0 } as any);
+    expect(line.capped).toBe(true);
+    expect(line.insBase).toBe(R.RATES_1405.minMonthWage * 7);
+  });
+
+  it('حق اولاد سقف ۲ فرزند', () => {
+    const two = R.calcPayrollLine(emp({ kids: 2 }), { empId: 'e1', days: 30, overtimeHours: 0, nightHours: 0, fixedAllow: 0, bonus: 0, otherDed: 0 } as any);
+    const four = R.calcPayrollLine(emp({ kids: 4 }), { empId: 'e1', days: 30, overtimeHours: 0, nightHours: 0, fixedAllow: 0, bonus: 0, otherDed: 0 } as any);
+    expect(four.child).toBe(two.child);
+    expect(two.child).toBe(R.RATES_1405.child * 2);
+  });
+});
+
+describe('فاکتور و کالا', () => {
+  it('rowCalc: خالص = مقدار×قیمت − تخفیف؛ مالیات فقط کالای مشمول', () => {
+    const c = R.rowCalc({ id: 'r', itemId: 'i1', qty: 4, price: 1_000, discount: 500, vatable: true, vatRate: 10 } as any);
+    expect(c.net).toBe(3_500);
+    expect(c.vat).toBe(350);
+    expect(c.total).toBe(3_850);
+    const c0 = R.rowCalc({ id: 'r', itemId: 'i1', qty: 4, price: 1_000, discount: 0, vatable: false, vatRate: 0 } as any);
+    expect(c0.vat).toBe(0);
+  });
+
+  it('invoiceTotals با چند ردیف و تخفیف', () => {
+    const invx = { rows: [row('i1', 2, 1_000, { discount: 200, vatable: true, vatRate: 10 }), row('i1', 1, 500, { vatable: false })] };
+    const t = R.invoiceTotals(invx as any);
+    expect(t.gross).toBe(2_500);
+    expect(t.discount).toBe(200);
+    expect(t.net).toBe(2_300);
+    expect(t.vat).toBe(180);
+    expect(t.total).toBe(2_480);
+  });
+
+  it('کد ساختاری کالا GGSSCC-NNN و شمارش تفضیلی', () => {
+    const data = {
+      items: [],
+      itemGroups: [{ id: 'g1', code: '02', title: 'کالا', active: true }],
+      itemSubs: [{ id: 's1', code: '01', title: 'عمومی', groupId: 'g1', active: true }],
+      itemCats: [{ id: 'c1', code: '01', title: 'دسته', subId: 's1', active: true }],
+    };
+    const c1 = R.nextItemCode(data as any, 'c1');
+    expect(c1).toBe('020101-001');
+    data.items.push({ id: 'x', code: c1, catId: 'c1' } as any);
+    expect(R.nextItemCode(data as any, 'c1')).toBe('020101-002');
+  });
+
+  it('itemChain: گروه/زیرگروه/دسته کالا', () => {
+    const g = { id: 'g1', code: '01', title: 'G', active: true };
+    const s = { id: 's1', code: '01', title: 'S', groupId: 'g1', active: true };
+    const c = { id: 'c1', code: '01', title: 'C', subId: 's1', active: true };
+    const it = { id: 'i1', catId: 'c1' } as any;
+    const ch = R.itemChain({ itemGroups: [g], itemSubs: [s], itemCats: [c] }, it);
+    expect(ch.group?.id).toBe('g1');
+    expect(ch.sub?.id).toBe('s1');
+    expect(ch.cat?.id).toBe('c1');
+  });
+
+  it('واحد شمارش دوم: کارتن×۱۲', () => {
+    expect(R.unit2ToBase(3, 12)).toBe(36);
+    expect(R.unit2ToBase(3, undefined)).toBe(3);
+  });
+});
+
+describe('کتاب اسناد — عطف، ترتیب، شماره‌ها', () => {
+  const s = (no: number, date: string, status: any, aatf?: number) => ({
+    id: 's' + no, no, date, desc: '', rows: [], status, auto: false, ref: '', aatf: aatf ?? no,
+  }) as any;
+
+  it('newSanadNo/newAatf بعدی', () => {
+    expect(R.newSanadNo([s(1, '1405-09-20', 'final'), s(3, '1405-09-21', 'final')])).toBe(4);
+    expect(R.newAatf([s(1, '1405-09-20', 'final', 5)])).toBe(6);
+  });
+
+  it('freeSanadNos شماره‌های جاافتاده را می‌یابد (گزارش ممیزی)', () => {
+    expect(R.freeSanadNos([s(1, '1405-09-20', 'final'), s(3, '1405-09-21', 'final'), s(6, '1405-09-22', 'final')])).toEqual([2, 4, 5]);
+    expect(R.freeSanadNos([s(2, '1405-09-20', 'final')])).toEqual([1]);
+  });
+
+  it('canCreateSanadOnDate: ثبت قبل از آخرین سند قطعی ممنوع (بند ۵)', () => {
+    const sanads = [s(1, '1405-09-20', 'final'), s(2, '1405-09-25', 'draft')];
+    // بازه مرتب‌شده تا آخرین سند «قطعی» است (پیش‌نویس‌ها شمرده نمی‌شوند)
+    expect(R.canCreateSanadOnDate(sanads, '1405-09-19')).toBe(false);
+    expect(R.canCreateSanadOnDate(sanads, '1405-09-22')).toBe(true);
+    expect(R.canCreateSanadOnDate([], '1405-01-01')).toBe(true);
+  });
+
+  it('sortSanads: پیش‌نویس‌ها در شماره‌های آزاد قطعی می‌شوند؛ قطعی‌ها ثابت', () => {
+    const sanads = [s(1, '1405-09-20', 'final'), s(3, '1405-09-19', 'draft'), s(2, '1405-09-21', 'final')];
+    const res = R.sortSanads(sanads, { untilDate: '1405-09-20' });
+    expect(res.count).toBe(1);
+    const draft = res.sanads.find(x => x.id === 's3')!;
+    expect(draft.status).toBe('final');
+    // شماره‌های اشغال کتاب {۱،۲} — اولین شمارهٔ آزاد = ۳
+    expect(draft.no).toBe(3);
+    expect(res.sanads.find(x => x.id === 's1')!.no).toBe(1);
+    expect(res.sanads.find(x => x.id === 's2')!.no).toBe(2);
+  });
+
+  it('ensureAatf: اسناد بی‌عطف بر اساس (تاریخ، شماره) عطف می‌گیرند', () => {
+    const a = { id: 'a', no: 2, date: '1405-09-21', desc: '', rows: [], status: 'final', auto: false, ref: '' } as any;
+    const b = { id: 'b', no: 1, date: '1405-09-20', desc: '', rows: [], status: 'final', auto: false, ref: '' } as any;
+    const out = R.ensureAatf([a, b]);
+    const byId = new Map(out.map(x => [x.id, x.aatf]));
+    expect(byId.get('b')).toBe(1);
+    expect(byId.get('a')).toBe(2);
+  });
+
+  it('sanadFromDraft: پیش‌نویس، ردیف‌های صفر حذف، عطف اختیاری', () => {
+    const s = R.sanadFromDraft(5, '1405-09-20', 'تست', [
+      { accountId: '110201', desc: 'bed', bed: 100, bes: 0 },
+      { accountId: '310201', desc: 'bes', bed: 0, bes: 100 },
+      { accountId: 'x', desc: 'zero', bed: 0, bes: 0 },
+    ], true, 'مرجع', { aatf: 7 });
+    expect(s.status).toBe('draft');
+    expect(s.rows.length).toBe(2);
+    expect(s.aatf).toBe(7);
+    expect(s.auto).toBe(true);
+  });
+
+  it('netProfit = درآمد − هزینه فقط از اسناد قطعی/قفل', () => {
+    const accounts = [
+      { id: '410101', code: '410101', title: 'فروش', group: 'income', kind: 'creditor', isLeaf: true },
+      { id: '510201', code: '510201', title: 'COGS', group: 'expense', kind: 'debtor', isLeaf: true },
+    ] as any[];
+    const final = { id: 'f', no: 1, date: '1405-09-20', desc: '', rows: [
+      { id: 'r1', accountId: '410101', desc: '', bed: 0, bes: 1_000_000 },
+      { id: 'r2', accountId: '510201', desc: '', bed: 400_000, bes: 0 },
+    ], status: 'final', auto: false, ref: '', aatf: 1 } as any;
+    const draft = { ...final, id: 'd', no: 2, status: 'draft', rows: [{ id: 'r3', accountId: '510201', desc: '', bed: 999_999, bes: 0 }] };
+    expect(R.netProfit([final, draft], accounts)).toBe(600_000);
+  });
+});
+
+describe('چک، صیاد و دسته‌چک', () => {
+  it('اعتبارسنجی شناسه صیادی ۱۶ رقمی (فارسی و لاتین)', () => {
+    expect(R.validSayadId('AP270099900000010008')).toBe(false); // ۱۹ نویسه
+    expect(R.validSayadId('2700999000000100')).toBe(true);
+    expect(R.validSayadId('۲۷۰۰۹۹۹۰۰۰۰۰۰۱۰۰')).toBe(true);
+    expect(R.validSayadId('27009990000001')).toBe(false);
+  });
+
+  it('اثر مالی وضعیت صیادی برای چک دریافتی/پرداختی', () => {
+    expect(R.sayadFinancialEffect('incoming', 'collected')?.action).toBe('collect');
+    expect(R.sayadFinancialEffect('incoming', 'transferred')?.action).toBe('transfer');
+    expect(R.sayadFinancialEffect('incoming', 'registered')).toBe(null);
+    expect(R.sayadFinancialEffect('outgoing', 'collected')?.action).toBe('collect');
+    expect(R.sayadFinancialEffect('outgoing', 'bounced')?.action).toBe('bounce');
+    expect(R.sayadFinancialEffect('outgoing', 'returned')?.action).toBe('cancel');
+  });
+
+  it('دسته‌چک: تعداد برگ، ساخت برگ‌ها، مصرف و خلاصه وضعیت', () => {
+    expect(R.checkbookLeafCount('0000001', '0000025')).toBe(25);
+    const leaves = R.makeCheckbookLeaves('0001', '0003');
+    expect(leaves.length).toBe(3);
+    const cbs = R.markLeafUsed([{ id: 'cb', no: 1, fromNo: '0001', toNo: '0003', bank: '', accountId: '', status: 'open', desc: '', leaves } as any], '0002');
+    const sm = R.leafSummary(cbs[0]);
+    expect(sm.used).toBe(1);
+    expect(sm.unused).toBe(2);
+    expect(sm.void).toBe(0);
+  });
+
+  it('چرخه چک دریافتی: وصول و برگشت متوازن', () => {
+    const am = { cash: '1101', bank: '1102', petty: '1103', ar: '1104', ap: '2101', sales: '4101', purchases: '5101', vatIn: '2103', vatOut: '2104', checksIn: '1105', checksOut: '2102', inventory: '1201', salaryExp: '5201', insEmpExp: '5202', adminExp: '5203', salaryTaxPay: '2105', insPayable: '2106', cogs: '5102', guarRecv: '8101', guarIssued: '8102', guarCounter: '8103', wasteExp: '5204', carriageExp: '5205', ovhAbsorbed: '5103', transIn: '8105', transOut: '8104', convertDiff: '5206', otherDedPay: '2107' } as any;
+    const c = { id: 'c1', no: 1, checkNo: '555', date: '', dueDate: '', kind: 'incoming', bank: '', amount: 7_000_000, partnerId: '', desc: '', status: 'flow' } as any;
+    expect(sum(R.sanadRowsCheck(c, 'collect', am)).bed).toBe(sum(R.sanadRowsCheck(c, 'collect', am)).bes);
+    expect(sum(R.sanadRowsCheck(c, 'bounce', am)).bed).toBe(sum(R.sanadRowsCheck(c, 'bounce', am)).bes);
+    // outgoing issue → بستانکار ۲۱۰۲
+    const out = R.sanadRowsCheck({ ...c, kind: 'outgoing' } as any, 'issue', am);
+    expect(out.find(r => r.bes)!.accountId).toBe('2102');
+  });
+});
+
+describe('تقویم و قالب فارسی', () => {
+  it('تبدیل شمسی↔میلادی رفت‌وبرگشتی', () => {
+    const g = J.jToG(1405, 9, 26);
+    const back = J.gToJ(g);
+    expect(back).toEqual({ jy: 1405, jm: 9, jd: 26 });
+  });
+
+  it('طول ماه: اسفند ۱۴۰۵ (غیر کبیسه) = ۲۹ روز', () => {
+    expect(J.monthLength(1405, 12)).toBe(29);
+    expect(J.monthLength(1405, 7)).toBe(30); // مهر همیشه ۳۰
+    expect(J.monthLength(1403, 12)).toBe(30); // ۱۴۰۳ کبیسه
+  });
+
+  it('parseJ تاریخ نامعتبر را رد می‌کند', () => {
+    expect(J.parseJ('1405-13-01')).toBe(null);
+    expect(J.parseJ('1405-09-31')).toBe(null); // آذر ۳۰ روزه
+    expect(J.parseJ('1405-09-30')).toEqual({ jy: 1405, jm: 9, jd: 30 });
+  });
+
+  it('cmpDate و fmtJ', () => {
+    expect(J.cmpDate('1405-09-20', '1405-09-21')).toBeLessThan(0);
+    expect(J.fmtJ(1405, 9, 26)).toBe('1405/09/26');
+  });
+
+  it('longDate شامل نام ماه است', () => {
+    expect(J.longDate({ jy: 1405, jm: 9, jd: 26 })).toContain('آذر');
+  });
+
+  it('faNum/parseFaNum/faMoney/faPct رفت‌وبرگشتی', () => {
+    expect(F.faNum(1234567)).toBe('۱,۲۳۴,۵۶۷');
+    expect(F.parseFaNum(F.faNum(830))).toBe(830);
+    expect(F.faPct(10)).toContain('۱۰');
+  });
+});
+
+describe('موج ۲ — زیرساخت dataStamp / partialize / پشتیبان (DEC-15 و DEC-10)', () => {
+  it('نسخه برنامه و هم‌نسخگی package.json', () => {
+    expect(APP_VERSION).toBe('6.2.0');
+    expect(packageVersionMatchesApp()).toBe(true);
+  });
+
+  it('makeDataStamp مهر کامل می‌سازد', () => {
+    const st = makeDataStamp('inst-1', '2026-01-01T00:00:00.000Z');
+    expect(st.appVersion).toBe(APP_VERSION);
+    expect(st.schemaVersion).toBe(7);
+    expect(st.instanceId).toBe('inst-1');
+    expect(st.savedAt).toBe('2026-01-01T00:00:00.000Z');
+  });
+
+  it('semverGreater', () => {
+    expect(semverGreater('6.3.0', '6.2.0')).toBe(true);
+    expect(semverGreater('6.2.1', '6.2.0')).toBe(true);
+    expect(semverGreater('6.2.0', '6.2.0')).toBe(false);
+    expect(semverGreater('6.1.0', '6.2.0')).toBe(false);
+    expect(semverGreater('7.0.0', '6.99.99')).toBe(true);
+  });
+
+  it('decideStampConflict: داده بی‌مهر → none (سازگاری)', () => {
+    expect(decideStampConflict(null, makeDataStamp('i1'))).toBe('none');
+    expect(decideStampConflict(undefined, makeDataStamp('i1'))).toBe('none');
+    expect(decideStampConflict({} as any, makeDataStamp('i1'))).toBe('none');
+  });
+
+  it('decideStampConflict: نوشتن نمونهٔ دیگر (savedAt متفاوت) → external-write', () => {
+    const lastKnown = makeDataStamp('inst-A', '2026-01-01T10:00:00.000Z');
+    const stored = makeDataStamp('inst-B', '2026-01-01T11:00:00.000Z');
+    expect(decideStampConflict(stored, lastKnown)).toBe('external-write');
+  });
+
+  it('decideStampConflict: همان نوشتهٔ خود ما → none', () => {
+    const own = makeDataStamp('inst-A', '2026-01-01T10:00:00.000Z');
+    expect(decideStampConflict(own, own)).toBe('none');
+  });
+
+  it('decideStampConflict: داده از نسخهٔ جدیدتر → newer-version', () => {
+    const lastKnown = makeDataStamp('inst-A', '2026-01-01T10:00:00.000Z');
+    const stored = { ...makeDataStamp('inst-B', '2026-01-01T10:00:00.000Z'), appVersion: '7.0.0' };
+    expect(decideStampConflict(stored, lastKnown)).toBe('newer-version');
+    // نسخهٔ قدیمی‌تر نمونهٔ دیگر → فقط external-write (نه newer)
+    const older = { ...makeDataStamp('inst-B', '2026-01-01T11:00:00.000Z'), appVersion: '6.1.0' };
+    expect(decideStampConflict(older, lastKnown)).toBe('external-write');
+  });
+
+  it('extractStamp از JSON خام و مقاوم به داده خراب', () => {
+    const st = makeDataStamp('i1');
+    expect(extractStamp(JSON.stringify({ data: {}, dataStamp: st }))?.instanceId).toBe('i1');
+    expect(extractStamp('not-json')).toBe(null);
+    expect(extractStamp(null)).toBe(null);
+    expect(extractStamp(JSON.stringify({ data: {} }))).toBe(null);
+  });
+
+  it('persistPartialize: فقط settings/data می‌ماند؛ وضعیت UI حذف می‌شود (DEC-15)', () => {
+    const state = {
+      ready: true, locked: false, dataLost: false, storageError: false, stampVerdict: 'none',
+      settings: { theme: 'dark' }, data: { accounts: [1] }, windows: [{ id: 'w1' }], zTop: 42,
+      activeWinId: 'w1', single: { module: 'x' }, toast: { msg: 'hi' },
+    };
+    const out = persistPartialize(state as any);
+    expect(Object.keys(out).sort()).toEqual(['data', 'settings']);
+    expect((out as any).settings.theme).toBe('dark');
+    expect((out as any).data.accounts).toEqual([1]);
+    // و کلیدهای UI در فهرست حذفِ migrate هستند
+    for (const k of ['windows', 'zTop', 'activeWinId', 'single', 'toast', 'locked', 'dataLost', 'ready']) {
+      expect(PERSIST_UI_KEYS).toContain(k as any);
+    }
+  });
+
+  it('buildBackupPayload: بدون راز + مهر نسخه + پرچم خودکار', () => {
+    const data = {
+      sanads: [1, 2], wooCfg: { url: 'u', key: 'SECRET-KEY', secret: 'SECRET-SEC', enabled: true, lastSync: '' },
+      smsCfg: { provider: 'sim', apiKey: 'SECRET-API', sender: '', origin: '' },
+    };
+    const { json, payload } = buildBackupPayload({ theme: 'dark' }, data as any, '2026-01-01T00:00:00.000Z');
+    expect(json).not.toContain('SECRET-KEY');
+    expect(json).not.toContain('SECRET-SEC');
+    expect(json).not.toContain('SECRET-API');
+    expect((payload as any).appVersion).toBe(APP_VERSION);
+    expect((payload as any).schemaVersion).toBe(7);
+    expect((payload as any).exportedAt).toBe('2026-01-01T00:00:00.000Z');
+    expect((payload as any).autoBackup).toBe(true);
+    expect(JSON.parse(json).data.sanads).toEqual([1, 2]);
+  });
+});
+
+describe('موج ۲ — گارد سقف حجم ۸۰٪ (DEC-10 — T-R50-3)', () => {
+  it('capWarn: زیر ۸۰٪ خاموش، بالای ۸۰٪ هشدار صریح', () => {
+    const QUOTA = 5 * 1024 * 1024;
+    expect(R.capWarn(QUOTA * 0.5).warn).toBe(false);
+    expect(R.capWarn(QUOTA * 0.79).warn).toBe(false);
+    expect(R.capWarn(QUOTA * 0.81).warn).toBe(true);
+    expect(R.capWarn(QUOTA).warn).toBe(true);
+    expect(R.capWarn(0).warn).toBe(false);
+    expect(R.STORAGE_WARN_SHARE).toBe(0.8);
+  });
+});
+
+describe('ابزار و سرفصل‌ها', () => {
+  it('findAccByCode: نگاشت کل به اولین تفصیلی', () => {
+    const accounts = seedAccounts();
+    expect(R.findAccByCode(accounts, '1102')).not.toBe('');
+    expect(R.findAccByCode(accounts, '9999')).toBe('');
+  });
+
+  it('seedAccounts: کدینگ استاندارد با گروه ۸ انتظامی و ۲۱۰۷', () => {
+    const accs = seedAccounts();
+    const codes = accs.map(a => a.code);
+    for (const c of ['1', '2', '3', '4', '5', '8', '81', '2107', '1106', '8104', '8105', '5206']) {
+      expect(codes).toContain(c);
+    }
+    expect(accs.every(a => a.isLeaf === (a.level >= 4))).toBe(true);
+  });
+
+  it('uid یکتا در حجم', () => {
+    const set = new Set(Array.from({ length: 500 }, () => R.uid()));
+    expect(set.size).toBe(500);
+  });
+
+  it('toRial تبدیل ارز با گردکردن', () => {
+    expect(R.toRial(100, 61_354.7)).toBe(6_135_470);
+  });
+
+  it('پرداختنی سند چک پرداختی: وصول از بانک متوازن', () => {
+    const am = { cash: '1101', bank: '1102', petty: '1103', ar: '1104', ap: '2101', sales: '4101', purchases: '5101', vatIn: '2103', vatOut: '2104', checksIn: '1105', checksOut: '2102', inventory: '1201', salaryExp: '5201', insEmpExp: '5202', adminExp: '5203', salaryTaxPay: '2105', insPayable: '2106', cogs: '5102', guarRecv: '8101', guarIssued: '8102', guarCounter: '8103', wasteExp: '5204', carriageExp: '5205', ovhAbsorbed: '5103', transIn: '8105', transOut: '8104', convertDiff: '5206', otherDedPay: '2107' } as any;
+    const c = { id: 'c2', no: 1, checkNo: '777', date: '', dueDate: '', kind: 'outgoing', bank: '', amount: 3_000_000, partnerId: '', desc: '', status: 'flow' } as any;
+    const rows = R.sanadRowsCheck(c, 'collect', am);
+    const t = sum(rows);
+    expect(t.bed).toBe(t.bes);
+    expect(rows[0].accountId).toBe('2102');
+  });
+});

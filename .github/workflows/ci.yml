@@ -1,0 +1,35 @@
+# موج ۲ (DEC-14) — CI مخزن ترازمان_ERP
+# روی هر push و PR: کامپایل TypeScript + تست‌های واحد vitest + build پروداکشن
+# معیار پذیرش شورا: CI روی push سبز (T-R05-01) — تست‌های مالی ≥۵۰ سبز (T-R06-01/T-R07-01)
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  build-test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: TypeScript compile (tsc --noEmit)
+        run: npx tsc --noEmit
+
+      - name: Unit tests (vitest)
+        run: npx vitest run
+
+      - name: Production build (next build)
+        run: npm run build

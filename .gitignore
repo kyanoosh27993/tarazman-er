@@ -9,3 +9,4 @@ dev.log
 npm-install.log
 node_modules/
 release/
+.harness/

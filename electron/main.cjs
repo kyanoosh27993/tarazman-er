@@ -17,6 +17,12 @@ protocol.registerSchemesAsPrivileged([
 
 let win = null;
 
+/* موج ۲ — لوگوی رسمی: آیکن اجرای برنامه و آیکن تسک‌بار ویندوز از build/icon.ico
+   (electron-builder) و electron/icons/icon.png (BrowserWindow) می‌آید.
+   AppUserModelId باید با appId در package.json یکی باشد تا آیکن تسک‌بار
+   و نوتیفیکیشن‌ها به EXE واقعی گره بخورد. */
+const APP_ICON = path.join(__dirname, 'icons', 'icon.png');
+
 function createWindow() {
   win = new BrowserWindow({
     width: 1440,
@@ -26,6 +32,7 @@ function createWindow() {
     backgroundColor: '#0b1020',
     autoHideMenuBar: true,
     title: 'ترازمان_ERP',
+    icon: APP_ICON,
     webPreferences: {
       contextIsolation: true,
       nodeIntegration: false,
@@ -94,8 +101,62 @@ ipcMain.handle('vault:write', async (_e, value) => {
   }
 });
 
-ipcMain.handle('pdf:save', async (_e, payload) => {
-  let pw = null;
+/* ============================================================
+   موج ۲ — پشتیبان خودکار دوره‌ای (DEC-10 — رفع بحرانی T-R50-1 + T-R50-2/3):
+   renderer هر ۲۴ ساعت payload پشتیبانِ «بدون راز + مهر نسخه» (همان قالب خروجی دستی
+   بازیابی‌پذیر از تنظیمات) را با IPC به اینجا می‌فرستد؛ اینجا در
+   userData/auto-backups ذخیره و تا ۳۰ نسخه اخیر نگه‌داری می‌شود (چرخش).
+   نسخه‌های قبلی با «بازگردانی از فایل» تنظیمات قابل بازیابی‌اند. */
+const BACKUP_DIR = () => path.join(app.getPath('userData'), 'auto-backups');
+const BACKUP_KEEP = 30;
+
+function rotateBackups() {
+  try {
+    const dir = BACKUP_DIR();
+    const files = fs.readdirSync(dir)
+      .filter(f => f.endsWith('.json'))
+      .map(f => ({ f, m: fs.statSync(path.join(dir, f)).mtimeMs }))
+      .sort((a, b) => b.m - a.m);
+    for (const { f } of files.slice(BACKUP_KEEP)) {
+      try { fs.unlinkSync(path.join(dir, f)); } catch {}
+    }
+    return files.length;
+  } catch { return 0; }
+}
+
+ipcMain.handle('backup:autoSave', async (_e, json) => {
+  try {
+    const text = String(json || '');
+    if (!text || text.length < 2) return { ok: false, error: 'payload خالی است' };
+    const dir = BACKUP_DIR();
+    fs.mkdirSync(dir, { recursive: true });
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+    const f = path.join(dir, `tarazman-auto-${stamp}.json`);
+    fs.writeFileSync(f, text, 'utf8');
+    const count = rotateBackups();
+    return { ok: true, path: f, count };
+  } catch (e) {
+    return { ok: false, error: String(e && e.message || e) };
+  }
+});
+
+ipcMain.handle('backup:list', async () => {
+  try {
+    const dir = BACKUP_DIR();
+    const files = fs.readdirSync(dir)
+      .filter(f => f.endsWith('.json'))
+      .map(f => {
+        const st = fs.statSync(path.join(dir, f));
+        return { name: f, bytes: st.size, at: st.mtime.toISOString() };
+      })
+      .sort((a, b) => (a.at < b.at ? 1 : -1));
+    return { ok: true, dir, files };
+  } catch {
+    return { ok: true, dir: '', files: [] };
+  }
+});
+
+ipcMain.handle('pdf:save', async (_e, payload) => {  let pw = null;
   let tmpFile = null;
   try {
     const html = String(payload?.html || '');
@@ -124,6 +185,9 @@ ipcMain.handle('pdf:save', async (_e, payload) => {
 });
 
 app.whenReady().then(() => {
+  /* موج ۲ — هویت تسک‌بار ویندوز: هم‌ارز appId در package.json */
+  if (process.platform === 'win32') app.setAppUserModelId('ir.tarazman.er');
+
   // سرو فایل‌های export ایستا از پوشه out/
   protocol.handle('app', (request) => {
     const u = new URL(request.url);
