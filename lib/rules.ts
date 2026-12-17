@@ -132,6 +132,24 @@ export type Item = {
   active?: boolean;
   /** کد قبلی پیش از مهاجرت به کد ساختاری */
   legacyCode?: string;
+  /* ---- موج ۳ پلن ۰۲ — فیلدهای کامل کالا (بند ۶) ---- */
+  /** واحد شمارش سوم + ضریب تبدیل به واحد پایه (ضرایب ۱→۲ و ۱→۳ ذخیره، ۲→۳ محاسبه‌ای) */
+  unit3?: string;
+  unit3Coef?: number;
+  /** تاریخ مصرف کالا (شمسی) */
+  expiryDate?: string;
+  /** شماره قفسه و ردیف انبار */
+  shelf?: string;
+  rowNo?: string;
+  /** کالای انتقالی: تبدیل این کالا به کالای دیگر با ضریب (بند ۶) */
+  transferItemId?: string;
+  transferCoef?: number;
+  /** شناسه مالیاتی کالا — سامانه مودیان */
+  itemTaxId?: string;
+  /** سایر توضیحات و مشخصات */
+  notes?: string;
+  /** تاریخ ثبت — برای بازه از تاریخ تا تاریخ قانون لیست‌ها (بند ۱) */
+  createdAt?: string;
 };
 
 /* ---- موج ۲ پلن ۰۲ — کدینگ سه‌سطحی کالا و خدمات ----
@@ -176,6 +194,8 @@ export function avgDailyUsage(data: { invoices: Invoice[]; wareMoves: WareMove[]
   })();
   let out = 0;
   for (const i of data.invoices) {
+    /* مصرف = فقط خروجی واقعی: فاکتور فروش (خرید مصرف نیست — باگ کشف‌شده در تست موج ۳) */
+    if (i.kind !== 'sell') continue;
     if (cmpDate(i.date, cutoffMonthsAgo) < 0) continue;
     for (const r of i.rows) if (r.itemId === itemId) out += r.qty;
   }
@@ -768,6 +788,62 @@ export function itemActive(data: { itemGroups?: ItemGroup[]; itemSubs?: ItemSub[
 /** فقط کالاهای فعال — برای همه انتخاب‌کننده‌های ماژول‌های دیگر */
 export function activeItems(data: { items: Item[]; itemGroups?: ItemGroup[]; itemSubs?: ItemSub[]; itemCats?: ItemCat[] }): Item[] {
   return data.items.filter(i => itemActive(data, i));
+}
+
+/* ---- موج ۳ پلن ۰۲ — محاسبات هوشمند کالا (بند ۶) ---- */
+/** مصرف یک ماه اخیر کالا (خروجی‌ها: فروش + حواله مصرف/ضایعات) */
+export function itemMonthlyUsage(data: { invoices: Invoice[]; wareMoves: WareMove[] }, itemId: string): number {
+  return Math.round(avgDailyUsage(data, itemId, 1) * 30 * 1000) / 1000;
+}
+/** مصرف سالانه کالا (۱۲ ماه اخیر) */
+export function itemAnnualUsage(data: { invoices: Invoice[]; wareMoves: WareMove[] }, itemId: string): number {
+  return Math.round(avgDailyUsage(data, itemId, 12) * 365 * 1000) / 1000;
+}
+/** حداقل سفارش خرید هوشمند: پوشش ۳۰ روز مصرف + احتیاطی − موجودی دفتری؛ گرد به مضرب واحد دوم (در صورت تعریف) */
+export function itemMinOrderQty(data: { invoices: Invoice[]; wareMoves: WareMove[]; items: Item[] }, item: Item): number {
+  const usage = avgDailyUsage(data, item.id, 3);
+  const need = Math.max(0, Math.ceil(usage * 30 + (item.safetyQty || 0) - bookStock(data, item.id)));
+  if (item.unit2Coef && item.unit2Coef > 1) return Math.ceil(need / item.unit2Coef) * item.unit2Coef;
+  return need;
+}
+/** تاریخچه بهای خرید کالا از فاکتورهای خرید (قدیم به جدید) با طرف حساب */
+export function itemBuyPriceHistory(data: { invoices: Invoice[]; partners: Partner[] }, itemId: string): { price: number; qty: number; date: string; partnerId: string; partnerTitle: string; no: number }[] {
+  const pById = new Map(data.partners.map(p => [p.id, p]));
+  const rows: { price: number; qty: number; date: string; partnerId: string; partnerTitle: string; no: number }[] = [];
+  for (const inv of data.invoices) {
+    if (inv.kind !== 'buy') continue;
+    for (const r of inv.rows) {
+      if (r.itemId !== itemId) continue;
+      rows.push({ price: r.price, qty: r.qty, date: inv.date, partnerId: inv.partnerId, partnerTitle: pById.get(inv.partnerId)?.title || '؟', no: inv.no });
+    }
+  }
+  return rows.sort((a, b) => cmpDate(a.date, b.date));
+}
+/** آخرین و قبل‌آخرین بهای خرید + درصد تغییر آخرین خرید نسبت به قبلی (بند ۶) */
+export function itemBuyPriceStats(data: { invoices: Invoice[]; partners: Partner[] }, itemId: string): { last?: { price: number; partnerTitle: string; date: string; no: number }; prev?: { price: number; partnerTitle: string; date: string; no: number }; changePct: number } {
+  const h = itemBuyPriceHistory(data, itemId);
+  const last = h[h.length - 1], prev = h[h.length - 2];
+  const changePct = last && prev && prev.price > 0 ? Math.round(((last.price - prev.price) / prev.price) * 1000) / 10 : 0;
+  return { last, prev, changePct };
+}
+/** فروشنده برتر کالا: بیشترین مقدار خرید ثبت‌شده (بند ۶) */
+export function itemTopSupplier(data: { invoices: Invoice[]; partners: Partner[] }, itemId: string): { partnerId: string; title: string; qty: number } | null {
+  const agg = new Map<string, number>();
+  for (const inv of data.invoices) {
+    if (inv.kind !== 'buy') continue;
+    for (const r of inv.rows) {
+      if (r.itemId !== itemId) continue;
+      agg.set(inv.partnerId, (agg.get(inv.partnerId) || 0) + r.qty);
+    }
+  }
+  if (!agg.size) return null;
+  const [partnerId, qty] = [...agg.entries()].sort((a, b) => b[1] - a[1])[0];
+  return { partnerId, qty, title: data.partners.find(p => p.id === partnerId)?.title || '؟' };
+}
+/** ضریب تبدیل واحد دوم به سوم (۲→۳) — محاسبه‌ای از دو ضریب پایه */
+export function unit2ToUnit3Coef(item: Item): number | null {
+  if (!item.unit2Coef || !item.unit3Coef) return null;
+  return Math.round((item.unit3Coef / item.unit2Coef) * 1000) / 1000;
 }
 
 /** سند فاکتور خرید: بدهکار خرید (خالص) + مالیات خرید / بستانکار پرداختنی (کل) */

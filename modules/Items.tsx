@@ -14,11 +14,14 @@
 import React, { useMemo, useState } from 'react';
 import { useStore } from '@/lib/store';
 import { Item, ItemGroup, ItemSub, ItemCat, uid, bookStock, weightedAvgCost, recipeCost, suggestedPrice,
-  nextGroupCode, nextSubCode, nextCatCode, nextItemCode, itemChain, itemActive } from '@/lib/rules';
+  nextGroupCode, nextSubCode, nextCatCode, nextItemCode, itemChain, itemActive,
+  itemMonthlyUsage, itemAnnualUsage, itemMinOrderQty, itemTopSupplier, itemBuyPriceStats, unit2ToUnit3Coef, reorderPoint, avgDailyUsage } from '@/lib/rules';
 import { faNum, faNumOpt } from '@/lib/format';
+import { todayStr } from '@/lib/jalali';
 import { MetalButton, Panel, Field, TextInput, NumberInput, Select, Badge, Modal } from '@/components/ui';
 import DataList, { DataCol } from '@/components/DataList';
 import SearchableSelect from '@/components/SearchableSelect';
+import Kardex from './Kardex';
 
 const VAT_HINT = 'نرخ مالیات ارزش افزوده هر کالا جداگانه و دستی است — پیش‌فرض ۰ (الزام مالیاتی بند ۲۲؛ نظر کارشناسان).';
 
@@ -37,7 +40,9 @@ export default function Items() {
 
   /* فرم کالا (همه ویژگی‌های موج ۷ و ۹ حفظ شده + ساختار موج ۲) */
   const [editing, setEditing] = useState<Item | null>(null);
+  const [kardexId, setKardexId] = useState<string | null>(null);
   const [form, setForm] = useState({ code: '', title: '', unit: 'عدد', buyPrice: 0, sellPrice: 0, vatable: true, barcode: '', unit2: '', unit2Coef: 0, vatRate: 0, active: true,
+    unit3: '', unit3Coef: 0, expiryDate: '', shelf: '', rowNo: '', transferItemId: '', transferCoef: 0, itemTaxId: '', notes: '',
     recipe: [] as { itemId: string; qty: number; wastePct: number }[], overheadPct: 0, targetMargin: 0, leadDays: 0, safetyQty: 0 });
 
   const groupById = useMemo(() => new Map(data.itemGroups.map(g => [g.id, g])), [data.itemGroups]);
@@ -118,11 +123,13 @@ export default function Items() {
     if (!selCat) { showToast('ابتدا یک دسته را باز کنید', 'bad'); return; }
     const code = nextItemCode(data, selCat);
     setForm({ code, title: '', unit: 'عدد', buyPrice: 0, sellPrice: 0, vatable: true, barcode: '', unit2: '', unit2Coef: 0, vatRate: 0, active: true,
+      unit3: '', unit3Coef: 0, expiryDate: '', shelf: '', rowNo: '', transferItemId: '', transferCoef: 0, itemTaxId: '', notes: '',
       recipe: [], overheadPct: 0, targetMargin: 0, leadDays: 0, safetyQty: 0 });
-    setEditing({ id: '', code, title: '', unit: '', buyPrice: 0, sellPrice: 0, vatable: true, catId: selCat, active: true });
+    setEditing({ id: '', code, title: '', unit: '', buyPrice: 0, sellPrice: 0, vatable: true, catId: selCat, active: true, createdAt: todayStr() });
   };
   const startEdit = (i: Item) => {
     setForm({ code: i.code, title: i.title, unit: i.unit, buyPrice: i.buyPrice, sellPrice: i.sellPrice, vatable: i.vatable, barcode: i.barcode || '', unit2: i.unit2 || '', unit2Coef: i.unit2Coef || 0, vatRate: i.vatRate ?? 0, active: i.active !== false,
+      unit3: i.unit3 || '', unit3Coef: i.unit3Coef || 0, expiryDate: i.expiryDate || '', shelf: i.shelf || '', rowNo: i.rowNo || '', transferItemId: i.transferItemId || '', transferCoef: i.transferCoef || 0, itemTaxId: i.itemTaxId || '', notes: i.notes || '',
       recipe: (i.recipe || []).map(r => ({ ...r })), overheadPct: i.overheadPct || 0, targetMargin: i.targetMargin || 0, leadDays: i.leadDays || 0, safetyQty: i.safetyQty || 0 });
     setEditing(i);
   };
@@ -148,6 +155,15 @@ export default function Items() {
       barcode: bc || undefined,
       unit2: form.unit2.trim() || undefined,
       unit2Coef: form.unit2 ? (form.unit2Coef || 0) : undefined,
+      unit3: form.unit3.trim() || undefined,
+      unit3Coef: form.unit3 ? (form.unit3Coef || 0) : undefined,
+      expiryDate: form.expiryDate.trim() || undefined,
+      shelf: form.shelf.trim() || undefined,
+      rowNo: form.rowNo.trim() || undefined,
+      transferItemId: form.transferItemId || undefined,
+      transferCoef: form.transferItemId ? (form.transferCoef || 0) : undefined,
+      itemTaxId: form.itemTaxId.trim() || undefined,
+      notes: form.notes.trim() || undefined,
       vatRate: form.vatRate,
       vatable: form.vatRate > 0 ? true : form.vatable,
       active: form.active,
@@ -191,17 +207,24 @@ export default function Items() {
   ];
   const catItems = useMemo(() => (selCat ? data.items.filter(i => i.catId === selCat && (showInactive || itemActive(data, i))) : []), [selCat, data, showInactive]);
   const itemCols: DataCol<Item>[] = useMemo(() => [
-    { key: 'code', label: 'کد', width: 110, render: i => <span className="mono">{faNumOpt(i.code)}</span>, val: i => i.code },
+    { key: 'code', label: 'کد', width: 100, render: i => <span className="mono">{faNumOpt(i.code)}</span>, val: i => i.code },
     { key: 'title', label: 'عنوان کالا', render: i => i.title, val: i => i.title },
-    { key: 'barcode', label: 'بارکد', width: 140, render: i => (i.barcode ? <span className="mono">{faNumOpt(i.barcode)}</span> : <span className="muted">—</span>), val: i => i.barcode || '' },
-    { key: 'unit', label: 'واحد پایه', width: 90, render: i => i.unit, val: i => i.unit },
-    { key: 'unit2', label: 'واحد دوم (ضریب)', width: 130, render: i => (i.unit2 ? `${i.unit2} = ${faNum(i.unit2Coef || 0)} ${i.unit}` : <span className="muted">—</span>), val: i => i.unit2 || '' },
-    { key: 'buyPrice', label: 'قیمت خرید', kind: 'money', width: 120, render: i => faNum(i.buyPrice), val: i => i.buyPrice },
-    { key: 'avg', label: 'میانگین موزون', kind: 'money', width: 120, render: i => faNum(weightedAvgCost(data, i.id, i.buyPrice)), val: i => weightedAvgCost(data, i.id, i.buyPrice) },
-    { key: 'sellPrice', label: 'قیمت فروش', kind: 'money', width: 120, render: i => faNum(i.sellPrice), val: i => i.sellPrice },
-    { key: 'stock', label: 'موجودی (پایه)', kind: 'num', width: 110, render: i => <span className={bookStock(data, i.id) < 0 ? 'diff-bad' : ''}>{faNum(bookStock(data, i.id))}</span>, val: i => bookStock(data, i.id) },
-    { key: 'vat', label: 'نرخ ارزش افزوده', width: 120, render: i => (i.vatRate ? <Badge kind="ok">{faNum(i.vatRate)}٪</Badge> : <Badge kind="dim">معاف (۰)</Badge>), val: i => i.vatRate ?? 0 },
-    { key: 'st', label: 'وضعیت', width: 90, render: i => (itemActive(data, i) ? <Badge kind="ok">فعال</Badge> : <Badge kind="dim">غیرفعال</Badge>), val: i => (itemActive(data, i) ? 'فعال' : 'غیرفعال') },
+    { key: 'barcode', label: 'بارکد', width: 130, render: i => (i.barcode ? <span className="mono">{faNumOpt(i.barcode)}</span> : <span className="muted">—</span>), val: i => i.barcode || '' },
+    { key: 'unit', label: 'واحد پایه', width: 80, render: i => i.unit, val: i => i.unit },
+    { key: 'unit2', label: 'واحد دوم (ضریب)', width: 110, render: i => (i.unit2 ? `${i.unit2}=${faNum(i.unit2Coef || 0)}` : <span className="muted">—</span>), val: i => i.unit2 || '' },
+    { key: 'unit3', label: 'واحد سوم (ضریب)', width: 110, render: i => (i.unit3 ? `${i.unit3}=${faNum(i.unit3Coef || 0)}` : <span className="muted">—</span>), val: i => i.unit3 || '' },
+    { key: 'exp', label: 'تاریخ مصرف', kind: 'date', width: 95, render: i => (i.expiryDate ? <span className="mono">{faNumOpt(i.expiryDate)}</span> : <span className="muted">—</span>), val: i => i.expiryDate || '' },
+    { key: 'loc', label: 'قفسه/ردیف', width: 90, render: i => (i.shelf || i.rowNo ? `${i.shelf || '—'}/${i.rowNo || '—'}` : <span className="muted">—</span>), val: i => `${i.shelf || ''}${i.rowNo || ''}` },
+    { key: 'stock', label: 'موجودی', kind: 'num', width: 90, render: i => <span className={bookStock(data, i.id) < 0 ? 'diff-bad' : ''}>{faNum(bookStock(data, i.id))}</span>, val: i => bookStock(data, i.id) },
+    { key: 'muse', label: 'مصرف ماهانه', kind: 'num', width: 100, render: i => faNum(itemMonthlyUsage(data, i.id)), val: i => itemMonthlyUsage(data, i.id) },
+    { key: 'yuse', label: 'مصرف سالانه', kind: 'num', width: 100, render: i => faNum(itemAnnualUsage(data, i.id)), val: i => itemAnnualUsage(data, i.id) },
+    { key: 'rop', label: 'نقطه سفارش', kind: 'num', width: 95, render: i => { const rp = reorderPoint(i, avgDailyUsage(data, i.id, 3)); const st = bookStock(data, i.id); return st <= rp ? <span className="diff-bad">{faNum(rp)} ▼</span> : faNum(rp); }, val: i => reorderPoint(i, avgDailyUsage(data, i.id, 3)) },
+    { key: 'moq', label: 'حداقل سفارش', kind: 'num', width: 95, render: i => faNum(itemMinOrderQty(data, i)), val: i => itemMinOrderQty(data, i) },
+    { key: 'last', label: 'آخرین خرید', kind: 'money', width: 110, render: i => { const st2 = itemBuyPriceStats(data, i.id); return st2.last ? faNum(st2.last.price) : <span className="muted">—</span>; }, val: i => itemBuyPriceStats(data, i.id).last?.price || 0 },
+    { key: 'chg', label: 'تغییر قیمت ٪', width: 95, render: i => { const st2 = itemBuyPriceStats(data, i.id); if (!st2.last || !st2.prev) return <span className="muted">—</span>; return <span className={st2.changePct > 0 ? 'diff-bad' : st2.changePct < 0 ? 'diff-ok' : ''}>{st2.changePct > 0 ? '+' : ''}{faNum(st2.changePct)}٪</span>; }, val: i => itemBuyPriceStats(data, i.id).changePct },
+    { key: 'sup', label: 'فروشنده برتر', width: 130, render: i => { const t = itemTopSupplier(data, i.id); return t ? t.title : <span className="muted">—</span>; }, val: i => itemTopSupplier(data, i.id)?.title || '' },
+    { key: 'vat', label: 'نرخ مالیات', width: 90, render: i => (i.vatRate ? <Badge kind="ok">{faNum(i.vatRate)}٪</Badge> : <Badge kind="dim">معاف</Badge>), val: i => i.vatRate ?? 0 },
+    { key: 'st', label: 'وضعیت', width: 85, render: i => (itemActive(data, i) ? <Badge kind="ok">فعال</Badge> : <Badge kind="dim">غیرفعال</Badge>), val: i => (itemActive(data, i) ? 'فعال' : 'غیرفعال') },
   ], [data]);
 
   const selGroupObj = selGroup ? groupById.get(selGroup) : null;
@@ -318,20 +341,26 @@ export default function Items() {
             rowKey={i => i.id}
             columns={itemCols}
             storageKey="items-coding"
-            ranges={[{ key: 'code', label: 'بازه کد کالا', kind: 'num', get: i => parseInt(i.code.replace(/\D/g, ''), 10) || 0 }]}
+            ranges={[
+              { key: 'code', label: 'بازه کد کالا', kind: 'num', get: i => parseInt(i.code.replace(/\D/g, ''), 10) || 0 },
+              { key: 'createdAt', label: 'بازه تاریخ ثبت', kind: 'date', get: i => i.createdAt || '' },
+            ]}
             emptyText="کالایی در این دسته ثبت نشده است — کد کالا خودکار ساخته می‌شود"
-            onRowClick={i => startEdit(i)}
+            onRowClick={i => setKardexId(i.id)}
             renderActions={i => (
               <div className="toolbar" style={{ gap: 5 }}>
+                <MetalButton size="icon" icon="journal" onClick={e => { e.stopPropagation(); setKardexId(i.id); }} title="کاردکس کالا (بند ۶)" />
                 <MetalButton size="icon" icon="edit" onClick={e => { e.stopPropagation(); startEdit(i); }} title="ویرایش" />
                 <MetalButton size="icon" icon={i.active !== false ? 'lock' : 'check'} variant={i.active !== false ? 'danger' : 'green'} onClick={e => { e.stopPropagation(); toggleItem(i); }} title={i.active !== false ? 'غیرفعال‌سازی (حذف ممنوع — بند ۶)' : 'فعال‌سازی'} />
               </div>
             )}
           />
           <div className="hint-box">
-            کد کالا بر اساس گروه، زیرگروه، دسته و شماره تفضیلی توسط برنامه ساخته می‌شود (قالب GGSSCC-NNN).
-            {data.items.some(i => i.legacyCode) && <> کالاهای مهاجرت‌شده، کد قبلی خود را در فرم ویرایش می‌بینند.</>}
-            کلیک هر ردیف، فرم ویرایش کالا را باز می‌کند (کاردکس در موج ۳ به همین کلیک اضافه می‌شود).
+            کد کالا بر اساس گروه، زیرگروه، دسته و شماره تفضیلی توسط برنامه ساخته می‌شود (GGSSCC-NNN).
+            <b> کلیک هر ردیف کالا = باز شدن کاردکس</b> (تاریخ رسیدها، حواله‌های خروج، مانده تعدادی/ریالی — بند ۶).
+            مصرف ماهانه/سالانه، نقطه سفارش و حداقل سفارش هوشمند، آخرین بهای خرید، درصد تغییر قیمت و فروشنده برتر همگی خودکار محاسبه می‌شوند.
+            بازه تاریخ ثبت طبق بند ۱ (فقط از تاریخ تا تاریخ — بدون بازه سند).
+            {data.items.some(i => i.legacyCode) && <> کالاهای مهاجرت‌شده کد قبلی خود را در فرم ویرایش می‌بینند.</>}
           </div>
         </Panel>
       )}
@@ -423,6 +452,35 @@ export default function Items() {
             <Field label="ضریب تبدیل واحد دوم به پایه">
               <NumberInput value={form.unit2Coef} onChange={v => setForm({ ...form, unit2Coef: v })} placeholder="مثال: ۱۲ (کارتن = ۱۲ عدد)" />
             </Field>
+            <Field label="واحد شمارش سوم (اختیاری — بند ۶)">
+              <TextInput value={form.unit3} onChange={e => setForm({ ...form, unit3: e.target.value })} placeholder="مثال: پالت" />
+            </Field>
+            <Field label="ضریب تبدیل واحد سوم به پایه">
+              <NumberInput value={form.unit3Coef} onChange={v => setForm({ ...form, unit3Coef: v })} placeholder="مثال: ۱۴۴ (پالت = ۱۲ کارتن)" />
+            </Field>
+            <Field label="ضریب تبدیل واحد دوم به سوم (خودکار)">
+              <TextInput className="input mono" value={unit2ToUnit3Coef({ ...(editing || {}), unit2Coef: form.unit2Coef, unit3Coef: form.unit3Coef } as Item) ? faNum(unit2ToUnit3Coef({ ...(editing || {}), unit2Coef: form.unit2Coef, unit3Coef: form.unit3Coef } as Item)!) : '—'} readOnly />
+            </Field>
+            <Field label="تاریخ مصرف کالا (بند ۶)">
+              <TextInput className="input mono" value={form.expiryDate} onChange={e => setForm({ ...form, expiryDate: e.target.value })} placeholder="۱۴۰۶/۰۳/۱۵" />
+            </Field>
+            <Field label="شماره قفسه">
+              <TextInput value={form.shelf} onChange={e => setForm({ ...form, shelf: e.target.value })} placeholder="مثال: A-12" />
+            </Field>
+            <Field label="شماره ردیف">
+              <TextInput value={form.rowNo} onChange={e => setForm({ ...form, rowNo: e.target.value })} placeholder="مثال: ۳" />
+            </Field>
+            <Field label="کالای انتقالی (تبدیل به کالای دیگر — بند ۶)">
+              <SearchableSelect value={form.transferItemId} onChange={v => setForm({ ...form, transferItemId: v })}
+                options={data.items.filter(x => x.id !== editing?.id).map(x => ({ value: x.id, label: `${x.code} — ${x.title}`, keywords: [x.code, x.title] }))}
+                placeholder="جستجوی کالای مقصد…" />
+            </Field>
+            <Field label="ضریب تبدیل انتقالی (هر واحد این کالا = چند واحد مقصد)">
+              <NumberInput value={form.transferCoef} onChange={v => setForm({ ...form, transferCoef: v })} placeholder="مثال: ۱۰" />
+            </Field>
+            <Field label="شناسه مالیاتی کالا (سامانه مودیان — بند ۶)">
+              <TextInput className="input mono" value={form.itemTaxId} onChange={e => setForm({ ...form, itemTaxId: e.target.value })} placeholder="کد شناسه کالا در مودیان" />
+            </Field>
             <Field label="نرخ مالیات ارزش افزوده (٪) — پیش‌فرض ۰">
               <NumberInput value={form.vatRate} onChange={v => setForm({ ...form, vatRate: v })} />
             </Field>
@@ -436,7 +494,32 @@ export default function Items() {
               <Select value={form.active ? '1' : '0'} onChange={v => setForm({ ...form, active: v === '1' })}
                 options={[{ value: '1', label: 'فعال' }, { value: '0', label: 'غیرفعال' }]} />
             </Field>
+            <div style={{ gridColumn: 'span 2' }}>
+              <Field label="سایر توضیحات و مشخصات کالا (بند ۶)">
+                <TextInput value={form.notes} onChange={e => setForm({ ...form, notes: e.target.value })} />
+              </Field>
+            </div>
           </div>
+
+          {/* ---- محاسبات هوشمند کالا (موج ۳ — بند ۶) ---- */}
+          {editing?.id && (() => {
+            const it2 = data.items.find(x => x.id === editing.id)!;
+            const st2 = itemBuyPriceStats(data, it2.id);
+            const sup = itemTopSupplier(data, it2.id);
+            const rp = reorderPoint(it2, avgDailyUsage(data, it2.id, 3));
+            const stock = bookStock(data, it2.id);
+            return (
+              <div className="hint-box" style={{ marginTop: 10 }}>
+                <b>محاسبات هوشمند (خودکار):</b>
+                مصرف ماهانه <b>{faNum(itemMonthlyUsage(data, it2.id))}</b> — مصرف سالانه <b>{faNum(itemAnnualUsage(data, it2.id))}</b>
+                {' '}— نقطه سفارش <b>{faNum(rp)}</b>{stock <= rp && <span className="diff-bad"> (زیر نقطه سفارش!)</span>}
+                {' '}— حداقل سفارش خرید <b>{faNum(itemMinOrderQty(data, it2))}</b> {it2.unit}
+                {st2.last && <>{' '}— آخرین خرید <b>{faNum(st2.last.price)}</b> ({st2.last.partnerTitle}، فاکتور {faNum(st2.last.no)})</>}
+                {st2.prev && <> — قبلی {faNum(st2.prev.price)} — تغییر <b className={st2.changePct > 0 ? 'diff-bad' : 'diff-ok'}>{st2.changePct > 0 ? '+' : ''}{faNum(st2.changePct)}٪</b></>}
+                {sup && <> — فروشنده برتر: <b>{sup.title}</b> ({faNum(sup.qty)} {it2.unit})</>}
+              </div>
+            );
+          })()}
 
           {/* ---- ریسیپی تولید + نقطه سفارش + قیمت‌گذاری (موج ۹ — بند ۲۲ بخش دوم) ---- */}
           {editing?.id && (
@@ -499,6 +582,12 @@ export default function Items() {
             <MetalButton icon="save" variant="gold" onClick={save}>ذخیره</MetalButton>
             <MetalButton icon="x" variant="dark" onClick={() => setEditing(null)}>انصراف</MetalButton>
           </div>
+        </Modal>
+      )}
+      {/* ---------- مودال کاردکس (بند ۶) ---------- */}
+      {kardexId && (
+        <Modal title="کاردکس کالا" onClose={() => setKardexId(null)} wide>
+          <Kardex itemId={kardexId} onClose={() => setKardexId(null)} />
         </Modal>
       )}
     </div>

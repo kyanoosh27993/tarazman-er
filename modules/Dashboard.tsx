@@ -4,7 +4,8 @@ import React, { useMemo } from 'react';
 import { useStore } from '@/lib/store';
 import { accMap } from '@/lib/store';
 import { accountBalance, invoiceTotals, freeSanadNos, sortedUntilDate, cmpSanadBook,
-  cashFlowStatement, arAging, balanceUntil } from '@/lib/rules';
+  cashFlowStatement, arAging, balanceUntil,
+  bookStock, reorderPoint, avgDailyUsage, itemMinOrderQty, itemTopSupplier, itemActive } from '@/lib/rules';
 import { faNum } from '@/lib/format';
 import { lastMonths, parseJ, todayJ, todayStr, MONTHS, fmtJ, monthLength } from '@/lib/jalali';
 import { MetalButton, Panel, StatCard2, Badge } from '@/components/ui';
@@ -129,6 +130,36 @@ export default function Dashboard() {
 
       {/* ---------- داشبورد مالی (موج ۸ — بند ۲۱) ---------- */}
       <div className="grid-2">
+        {/* موج ۳ پلن ۰۲ — بند ۶: لیست روزانه «خریدهای امروز» = کالاهای زیر نقطه سفارش با مقدار پیشنهادی */}
+        <Panel icon="cart" title="خریدهای امروز — کالاهای زیر نقطه سفارش (بند ۶)"
+          actions={<MetalButton size="sm" icon="box" onClick={() => openModule('items', 'کالا و خدمات')}>رفتن به کالا و خدمات</MetalButton>}>
+          {(() => {
+            const rowsToday = data.items.filter(i => itemActive(data, i))
+              .map(i => ({ i, stock: bookStock(data, i.id), rp: reorderPoint(i, avgDailyUsage(data, i.id, 3)) }))
+              .filter(x => x.stock <= x.rp)
+              .map(x => ({ ...x, moq: itemMinOrderQty(data, x.i), sup: itemTopSupplier(data, x.i.id) }));
+            if (!rowsToday.length) return <div className="hint-box">هیچ کالایی زیر نقطه سفارش نیست — امروز نیازی به ثبت خرید نیست.</div>;
+            return (
+              <div className="scroll-y" style={{ maxHeight: '34vh' }}>
+                <table className="table">
+                  <thead><tr><th>کالا</th><th style={{ width: 90 }}>موجودی</th><th style={{ width: 100 }}>نقطه سفارش</th><th style={{ width: 110 }}>پیشنهاد خرید</th><th>فروشنده برتر</th></tr></thead>
+                  <tbody>
+                    {rowsToday.map(x => (
+                      <tr key={x.i.id} style={{ cursor: 'pointer' }} onClick={() => openModule('items', 'کالا و خدمات')} title="باز کردن کالا و خدمات">
+                        <td>{x.i.code} — {x.i.title}</td>
+                        <td className="num diff-bad">{faNum(x.stock)}</td>
+                        <td className="num">{faNum(x.rp)}</td>
+                        <td className="num"><b>{faNum(x.moq)}</b> {x.i.unit}</td>
+                        <td className="muted">{x.sup ? x.sup.title : '—'}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            );
+          })()}
+        </Panel>
+
         <Panel icon="wallet" title="موجودی نقد و بانک به تفکیک صندوق / بانک / تنخواه (بند ۲۱)">
           <table className="table">
             <thead>
