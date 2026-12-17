@@ -24,10 +24,12 @@ const step = (name, ok, detail = '') => {
 
 process.on('uncaughtException', (e) => { log.push('UNCAUGHT ' + (e && e.message)); done(1); });
 
+/* main.cjs باید قبل از ready	require شود تا protocol.registerSchemesAsPrivileged
+ * (در ماژول، سطح‌بالا) پیش از app.whenReady اجرا شود — همان ترتیب واقعی اجرای برنامه */
+const main = require(path.join(process.cwd(), 'electron', 'main.cjs'));
+
 app.whenReady().then(async () => {
   try {
-    // بوت برنامه واقعی — main.cjs خودش پنجره را می‌سازد
-    require(path.join(process.cwd(), 'electron', 'main.cjs'));
     await new Promise(r => setTimeout(r, 7000)); // فرصت بارگذاری index.html
 
     const wins = BrowserWindow.getAllWindows();
