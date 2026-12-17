@@ -971,6 +971,113 @@ export function pettyLedger(docs: PettyDoc[], sanads: Sanad[]): PettyLedgerRow[]
 
 export type BalRow = { accountId: string; code: string; title: string; bed: number; bes: number; balBed: number; balBes: number };
 
+/* ============================================================
+   موج ۴ پلن ۰۲ — بند ۱۰: تراز آزمایشی چندستونه استاندارد
+   قالب‌ها (مطابق منابع استاندارد حسابداری ایران — sepیدar/ماهک/چورتکه):
+   - ۴ ستونه: گردش دوره (بد/بس) + مانده (بد/بس)
+   - ۶ ستونه با افتتاحیه: مانده افتتاحیه (بد/بس) + گردش دوره + مانده
+   - ۶ ستونه دوره‌ای: گردش از ابتدا تا ابتدای دوره (بد/بس) + گردش دوره + مانده
+   - ۸ ستونه با افتتاحیه: مانده افتتاحیه + گردش تا ابتدای دوره + گردش دوره + مانده
+   - ۸ ستونه دوره‌ای: گردش تا ابتدای دوره + گردش دوره + مانده + زیان/سود
+   - ۱۰ ستونه با افتتاحیه: مانده افتتاحیه + گردش تا ابتدای دوره + گردش دوره + مانده + زیان/سود
+   ============================================================ */
+export type TBFormat = '4col' | '6open' | '6period' | '8open' | '8period' | '10open';
+export type MultiBalRow = {
+  accountId: string; code: string; title: string;
+  openBed: number; openBes: number;      // مانده افتتاحیه (خالص پیش از دوره)
+  preBed: number; preBes: number;        // گردش از ابتدا تا ابتدای دوره (ناخالص)
+  bed: number; bes: number;              // گردش دوره
+  balBed: number; balBes: number;        // مانده پایان دوره
+  loss: number; profit: number;          // زیان (حساب هزینه، مانده بدهکار) / سود (حساب درآمد، مانده بستانکار)
+};
+
+export function trialBalanceMulti(
+  sanads: Sanad[], accounts: Account[], level: 3 | 4 | 5, fromDate: string, toDate: string, onlyFinal = false
+): MultiBalRow[] {
+  const byId = new Map(accounts.map(a => [a.id, a]));
+  type AggRow = { openBed: number; openBes: number; preBed: number; preBes: number; bed: number; bes: number };
+  const agg = new Map<string, AggRow>();
+  const bump = (id: string, k: keyof AggRow, amt: number) => {
+    const cur = agg.get(id) || { openBed: 0, openBes: 0, preBed: 0, preBes: 0, bed: 0, bes: 0 };
+    (cur as any)[k] += amt;
+    agg.set(id, cur);
+  };
+  const rollup = (accountId: string): string => {
+    let a = byId.get(accountId);
+    if (!a) return '';
+    while (a && a.level > level) {
+      const parent = byId.get(a.parentId || '');
+      if (!parent) break;
+      a = parent;
+    }
+    return a ? a.id : '';
+  };
+  for (const s of sanads) {
+    if (onlyFinal && s.status !== 'final' && s.status !== 'locked') continue;
+    for (const r of s.rows) {
+      const id = rollup(r.accountId);
+      if (!id) continue;
+      const before = fromDate && cmpDate(s.date, fromDate) < 0;
+      const inPeriod = (!fromDate || cmpDate(s.date, fromDate) >= 0) && (!toDate || cmpDate(s.date, toDate) <= 0);
+      if (before) { bump(id, 'preBed', r.bed); bump(id, 'preBes', r.bes); }
+      else if (inPeriod) { bump(id, 'bed', r.bed); bump(id, 'bes', r.bes); }
+      /* اسناد بعد از toDate به هیچ ستونی نمی‌روند */
+    }
+  }
+  const out: MultiBalRow[] = [];
+  for (const [id, v] of agg) {
+    const a = byId.get(id)!;
+    /* مانده افتتاحیه = خالص گردش پیش از دوره */
+    const openNet = v.preBed - v.preBes;
+    const openBed = openNet > 0 ? openNet : 0, openBes = openNet < 0 ? -openNet : 0;
+    const net = openNet + v.bed - v.bes;
+    const balBed = net > 0 ? net : 0, balBes = net < 0 ? -net : 0;
+    /* سود و زیان از طبیعت حساب‌های اعتباری/بدهکاری */
+    const loss = a.group === 'expense' ? balBed : 0;
+    const profit = a.group === 'income' ? balBes : 0;
+    out.push({ accountId: id, code: a.code, title: a.title, openBed, openBes, preBed: v.preBed, preBes: v.preBes, bed: v.bed, bes: v.bes, balBed, balBes, loss, profit });
+  }
+  out.sort((x, y) => x.code.localeCompare(y.code));
+  return out;
+}
+
+/** ستون‌های هر قالب تراز آزمایشی — برای DataList و PDF/Excel */
+export const TB_FORMATS: Record<TBFormat, { label: string; cols: { key: keyof MultiBalRow; label: string }[] }> = {
+  '4col': { label: '۴ ستونه', cols: [
+    { key: 'bed', label: 'گردش بدهکار' }, { key: 'bes', label: 'گردش بستانکار' },
+    { key: 'balBed', label: 'مانده بدهکار' }, { key: 'balBes', label: 'مانده بستانکار' },
+  ] },
+  '6open': { label: '۶ ستونه با سند افتتاحیه', cols: [
+    { key: 'openBed', label: 'افتتاحیه بدهکار' }, { key: 'openBes', label: 'افتتاحیه بستانکار' },
+    { key: 'bed', label: 'گردش بدهکار' }, { key: 'bes', label: 'گردش بستانکار' },
+    { key: 'balBed', label: 'مانده بدهکار' }, { key: 'balBes', label: 'مانده بستانکار' },
+  ] },
+  '6period': { label: '۶ ستونه دوره‌ای', cols: [
+    { key: 'preBed', label: 'گردش تا ابتدای دوره بدهکار' }, { key: 'preBes', label: 'گردش تا ابتدای دوره بستانکار' },
+    { key: 'bed', label: 'گردش دوره بدهکار' }, { key: 'bes', label: 'گردش دوره بستانکار' },
+    { key: 'balBed', label: 'مانده بدهکار' }, { key: 'balBes', label: 'مانده بستانکار' },
+  ] },
+  '8open': { label: '۸ ستونه با سند افتتاحیه', cols: [
+    { key: 'openBed', label: 'افتتاحیه بدهکار' }, { key: 'openBes', label: 'افتتاحیه بستانکار' },
+    { key: 'preBed', label: 'گردش تا ابتدای دوره بدهکار' }, { key: 'preBes', label: 'گردش تا ابتدای دوره بستانکار' },
+    { key: 'bed', label: 'گردش دوره بدهکار' }, { key: 'bes', label: 'گردش دوره بستانکار' },
+    { key: 'balBed', label: 'مانده بدهکار' }, { key: 'balBes', label: 'مانده بستانکار' },
+  ] },
+  '8period': { label: '۸ ستونه دوره‌ای', cols: [
+    { key: 'preBed', label: 'گردش تا ابتدای دوره بدهکار' }, { key: 'preBes', label: 'گردش تا ابتدای دوره بستانکار' },
+    { key: 'bed', label: 'گردش دوره بدهکار' }, { key: 'bes', label: 'گردش دوره بستانکار' },
+    { key: 'balBed', label: 'مانده بدهکار' }, { key: 'balBes', label: 'مانده بستانکار' },
+    { key: 'loss', label: 'زیان' }, { key: 'profit', label: 'سود' },
+  ] },
+  '10open': { label: '۱۰ ستونه با سند افتتاحیه', cols: [
+    { key: 'openBed', label: 'افتتاحیه بدهکار' }, { key: 'openBes', label: 'افتتاحیه بستانکار' },
+    { key: 'preBed', label: 'گردش تا ابتدای دوره بدهکار' }, { key: 'preBes', label: 'گردش تا ابتدای دوره بستانکار' },
+    { key: 'bed', label: 'گردش دوره بدهکار' }, { key: 'bes', label: 'گردش دوره بستانکار' },
+    { key: 'balBed', label: 'مانده بدهکار' }, { key: 'balBes', label: 'مانده بستانکار' },
+    { key: 'loss', label: 'زیان' }, { key: 'profit', label: 'سود' },
+  ] },
+};
+
 export function trialBalance(sanads: Sanad[], accounts: Account[], level: 3 | 4 | 5 = 4, onlyFinal = false): BalRow[] {
   const byId = new Map(accounts.map(a => [a.id, a]));
   // roll-up: aggregate at chosen level

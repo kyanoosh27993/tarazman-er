@@ -8,7 +8,7 @@
 
 import React, { useMemo, useState } from 'react';
 import { useStore } from '@/lib/store';
-import { trialBalance, cmpSanadBook, Sanad, SanadRow } from '@/lib/rules';
+import { trialBalanceMulti, TB_FORMATS, type TBFormat, type MultiBalRow, cmpSanadBook, Sanad, SanadRow } from '@/lib/rules';
 import { downloadCsv } from '@/lib/export';
 import { saveTablePdf } from '@/lib/pdf';
 import { faNum } from '@/lib/format';
@@ -60,6 +60,8 @@ export default function Reports({ params }: { params?: any }) {
   const { data, openModule, showToast } = useStore();
   const [tab, setTab] = useState(params?.tab || 'trial');
   const [level, setLevel] = useState<'3' | '4' | '5'>('4');
+  const [tbFormat, setTbFormat] = useState<TBFormat>('4col');
+  const [showZero, setShowZero] = useState(true);
   const [rng, setRng] = useState<Range>({ fromDate: '', toDate: '', fromNo: '', toNo: '', onlyFinal: false });
   /* بند ۱۲ — ماه انتخابی روزنامه تجمیعی ('all' = خلاصه همه ماه‌ها) */
   const [monthlyMonth, setMonthlyMonth] = useState<string>('latest');
@@ -117,18 +119,22 @@ export default function Reports({ params }: { params?: any }) {
 
   const openSanad = (sanadId: string, no: number) => openModule('sanad', `سند شماره ${no}`, { viewSanadId: sanadId });
 
-  /* تراز آزمایشی — بند ۱۱ (بازه‌ها + سطح + فقط قطعی) */
-  const tb = useMemo(() => trialBalance(rangedSanads, data.accounts, parseInt(level) as any, false), [rangedSanads, data.accounts, level]);
-  const tbTotals = tb.reduce((s, r) => ({ bed: s.bed + r.bed, bes: s.bes + r.bes, balBed: s.balBed + r.balBed, balBes: s.balBes + r.balBes }), { bed: 0, bes: 0, balBed: 0, balBes: 0 });
+  /* تراز آزمایشی — بند ۱۰ (بازه‌ها + سطح + قالب ستونی + مانده صفر + فقط قطعی) */
+  const tbAll = useMemo(() => trialBalanceMulti(data.sanads, data.accounts, parseInt(level) as any,
+    rng.fromDate, rng.toDate, rng.onlyFinal), [data.sanads, data.accounts, level, rng.fromDate, rng.toDate, rng.onlyFinal]);
+  const tb = useMemo(() => (showZero ? tbAll : tbAll.filter(r => r.balBed !== 0 || r.balBes !== 0)), [tbAll, showZero]);
+  const fmt = TB_FORMATS[tbFormat];
+  const tbTotals = tb.reduce((s, r) => ({
+    bed: s.bed + r.bed, bes: s.bes + r.bes, balBed: s.balBed + r.balBed, balBes: s.balBes + r.balBes,
+    openBed: s.openBed + r.openBed, openBes: s.openBes + r.openBes, preBed: s.preBed + r.preBed, preBes: s.preBes + r.preBes,
+    loss: s.loss + r.loss, profit: s.profit + r.profit,
+  }), { bed: 0, bes: 0, balBed: 0, balBes: 0, openBed: 0, openBes: 0, preBed: 0, preBes: 0, loss: 0, profit: 0 });
 
-  /* ستون‌های DataList هر گزارش */
-  const tbCols: DataCol<(typeof tb)[number]>[] = [
-    { key: 'code', label: 'کد', kind: 'text', width: 110 },
+  /* ستون‌های DataList هر گزارش — ستون‌های تراز طبق قالب انتخابی (بند ۱۰) */
+  const tbCols: DataCol<MultiBalRow>[] = [
+    { key: 'code', label: 'کد', kind: 'text', width: 100 },
     { key: 'title', label: 'عنوان حساب' },
-    { key: 'bed', label: 'گردش بدهکار', kind: 'money', total: true },
-    { key: 'bes', label: 'گردش بستانکار', kind: 'money', total: true },
-    { key: 'balBed', label: 'مانده بدهکار', kind: 'money', total: true },
-    { key: 'balBes', label: 'مانده بستانکار', kind: 'money', total: true },
+    ...fmt.cols.map(c => ({ key: String(c.key), label: c.label, kind: 'money' as const, total: true, val: (r: MultiBalRow) => (r as any)[c.key] as number })),
   ];
 
   const journalCols: DataCol<{ key: string; sanadId: string; no: number; aatf: number; date: string; acc: string; desc: string; bed: number; bes: number; status: string }>[] = [
@@ -165,12 +171,13 @@ export default function Reports({ params }: { params?: any }) {
   /* ---------- خروجی Excel/PDF هر تب ---------- */
   const todayFa = `${todayJ().jy}/${String(todayJ().jm).padStart(2, '0')}/${String(todayJ().jd).padStart(2, '0')}`;
 
-  const trialRowsX = () => tb.map(r => [r.code, r.title, r.bed, r.bes, r.balBed, r.balBes]);
+  const trialRowsX = () => tb.map(r => [r.code, r.title, ...fmt.cols.map(c => (r as any)[c.key] as number)]);
+  const trialHeadersX = () => ['کد', 'عنوان حساب', ...fmt.cols.map(c => c.label)];
   const journalRowsX = () => journalRows.map(r => [r.date, r.no, r.acc, r.desc, r.bed || '', r.bes || '']);
   const monthlyRowsX = () => monthlyRows.map(r => [r.month, r.acc, r.n, r.bed, r.bes]);
 
   const expExcel = () => {
-    if (tab === 'trial') downloadCsv(`تراز-آزمایشی-${todayFa}`, ['کد', 'عنوان حساب', 'گردش بدهکار', 'گردش بستانکار', 'مانده بدهکار', 'مانده بستانکار'], trialRowsX());
+    if (tab === 'trial') downloadCsv(`تراز-آزمایشی-${tbFormat}-${todayFa}`, trialHeadersX(), trialRowsX());
     else if (tab === 'journal') downloadCsv(`دفتر-روزنامه-${todayFa}`, ['تاریخ', 'سند', 'حساب', 'شرح', 'بدهکار', 'بستانکار'], journalRowsX());
     else downloadCsv(`روزنامه-تجمیعی-${monthlyLabel()}-${todayFa}`, ['ماه', 'حساب', 'تعداد اسناد مبدأ', 'بدهکار', 'بستانکار'], monthlyRowsX());
     showToast('فایل Excel (CSV) دانلود شد');
@@ -180,7 +187,7 @@ export default function Reports({ params }: { params?: any }) {
   const expPdf = async () => {
     try {
       let res: 'saved' | 'printed' | 'canceled';
-      if (tab === 'trial') res = await saveTablePdf({ title: 'تراز آزمایشی', subtitle: `تاریخ گزارش: ${todayFa} — واحد: ریال — سطح: ${level === '3' ? 'کل' : level === '4' ? 'معین' : 'تفصیلی'}`, headers: ['کد', 'عنوان حساب', 'گردش بدهکار', 'گردش بستانکار', 'مانده بدهکار', 'مانده بستانکار'], rows: trialRowsX(), foot: [{ label: 'جمع کل', value: faNum(tbTotals.bed) }], filename: 'تراز-آزمایشی' });
+      if (tab === 'trial') res = await saveTablePdf({ title: `تراز آزمایشی ${fmt.label}`, subtitle: `بازه: ${rng.fromDate || 'ابتدای سال'} تا ${rng.toDate || 'امروز'} — تاریخ گزارش: ${todayFa} — واحد: ریال — سطح: ${level === '3' ? 'کل' : level === '4' ? 'معین' : 'تفصیلی'}`, headers: trialHeadersX(), rows: trialRowsX(), foot: [{ label: 'جمع کل', value: faNum(tbTotals.bed) }], filename: `تراز-آزمایشی-${tbFormat}` });
       else if (tab === 'journal') res = await saveTablePdf({ title: 'دفتر روزنامه', subtitle: `تاریخ گزارش: ${todayFa} — واحد: ریال — مرتب بر اساس (تاریخ ثبت، عطف)`, headers: ['تاریخ', 'سند', 'حساب', 'شرح', 'بدهکار', 'بستانکار'], rows: journalRowsX(), filename: 'دفتر-روزنامه' });
       else res = await saveTablePdf({ title: 'دفتر روزنامه تجمیعی ماهانه', subtitle: `ماه: ${monthlyLabel()} — تاریخ گزارش: ${todayFa} — واحد: ریال — مبنای تحریر دفاتر قانونی (بند ۱۲)`, headers: ['ماه', 'حساب', 'تعداد اسناد مبدأ', 'گردش بدهکار', 'گردش بستانکار'], rows: monthlyRowsX(), foot: [{ label: 'جمع کل', value: faNum(monthlyTotals.bed) }], filename: 'روزنامه-تجمیعی-ماهانه' });
       if (res === 'saved') showToast('PDF ذخیره شد — محل ذخیره از شما پرسیده شد (بند ۱۳)');
@@ -210,10 +217,16 @@ export default function Reports({ params }: { params?: any }) {
       </div>
 
       {tab === 'trial' && (
-        <Panel icon="scale" title="تراز آزمایشی — با بازه تاریخ و شماره سند و انتخاب سطح (بند ۱۱)"
+        <Panel icon="scale" title="تراز آزمایشی — بازه سندی/تاریخی + قالب ستونی + سطح + مانده صفر (بند ۱۰)"
           actions={
-            <Select value={level} onChange={v => setLevel(v as any)} options={[
-              { value: '3', label: 'سطح کل' }, { value: '4', label: 'سطح معین' }, { value: '5', label: 'سطح تفصیلی' }]} />
+            <div className="toolbar">
+              <Select value={tbFormat} onChange={v => setTbFormat(v as TBFormat)} options={Object.entries(TB_FORMATS).map(([k, v2]) => ({ value: k, label: v2.label }))} />
+              <Select value={level} onChange={v => setLevel(v as any)} options={[
+                { value: '3', label: 'سطح کل' }, { value: '4', label: 'سطح معین' }, { value: '5', label: 'سطح تفصیلی' }]} />
+              <MetalButton size="sm" variant={showZero ? 'silver' : 'green'} onClick={() => setShowZero(v => !v)}>
+                {showZero ? 'حساب‌های مانده صفر: نمایش' : 'حساب‌های مانده صفر: مخفی'}
+              </MetalButton>
+            </div>
           }
         >
           <RangeBar f={rng} setF={setRng} />
@@ -234,9 +247,14 @@ export default function Reports({ params }: { params?: any }) {
             )}
           />
           <div className={tbTotals.bed === tbTotals.bes ? 'diff-ok' : 'diff-bad'}>
-            {tbTotals.bed === tbTotals.bes ? 'سندبخشی: تراز است — جمع بدهکار و بستانکار برابر است' : `عدم تراز: اختلاف ${faNum(tbTotals.bed - tbTotals.bes)} ریال`}
+            {tbTotals.bed === tbTotals.bes ? 'سندبخشی: تراز است — جمع گردش بدهکار و بستانکار دوره برابر است' : `عدم تراز: اختلاف ${faNum(tbTotals.bed - tbTotals.bes)} ریال`}
+            {' '}— مانده نهایی: بدهکار {faNum(tbTotals.balBed)} / بستانکار {faNum(tbTotals.balBes)}
+            {fmt.cols.some(c => c.key === 'loss') && <> — جمع زیان: {faNum(tbTotals.loss)} / جمع سود: {faNum(tbTotals.profit)} / سود خالص دوره: {faNum(tbTotals.profit - tbTotals.loss)}</>}
           </div>
-          <div className="hint-box">کلیک هر ردیف (یا آیکون درخت) پنجره «مرور حساب‌ها» را روی همان حساب باز می‌کند — تا ردیف سند (بند ۳).</div>
+          <div className="hint-box">
+            قالب‌های استاندارد (بند ۱۰): ۴ ستونه؛ ۶ ستونه با سند افتتاحیه (مانده افتتاحیه + گردش دوره + مانده)؛ ۶ ستونه دوره‌ای (گردش تا ابتدای دوره + گردش دوره + مانده)؛ ۸ ستونه با افتتاحیه (+ گردش تا ابتدای دوره)؛ ۸ ستونه دوره‌ای (+ زیان/سود)؛ ۱۰ ستونه با افتتاحیه (همه ستون‌ها + زیان/سود).
+            «مانده افتتاحیه» = خالص گردش اسناد پیش از «از تاریخ». کلیک هر ردیف پنجره «مرور حساب‌ها» را باز می‌کند (بند ۳). خروجی Excel/PDF با ستون‌های همان قالب.
+          </div>
         </Panel>
       )}
 
