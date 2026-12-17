@@ -3,9 +3,9 @@
 import React, { useMemo, useState } from 'react';
 import { useStore } from '@/lib/store';
 import { Reminder, autoReminders, uid } from '@/lib/rules';
-import { faNum } from '@/lib/format';
 import { todayStr, parseJ, jToG, gToJ, longDate } from '@/lib/jalali';
 import { MetalButton, Panel, Field, TextInput, DateInput, Badge } from '@/components/ui';
+import DataList, { DataCol } from '@/components/DataList';
 
 const REF_TITLE: Record<string, string> = {
   checks: 'چک‌ها', invoice: 'فاکتور فروش', reports: 'گزارش‌ها', payroll: 'حقوق و دستمزد',
@@ -57,40 +57,18 @@ export default function Reminders() {
   const all = [...auto, ...data.reminders];
   const g = group(all);
 
-  const row = (r: Reminder, idx: number, kind: 'late' | 'soon' | 'future' | 'done') => (
-    <tr key={r.source + r.id + idx} className="row-hover">
-      <td className={`mono${kind === 'late' && !r.done ? ' diff-bad' : ''}`}>{r.date}</td>
-      <td>
-        <b>{r.title}</b>
-        {r.note && <div className="muted" style={{ fontSize: 10.5 }}>{r.note}</div>}
-      </td>
-      <td>{r.source === 'auto' ? <Badge kind="info">خودکار</Badge> : <Badge kind="dim">دلخواه</Badge>}</td>
-      <td>
-        {kind === 'late' && !r.done ? <Badge kind="bad">سررسید گذشته</Badge>
-          : kind === 'soon' && !r.done ? <Badge kind="warn">نزدیک</Badge>
-          : kind === 'done' ? <Badge kind="ok">انجام شد</Badge>
-          : <Badge kind="dim">آینده</Badge>}
-      </td>
-      <td>
-        {r.refModule && (
-          <MetalButton size="sm" onClick={() => openModule(r.refModule!, REF_TITLE[r.refModule!] || 'ماژول')}>{REF_TITLE[r.refModule!] || 'مشاهده'}</MetalButton>
-        )}
-        {r.source === 'custom' && (
-          <>
-            <MetalButton size="sm" icon="check" variant={r.done ? 'dark' : 'green'} onClick={() => toggleDone(r)}>{r.done ? 'برگردان' : 'انجام شد'}</MetalButton>
-            <MetalButton size="icon" icon="trash" variant="danger" onClick={() => del(r)} />
-          </>
-        )}
-      </td>
-    </tr>
-  );
-
-  const Section = ({ title, rows, kind }: { title: string; rows: Reminder[]; kind: 'late' | 'soon' | 'future' | 'done' }) => (
-    <>
-      <tr><td colSpan={5} style={{ background: 'rgba(255,255,255,.06)', fontWeight: 700, fontSize: 12 }}>{title} ({faNum(rows.length)})</td></tr>
-      {rows.map((r, i) => row(r, i, kind))}
-    </>
-  );
+  /* موج ۳ (DEC-32 — T-R15-1): مهاجرت به DataList — گروه‌بندی به ستون «وضعیت» تبدیل شد
+     تا سرچ/سورت/صفحه‌بندی قانونی بند ۱۰ روی همه یادآوری‌ها کار کند (ترتیب: گذشته → نزدیک → آینده → انجام‌شده) */
+  type RemRow = Reminder & { st: 'late' | 'soon' | 'future' | 'done' };
+  const ST_LABEL: Record<RemRow['st'], string> = {
+    late: 'سررسید گذشته', soon: '۷ روز آینده', future: 'آینده', done: 'انجام شد',
+  };
+  const remRows: RemRow[] = [
+    ...g.late.map(r => ({ ...r, st: 'late' as const })),
+    ...g.soon.map(r => ({ ...r, st: 'soon' as const })),
+    ...g.future.map(r => ({ ...r, st: 'future' as const })),
+    ...g.done.map(r => ({ ...r, st: 'done' as const })),
+  ];
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
@@ -112,18 +90,39 @@ export default function Reminders() {
       </Panel>
 
       <Panel icon="clock" title={`فهرست یادآوری‌ها — امروز: ${longDate(parseJ(today)!)}`}>
-        <table className="table">
-          <thead>
-            <tr><th style={{ width: 110 }}>تاریخ</th><th>عنوان و یادداشت</th><th style={{ width: 90 }}>منبع</th><th style={{ width: 110 }}>وضعیت</th><th style={{ width: 200 }} /></tr>
-          </thead>
-          <tbody>
-            {!!g.late.length && <Section title="سررسید گذشته" rows={g.late} kind="late" />}
-            {!!g.soon.length && <Section title="۷ روز آینده" rows={g.soon} kind="soon" />}
-            {!!g.future.length && <Section title="آینده" rows={g.future} kind="future" />}
-            {!!g.done.length && <Section title="انجام‌شده" rows={g.done} kind="done" />}
-            {!all.length && <tr><td colSpan={5} className="muted">یادآوری‌ای وجود ندارد</td></tr>}
-          </tbody>
-        </table>
+        <DataList
+          rows={remRows}
+          columns={[
+            { key: 'date', label: 'تاریخ', kind: 'date', width: 110, render: r => <span className={`mono${r.st === 'late' && !r.done ? ' diff-bad' : ''}`}>{r.date}</span> },
+            { key: 'title', label: 'عنوان و یادداشت', render: r => (
+              <><b>{r.title}</b>{r.note && <div className="muted" style={{ fontSize: 10.5 }}>{r.note}</div>}</>
+            ) },
+            { key: 'source', label: 'منبع', width: 90, val: r => (r.source === 'auto' ? 'خودکار' : 'دلخواه'), render: r => (r.source === 'auto' ? <Badge kind="info">خودکار</Badge> : <Badge kind="dim">دلخواه</Badge>) },
+            { key: 'st', label: 'وضعیت', width: 130, val: r => ST_LABEL[r.st], render: r => (
+              r.st === 'late' && !r.done ? <Badge kind="bad">سررسید گذشته</Badge>
+                : r.st === 'soon' && !r.done ? <Badge kind="warn">نزدیک</Badge>
+                : r.st === 'done' ? <Badge kind="ok">انجام شد</Badge>
+                : <Badge kind="dim">آینده</Badge>
+            ) },
+          ] as DataCol<RemRow>[]}
+          rowKey={r => r.source + r.id}
+          ranges={[{ key: 'date', label: 'بازه تاریخ سررسید', kind: 'date', get: r => r.date }]}
+          emptyText="یادآوری‌ای وجود ندارد"
+          storageKey="reminders"
+          renderActions={r => (
+            <>
+              {r.refModule && (
+                <MetalButton size="sm" onClick={() => openModule(r.refModule!, REF_TITLE[r.refModule!] || 'ماژول')}>{REF_TITLE[r.refModule!] || 'مشاهده'}</MetalButton>
+              )}
+              {r.source === 'custom' && (
+                <>
+                  <MetalButton size="sm" icon="check" variant={r.done ? 'dark' : 'green'} onClick={() => toggleDone(r)}>{r.done ? 'برگردان' : 'انجام شد'}</MetalButton>
+                  <MetalButton size="icon" icon="trash" variant="danger" onClick={() => del(r)} />
+                </>
+              )}
+            </>
+          )}
+        />
       </Panel>
     </div>
   );

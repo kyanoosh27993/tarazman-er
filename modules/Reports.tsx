@@ -13,7 +13,7 @@ import { downloadCsv } from '@/lib/export';
 import { saveTablePdf } from '@/lib/pdf';
 import { faNum } from '@/lib/format';
 import { cmpDate, todayJ } from '@/lib/jalali';
-import { MetalButton, Panel, Select } from '@/components/ui';
+import { MetalButton, Panel, Select, DateRangeInput } from '@/components/ui';
 import DataList, { DataCol } from '@/components/DataList';
 import Icon from '@/components/Icon';
 
@@ -37,18 +37,19 @@ function passRange(s: Sanad, f: Range): boolean {
   return true;
 }
 
-/* نوار بازه مشترک هر گزارش (بند ۱۱ — همان تنظیمات روی همه گزارش‌های کتاب) */
+/* نوار بازه مشترک هر گزارش (بند ۱۱ — همان تنظیمات روی همه گزارش‌های کتاب)
+   موج ۳ (DEC-16 — T-R16-3): بازه تاریخ با تقویم بازه‌ای + میان‌برها جایگزین ورود دستی متنی */
 function RangeBar({ f, setF }: { f: Range; setF: (fn: (v: Range) => Range) => void }) {
   return (
-    <div className="toolbar" style={{ flexWrap: 'wrap', gap: 8 }}>
-      <input className="input" style={{ width: 110 }} placeholder="از تاریخ — ۱۴۰۵/۰۱/۰۱" value={f.fromDate}
-        onChange={e => setF(v => ({ ...v, fromDate: e.target.value }))} />
-      <input className="input" style={{ width: 110 }} placeholder="تا تاریخ — ۱۴۰۵/۱۲/۲۹" value={f.toDate}
-        onChange={e => setF(v => ({ ...v, toDate: e.target.value }))} />
-      <input className="input" style={{ width: 90 }} placeholder="از سند #" value={f.fromNo}
-        onChange={e => setF(v => ({ ...v, fromNo: e.target.value.replace(/[^\d]/g, '') }))} />
-      <input className="input" style={{ width: 90 }} placeholder="تا سند #" value={f.toNo}
-        onChange={e => setF(v => ({ ...v, toNo: e.target.value.replace(/[^\d]/g, '') }))} />
+    <div className="toolbar" style={{ flexWrap: 'wrap', gap: 8, alignItems: 'flex-start' }}>
+      <DateRangeInput from={f.fromDate} to={f.toDate}
+        onChange={r => setF(v => ({ ...v, fromDate: r.fromDate, toDate: r.toDate }))} />
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+        <input className="input" style={{ width: 90 }} placeholder="از سند #" value={f.fromNo}
+          onChange={e => setF(v => ({ ...v, fromNo: e.target.value.replace(/[^\d]/g, '') }))} />
+        <input className="input" style={{ width: 90 }} placeholder="تا سند #" value={f.toNo}
+          onChange={e => setF(v => ({ ...v, toNo: e.target.value.replace(/[^\d]/g, '') }))} />
+      </div>
       <MetalButton size="sm" variant={f.onlyFinal ? 'green' : 'silver'} onClick={() => setF(v => ({ ...v, onlyFinal: !v.onlyFinal }))}>
         {f.onlyFinal ? 'فقط اسناد قطعی ✓' : 'همه اسناد'}
       </MetalButton>

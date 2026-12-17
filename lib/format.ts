@@ -30,3 +30,9 @@ export function faPct(n: number): string {
 }
 
 export function numFa(s: string): string { return toFaDigits(s); }
+
+/** موج ۳ (DEC-17 — رفع T-R48-1): مبلغ نمایشی/چاپی طبق واحد پول تنظیمات کاربر —
+ *  تومان = ریال ÷ ۱۰ (گرد به نزدیک‌ترین تومان). خالص و قابل تست واحد */
+export function amountForCurrency(rial: number, currency: string | undefined): number {
+  return currency === 'تومان' ? Math.round(rial / 10) : rial;
+}

@@ -9,6 +9,7 @@ import {
 import { faNum, faNumOpt } from '@/lib/format';
 import { todayStr, todayJ, parseJ, jToG } from '@/lib/jalali';
 import { MetalButton, Panel, Field, TextInput, DateInput, Select, Badge, Modal, downloadText } from '@/components/ui';
+import DataList, { DataCol } from '@/components/DataList';
 
 const KIND_OPTIONS: { value: MoadianKind; label: string }[] = [
   { value: 'first', label: MOADIAN_LABELS.kind.first },
@@ -165,53 +166,51 @@ export default function Moadian() {
       </Panel>
 
       <Panel icon="journal" title="صورتحساب‌های الکترونیکی">
-        <table className="table">
-          <thead>
-            <tr>
-              <th>شماره</th><th>فاکتور</th><th>نوع</th><th>موضوع</th><th>تاریخ</th><th>شماره مالیاتی</th><th>وضعیت کارپوشه</th><th>مهلت خریدار</th><th style={{ width: 230 }} />
-            </tr>
-          </thead>
-          <tbody>
-            {list.map(d => {
+        {/* موج ۳ (DEC-32 — T-R15-1): مهاجرت به DataList — سرچ/سورت/صفحه‌بندی قانونی */}
+        <DataList
+          rows={list}
+          columns={[
+            { key: 'no', label: 'شماره', kind: 'num', width: 70 },
+            { key: 'invoiceId', label: 'فاکتور', width: 120, val: d => invById.get(d.invoiceId)?.no || 0, render: d => {
               const inv = invById.get(d.invoiceId);
+              return inv ? (
+                <MetalButton size="sm" onClick={() => openModule('sanad', 'سند دستی', { viewSanadId: inv.sanadId })}>
+                  فاکتور {inv.no}
+                </MetalButton>
+              ) : '—';
+            } },
+            { key: 'kind', label: 'نوع', width: 90, val: d => d.kind, render: d => (d.kind === 'first' ? 'نوع اول' : d.kind === 'second' ? 'نوع دوم' : 'نوع سوم') },
+            { key: 'subject', label: 'موضوع', width: 110, val: d => MOADIAN_LABELS.subject[d.subject] },
+            { key: 'date', label: 'تاریخ', kind: 'date', width: 110 },
+            { key: 'taxNo', label: 'شماره مالیاتی', width: 150, val: d => d.taxNo || '', render: d => <span className="mono" style={{ fontSize: 10 }}>{d.taxNo ? faNumOpt(d.taxNo) : '—'}</span> },
+            { key: 'status', label: 'وضعیت کارپوشه', width: 170, val: d => MOADIAN_LABELS.status[d.status], render: d => (
+              <>
+                <Badge kind={STATUS_KIND[d.status]}>{MOADIAN_LABELS.status[d.status]}</Badge>
+                {d.simulated && <Badge kind="warn">شبیه‌سازی‌شده</Badge>}
+              </>
+            ) },
+            { key: 'daysLeft', label: 'مهلت خریدار', width: 120, val: d => (daysLeft(d) === null ? -1 : daysLeft(d)!), render: d => {
               const dl = daysLeft(d);
-              return (
-                <tr key={d.id} className="row-hover">
-                  <td className="mono">{d.no}</td>
-                  <td>
-                    {inv ? (
-                      <MetalButton size="sm" onClick={() => openModule('sanad', 'سند دستی', { viewSanadId: inv.sanadId })}>
-                        فاکتور {inv.no}
-                      </MetalButton>
-                    ) : '—'}
-                  </td>
-                  <td>{d.kind === 'first' ? 'نوع اول' : d.kind === 'second' ? 'نوع دوم' : 'نوع سوم'}</td>
-                  <td>{MOADIAN_LABELS.subject[d.subject]}</td>
-                  <td className="mono">{d.date}</td>
-                  <td className="mono" style={{ fontSize: 10 }}>{d.taxNo ? faNumOpt(d.taxNo) : '—'}</td>
-                  <td>
-                    <Badge kind={STATUS_KIND[d.status]}>{MOADIAN_LABELS.status[d.status]}</Badge>
-                    {d.simulated && <Badge kind="warn">شبیه‌سازی‌شده</Badge>}
-                  </td>
-                  <td>
-                    {dl === null ? '—' : dl < 0
-                      ? <Badge kind="ok">پایان مهلت</Badge>
-                      : <Badge kind={dl <= 7 ? 'warn' : 'info'}>{faNum(dl)} روز باقی</Badge>}
-                  </td>
-                  <td>
-                    {d.status === 'draft' && <MetalButton size="sm" icon="send" variant="gold" onClick={() => send(d)}>ارسال</MetalButton>}
-                    {d.status === 'pending' && <MetalButton size="sm" icon="check" variant="green" title="ثبت دستی واکنش خریدار در شبیه‌ساز" onClick={() => respond(d, 'accepted')}>تأیید خریدار (شبیه‌ساز)</MetalButton>}
-                    {d.status === 'pending' && <MetalButton size="sm" icon="x" variant="danger" title="ثبت دستی واکنش خریدار در شبیه‌ساز" onClick={() => respond(d, 'rejected')}>رد خریدار (شبیه‌ساز)</MetalButton>}
-                    <MetalButton size="sm" icon="download" title="خروجی JSON" onClick={() => downloadJson(d)}>JSON</MetalButton>
-                    <MetalButton size="sm" icon="search" title="نمایش JSON" onClick={() => showJson(d)} />
-                    <MetalButton size="icon" icon="trash" variant="danger" title="حذف" onClick={() => del(d)} />
-                  </td>
-                </tr>
-              );
-            })}
-            {!list.length && <tr><td colSpan={9} className="muted">صورتحسابی ثبت نشده است — از فاکتورهای فروش شروع کنید</td></tr>}
-          </tbody>
-        </table>
+              return dl === null ? '—' : dl < 0
+                ? <Badge kind="ok">پایان مهلت</Badge>
+                : <Badge kind={dl <= 7 ? 'warn' : 'info'}>{faNum(dl)} روز باقی</Badge>;
+            } },
+          ] as DataCol<MoadianDoc>[]}
+          rowKey={d => d.id}
+          ranges={[{ key: 'date', label: 'بازه تاریخ', kind: 'date', get: d => d.date }]}
+          emptyText="صورتحسابی ثبت نشده است — از فاکتورهای فروش شروع کنید"
+          storageKey="moadian"
+          renderActions={d => (
+            <>
+              {d.status === 'draft' && <MetalButton size="sm" icon="send" variant="gold" onClick={() => send(d)}>ارسال</MetalButton>}
+              {d.status === 'pending' && <MetalButton size="sm" icon="check" variant="green" title="ثبت دستی واکنش خریدار در شبیه‌ساز" onClick={() => respond(d, 'accepted')}>تأیید خریدار (شبیه‌ساز)</MetalButton>}
+              {d.status === 'pending' && <MetalButton size="sm" icon="x" variant="danger" title="ثبت دستی واکنش خریدار در شبیه‌ساز" onClick={() => respond(d, 'rejected')}>رد خریدار (شبیه‌ساز)</MetalButton>}
+              <MetalButton size="sm" icon="download" title="خروجی JSON" onClick={() => downloadJson(d)}>JSON</MetalButton>
+              <MetalButton size="sm" icon="search" title="نمایش JSON" onClick={() => showJson(d)} />
+              <MetalButton size="icon" icon="trash" variant="danger" title="حذف" onClick={() => del(d)} />
+            </>
+          )}
+        />
       </Panel>
 
       {jsonView && (

@@ -440,3 +440,26 @@ body.no-anim *, body.no-anim *::before, body.no-anim *::after { transition: none
 @media print {
   .pi-parties, .pi-parties th, .pi-parties td, .pi-info td { border-color: #333; }
 }
+
+/* ===== موج ۳ (DEC-16 — T-R17-1): خطای درجای فیلد ===== */
+.field-err {
+  color: var(--danger, #ef4444);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.6;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.field-err::before { content: '⚠'; font-size: 12px; }
+
+/* ===== موج ۳ (DEC-17 — T-R49-1): سلول‌های چاپ RTL و ایزوله‌سازی دوطرفه ===== */
+.print-table th, .print-table td, .print-meta td, .pi-info td, .pi-parties th {
+  direction: rtl;
+  text-align: right;
+  unicode-bidi: isolate;
+}
+/* اعداد و شناسه‌های لاتین (کد/شناسه مالیاتی) با ایزوله‌سازی حفظ می‌شوند */
+.print-table .mono, .print-meta .mono { direction: ltr; unicode-bidi: isolate; text-align: center; }
+/* جدول عریض: جلوگیری از شکست سطر هدر */
+.pi-table th { white-space: nowrap; }

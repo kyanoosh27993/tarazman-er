@@ -89,6 +89,9 @@ export default function SearchableSelect({ value, onChange, options, placeholder
         className="select"
         disabled={disabled}
         onClick={() => (open ? setOpen(false) : openList())}
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        aria-label={placeholder || 'انتخاب'}
         style={{
           width: '100%', textAlign: 'right', cursor: disabled ? 'default' : 'pointer',
           display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6,
@@ -122,13 +125,15 @@ export default function SearchableSelect({ value, onChange, options, placeholder
             }}
             style={{ marginBottom: 6 }}
           />
-          <div ref={listRef} style={{ maxHeight: 220, overflowY: 'auto' }}>
+          <div ref={listRef} role="listbox" aria-label="گزینه‌ها" style={{ maxHeight: 220, overflowY: 'auto' }}>
             {filtered.length === 0 && (
               <div className="muted" style={{ padding: '8px 6px' }}>موردی یافت نشد</div>
             )}
             {filtered.map((o, i) => (
               <div
                 key={o.value}
+                role="option"
+                aria-selected={o.value === value}
                 onMouseEnter={() => setHi(i)}
                 onClick={() => commit(o.value)}
                 style={{

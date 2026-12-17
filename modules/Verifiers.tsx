@@ -9,6 +9,7 @@ import React, { useState } from 'react';
 import { useStore, currentPerms } from '@/lib/store';
 import { Verifier, VerifierForm, VERIFIER_FORMS, uid } from '@/lib/rules';
 import { MetalButton, Panel, Field, TextInput, Select, Badge } from '@/components/ui';
+import DataList, { DataCol } from '@/components/DataList';
 
 const FORM_KEYS = Object.keys(VERIFIER_FORMS) as VerifierForm[];
 
@@ -66,22 +67,21 @@ export default function Verifiers() {
           </div>
         }
       >
-        <table className="table">
-          <thead>
-            <tr><th style={{ width: 190 }}>فرم</th><th>نام</th><th style={{ width: 170 }}>سمت</th><th style={{ width: 60 }} /></tr>
-          </thead>
-          <tbody>
-            {list.map(v => (
-              <tr key={v.id}>
-                <td><Badge kind="info">{VERIFIER_FORMS[v.form]}</Badge></td>
-                <td>{v.name}</td>
-                <td>{v.position}</td>
-                <td><MetalButton size="icon" icon="trash" variant="danger" onClick={() => del(v.id)} /></td>
-              </tr>
-            ))}
-            {!list.length && <tr><td colSpan={4} className="muted">تأییدکننده‌ای ثبت نشده است</td></tr>}
-          </tbody>
-        </table>
+        {/* موج ۳ (DEC-32 — T-R15-1): مهاجرت به DataList — سرچ/سورت/صفحه‌بندی قانونی بند ۱۰ */}
+        <DataList
+          rows={list}
+          columns={[
+            { key: 'form', label: 'فرم', width: 190, render: v => <Badge kind="info">{VERIFIER_FORMS[v.form]}</Badge>, val: v => VERIFIER_FORMS[v.form] },
+            { key: 'name', label: 'نام' },
+            { key: 'position', label: 'سمت', width: 170 },
+          ] as DataCol<Verifier>[]}
+          rowKey={v => v.id}
+          emptyText="تأییدکننده‌ای ثبت نشده است"
+          storageKey="verifiers"
+          renderActions={v => (
+            <MetalButton size="icon" icon="trash" variant="danger" onClick={() => del(v.id)} />
+          )}
+        />
       </Panel>
     </div>
   );

@@ -10,6 +10,7 @@ import { CurrencyRate, toRial, uid } from '@/lib/rules';
 import { faNum, faNumOpt } from '@/lib/format';
 import { todayStr } from '@/lib/jalali';
 import { MetalButton, Panel, Field, TextInput, NumberInput, DateInput, Select, Badge } from '@/components/ui';
+import DataList, { DataCol } from '@/components/DataList';
 
 export default function Currencies() {
   const { data, setData, showToast, settings } = useStore();
@@ -51,21 +52,23 @@ export default function Currencies() {
             <MetalButton icon="plus" variant="gold" onClick={addCur}>افزودن</MetalButton>
           </div>
         </div>
-        <table className="table" style={{ marginTop: 10 }}>
-          <thead><tr><th style={{ width: 70 }}>کد</th><th>عنوان</th><th style={{ width: 170 }}>نرخ (ریال)</th><th style={{ width: 130 }}>تاریخ نرخ</th><th style={{ width: 60 }} /></tr></thead>
-          <tbody>
-            {data.currencies.map(c => (
-              <tr key={c.id}>
-                <td className="mono">{c.code}</td>
-                <td>{c.title}</td>
-                <td><NumberInput value={c.rate} onChange={v => updRate(c.id, v)} /></td>
-                <td className="mono muted">{c.date}</td>
-                <td><MetalButton size="icon" icon="trash" variant="danger" onClick={() => delCur(c)} /></td>
-              </tr>
-            ))}
-            {!data.currencies.length && <tr><td colSpan={5} className="muted">ارزی تعریف نشده است</td></tr>}
-          </tbody>
-        </table>
+        {/* موج ۳ (DEC-32 — T-R15-1): مهاجرت به DataList — سرچ/سورت/صفحه‌بندی قانونی */}
+        <DataList
+          rows={data.currencies}
+          columns={[
+            { key: 'code', label: 'کد', width: 80 },
+            { key: 'title', label: 'عنوان' },
+            { key: 'rate', label: 'نرخ (ریال)', kind: 'num', width: 190, render: c => <NumberInput value={c.rate} onChange={v => updRate(c.id, v)} /> },
+            { key: 'date', label: 'تاریخ نرخ', kind: 'date', width: 130 },
+          ] as DataCol<CurrencyRate>[]}
+          rowKey={c => c.id}
+          ranges={[{ key: 'date', label: 'بازه تاریخ نرخ', kind: 'date', get: c => c.date }]}
+          emptyText="ارزی تعریف نشده است"
+          storageKey="currencies"
+          renderActions={c => (
+            <MetalButton size="icon" icon="trash" variant="danger" onClick={() => delCur(c)} />
+          )}
+        />
         <div className="hint-box">
           نرخ‌ها را دستی به‌روز کنید (نرخ روز). هنگام ثبت دریافت/پرداخت ارزی، نرخ همان لحظه در سند ثبت می‌شود و
           معادل ریالی طبق «اصل ثبات ارزی» مبنای سند حسابداری قرار می‌گیرد.

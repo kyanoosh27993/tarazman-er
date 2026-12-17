@@ -30,14 +30,17 @@ export default function Invoices({ params }: { params?: any }) {
   const [form, setForm] = useState<{ date: string; partnerId: string; desc: string; rows: InvoiceRow[] }>(
     { date: todayStr(), partnerId: '', desc: '', rows: [] });
   const [open, setOpen] = useState(params?.mode === 'new');
+  /* موج ۳ (DEC-16 — T-R17-1): خطاهای درجای فرم فاکتور — چسبیده به فیلد و ماندگار تا رفع */
+  const [errs, setErrs] = useState<{ partner?: string; rows?: string }>({});
 
   const isSellSide = kind === 'sell' || kind === 'sellReturn';
   const counterKey = kind === 'sell' ? 'sell' : kind === 'buy' ? 'buy' : kind === 'sellReturn' ? 'sellRet' : 'buyRet';
   const partnerOptions = data.partners
     .filter(p => isSellSide ? p.type === 'customer' || p.type === 'both' : p.type === 'supplier' || p.type === 'both')
-    .map(p => ({ value: p.id, label: `${p.code} — ${p.title}` }));
+    .map(p => ({ value: p.id, label: `${p.code} — ${p.title}`, keywords: [p.code, p.phone || '', p.nationalId || '', p.economicCode || ''] }));
 
   const addItemRow = () => {
+    setErrs(e => ({ ...e, rows: undefined }));
     setForm(f => ({ ...f, rows: [...f.rows, { id: uid(), itemId: '', qty: 1, price: 0, discount: 0, vatRate: 0, vatable: false }] }));
   };
 
@@ -60,6 +63,7 @@ export default function Invoices({ params }: { params?: any }) {
   };
 
   const updateRow = (id: string, patch: Partial<InvoiceRow>) => {
+    setErrs(e => ({ ...e, rows: undefined }));
     setForm(prev => {
       const rows = prev.rows.map(x => (x.id === id ? { ...x, ...patch } : x));
       return { ...prev, rows };
@@ -77,9 +81,13 @@ export default function Invoices({ params }: { params?: any }) {
 
   const save = () => {
     if (!canCreate) { showToast('پرمیشن ایجاد فاکتور را ندارید', 'bad'); return; }
-    if (!form.partnerId) { showToast('طرف حساب الزامی است', 'bad'); return; }
+    /* موج ۳ (DEC-16 — T-R17-1): خطای درجای ماندگار به‌جای فقط toast — پیام چسبیده به فیلد */
+    const e2: { partner?: string; rows?: string } = {};
+    if (!form.partnerId) e2.partner = 'طرف حساب الزامی است — از فهرست جستجو و انتخاب کنید';
     const valid = form.rows.filter(r => r.itemId && r.qty > 0 && r.price > 0);
-    if (!valid.length) { showToast('حداقل یک ردیف کالا با مقدار و مبلغ لازم است', 'bad'); return; }
+    if (!valid.length) e2.rows = 'حداقل یک ردیف کالا با کالا، مقدار و مبلغ لازم است';
+    setErrs(e2);
+    if (e2.partner || e2.rows) { showToast('ثبت نشد — خطاهای فرم را برطرف کنید', 'bad'); return; }
     const counterKey = kind === 'sell' ? 'sell' : kind === 'buy' ? 'buy' : kind === 'sellReturn' ? 'sellRet' : 'buyRet';
     const no = (data.counters as any)[counterKey];
     /* موج ۱ (رفع T-R38-5): انبار تعلق فاکتور = انبار گروهِ کالای ردیف اول (بند ۳ پلن ۰۲) و در نبود آن مرکزی —
@@ -166,8 +174,11 @@ export default function Invoices({ params }: { params?: any }) {
       {open && (
         <Panel icon="cart" title={`صدور ${KIND_LABEL[kind]} — سازگار با مودیان (نوع اول)`}>
           <div className="form-row">
-            <Field label={kind === 'sell' ? 'خریدار (مشتری)' : 'فروشنده (تأمین‌کننده)'}>
-              <Select value={form.partnerId} onChange={v => setForm({ ...form, partnerId: v })} options={partnerOptions} />
+            <Field label={kind === 'sell' ? 'خریدار (مشتری)' : 'فروشنده (تأمین‌کننده)'} error={errs.partner}>
+              {/* موج ۳ (DEC-16 — T-R16-1): جستجوی زیررشته‌ای از هر جای متن (کد/نام/تلفن/شناسه ملی) */}
+              <Select value={form.partnerId} searchable
+                onChange={v => { setForm({ ...form, partnerId: v }); setErrs(e => ({ ...e, partner: undefined })); }}
+                options={partnerOptions} />
             </Field>
             <Field label="تاریخ صدور"><DateInput value={form.date} onChange={v => setForm({ ...form, date: v })} /></Field>
             <div style={{ gridColumn: 'span 2' }}>
@@ -211,7 +222,8 @@ export default function Invoices({ params }: { params?: any }) {
                   <tr key={r.id}>
                     <td className="muted">{i + 1}</td>
                     <td>
-                      <Select value={r.itemId} onChange={v => {
+                      {/* موج ۳ (DEC-16 — T-R16-1): کالای ردیف همیشه قابل جستجو */}
+                      <Select value={r.itemId} searchable onChange={v => {
                         const it = itemById.get(v);
                         /* موج ۷ — بند ۲۲: نرخ پیش‌فرض مالیات از خود کالا (پیش‌فرض ۰، دستی در کالا) */
                         updateRow(r.id, {
@@ -249,6 +261,8 @@ export default function Invoices({ params }: { params?: any }) {
           </table>
           <div className="toolbar">
             <MetalButton icon="plus" onClick={addItemRow}>افزودن کالا</MetalButton>
+            {/* موج ۳ (DEC-16 — T-R17-1): خطای درجای ردیف‌ها */}
+            {errs.rows && <span className="field-err" role="alert">{errs.rows}</span>}
           </div>
 
           <div className="grid-2" style={{ marginTop: 12 }}>

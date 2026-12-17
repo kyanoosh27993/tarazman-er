@@ -11,11 +11,11 @@
  * چاپ با window.print و استایل @media print در globals.css
  */
 
-import React, { useMemo } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { useStore, currentPerms } from '@/lib/store';
 import { Invoice, invoiceTotals, rowCalc, invoiceTaxNo, verifiersOf } from '@/lib/rules';
 import { amountToWords } from '@/lib/words';
-import { faNum, faNumOpt } from '@/lib/format';
+import { faNum, faNumOpt, amountForCurrency } from '@/lib/format';
 import { parseJ, longDate } from '@/lib/jalali';
 import { MetalButton } from '@/components/ui';
 
@@ -32,6 +32,21 @@ export default function PrintInvoice({ invoiceId, onClose, preFactor = false }: 
   const totals = inv ? invoiceTotals(inv) : null;
   const taxNo = inv ? invoiceTaxNo(data.company, inv) : '';
   const comp = data.company;
+
+  /* موج ۳ (DEC-17 — رفع T-R19-3): چرخش A4 برای جدول‌های عریض — صورتحساب رسمی ۱۲ ستونه
+     در حالت افقی کامل جا می‌شود؛ @page در Chromium/Electron با تزریق استایل پویا عوض می‌شود.
+     (هوک‌ها پیش از بازگشت شرطی — قواعد React) */
+  const [landscape, setLandscape] = useState(true);
+  useEffect(() => {
+    let el = document.getElementById('print-page-style') as HTMLStyleElement | null;
+    if (!el) { el = document.createElement('style'); el.id = 'print-page-style'; document.head.appendChild(el); }
+    el.textContent = `@page { size: A4 ${landscape ? 'landscape' : 'portrait'}; margin: 8mm; }`;
+    return () => { el!.textContent = ''; };
+  }, [landscape]);
+
+  /* موج ۳ (DEC-17 — رفع T-R48-1): واحد پول چاپ = تنظیمات کاربر (ریال/تومان) — نه همیشه ریال */
+  const cur = settings.currency || 'ریال';
+  const money = (r: number) => `${faNum(amountForCurrency(r, cur))} ${cur}`;
 
   if (!inv || !totals) {
     return <div className="muted">فاکتور یافت نشد</div>;
@@ -68,6 +83,9 @@ export default function PrintInvoice({ invoiceId, onClose, preFactor = false }: 
     <div>
       <div className="toolbar no-print" style={{ marginBottom: 10 }}>
         <MetalButton icon="print" variant="gold" onClick={print}>چاپ / ذخیره PDF</MetalButton>
+        <MetalButton icon="maximize" variant={landscape ? 'green' : 'dark'} onClick={() => setLandscape(l => !l)}>
+          {landscape ? 'A4 افقی (جدول عریض)' : 'A4 عمودی'}
+        </MetalButton>
         <span className="muted">شماره مالیاتی (پیش‌نویس ماده ۹۶): <b className="mono">{faNumOpt(taxNo)}</b></span>
         <div className="spacer" />
         <MetalButton icon="x" variant="dark" onClick={onClose}>بستن</MetalButton>
@@ -140,9 +158,9 @@ export default function PrintInvoice({ invoiceId, onClose, preFactor = false }: 
               <th>شناسه مالیاتی کالا</th>
               <th>مقدار</th>
               <th>واحد</th>
-              <th>مبلغ واحد (ریال)</th>
-              <th>مبلغ ردیف (ریال)</th>
-              <th>تخفیف (ریال)</th>
+              <th>مبلغ واحد ({cur})</th>
+              <th>مبلغ ردیف ({cur})</th>
+              <th>تخفیف ({cur})</th>
               <th>مبلغ پس از تخفیف</th>
               <th>نرخ مالیات ٪</th>
               <th>مالیات و عوارض</th>
@@ -172,17 +190,18 @@ export default function PrintInvoice({ invoiceId, onClose, preFactor = false }: 
             })}
           </tbody>
           <tfoot>
-            <tr><td colSpan={6}>جمع کل (قبل از تخفیف)</td><td colSpan={6}>{faNum(totals.gross)} ریال</td></tr>
-            <tr><td colSpan={6}>جمع تخفیفات</td><td colSpan={6}>{faNum(totals.discount)} ریال</td></tr>
-            <tr><td colSpan={6}>جمع مبلغ پس از تخفیف</td><td colSpan={6}>{faNum(totals.net)} ریال</td></tr>
-            <tr><td colSpan={6}>جمع مالیات و عوارض ارزش افزوده</td><td colSpan={6}>{faNum(totals.vat)} ریال</td></tr>
-            <tr className="strong"><td colSpan={6}>مبلغ کل قابل پرداخت</td><td colSpan={6}>{faNum(totals.total)} ریال</td></tr>
+            <tr><td colSpan={6}>جمع کل (قبل از تخفیف)</td><td colSpan={6}>{money(totals.gross)}</td></tr>
+            <tr><td colSpan={6}>جمع تخفیفات</td><td colSpan={6}>{money(totals.discount)}</td></tr>
+            <tr><td colSpan={6}>جمع مبلغ پس از تخفیف</td><td colSpan={6}>{money(totals.net)}</td></tr>
+            <tr><td colSpan={6}>جمع مالیات و عوارض ارزش افزوده</td><td colSpan={6}>{money(totals.vat)}</td></tr>
+            <tr className="strong"><td colSpan={6}>مبلغ کل قابل پرداخت</td><td colSpan={6}>{money(totals.total)}</td></tr>
           </tfoot>
         </table>
 
         {/* مبلغ به حروف */}
         <div className="print-words">
-          مبلغ به حروف: <b>{amountToWords(totals.total, settings.currency || 'ریال')}</b>
+          مبلغ به حروف: <b>{amountToWords(amountForCurrency(totals.total, cur), cur)}</b>
+          {cur === 'تومان' && <span className="muted" style={{ marginRight: 8 }}>(معادل {faNum(totals.total)} ریال)</span>}
         </div>
         {inv.desc && <div className="print-desc">توضیحات: {inv.desc}</div>}
 

@@ -11,7 +11,7 @@ import { useStore } from '@/lib/store';
 import { cmpSanadBook, Account, Sanad, SanadRow } from '@/lib/rules';
 import { faNum } from '@/lib/format';
 import { cmpDate } from '@/lib/jalali';
-import { Panel, MetalButton, Badge } from '@/components/ui';
+import { Panel, MetalButton, Badge, DateRangeInput } from '@/components/ui';
 import DataList, { DataCol } from '@/components/DataList';
 import Icon from '@/components/Icon';
 
@@ -233,15 +233,16 @@ export default function AccountReview({ params }: { params?: any }) {
     <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
       {/* تنظیمات بازه — الگوی یونیک: فیلتر کردن هر بخش */}
       <Panel icon="gear" title="بازه مرور (اعمال روی همه سطوح و همه پنل‌های این پنجره)">
-        <div className="toolbar" style={{ flexWrap: 'wrap', gap: 8 }}>
-          <input className="input" style={{ width: 110 }} placeholder="از تاریخ — ۱۴۰۵/۰۱/۰۱" value={filters.fromDate}
-            onChange={e => setFilters(f => ({ ...f, fromDate: e.target.value }))} />
-          <input className="input" style={{ width: 110 }} placeholder="تا تاریخ — ۱۴۰۵/۱۲/۲۹" value={filters.toDate}
-            onChange={e => setFilters(f => ({ ...f, toDate: e.target.value }))} />
-          <input className="input" style={{ width: 90 }} placeholder="از سند #" value={filters.fromNo}
-            onChange={e => setFilters(f => ({ ...f, fromNo: e.target.value.replace(/[^\d]/g, '') }))} />
-          <input className="input" style={{ width: 90 }} placeholder="تا سند #" value={filters.toNo}
-            onChange={e => setFilters(f => ({ ...f, toNo: e.target.value.replace(/[^\d]/g, '') }))} />
+        <div className="toolbar" style={{ flexWrap: 'wrap', gap: 8, alignItems: 'flex-start' }}>
+          {/* موج ۳ (DEC-16 — T-R16-3): تقویم بازه + میان‌برها جایگزین ورود دستی */}
+          <DateRangeInput from={filters.fromDate} to={filters.toDate}
+            onChange={r => setFilters(f => ({ ...f, fromDate: r.fromDate, toDate: r.toDate }))} />
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+            <input className="input" style={{ width: 90 }} placeholder="از سند #" value={filters.fromNo}
+              onChange={e => setFilters(f => ({ ...f, fromNo: e.target.value.replace(/[^\d]/g, '') }))} />
+            <input className="input" style={{ width: 90 }} placeholder="تا سند #" value={filters.toNo}
+              onChange={e => setFilters(f => ({ ...f, toNo: e.target.value.replace(/[^\d]/g, '') }))} />
+          </div>
           <MetalButton size="sm" variant={filters.onlyFinal ? 'green' : 'silver'} onClick={() => setFilters(f => ({ ...f, onlyFinal: !f.onlyFinal }))}>
             {filters.onlyFinal ? 'فقط اسناد قطعی ✓' : 'همه اسناد'}
           </MetalButton>

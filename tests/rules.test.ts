@@ -15,6 +15,7 @@ import {
   persistPartialize, buildBackupPayload, PERSIST_UI_KEYS,
 } from '../lib/dataStamp';
 import { packageVersionMatchesApp } from './helpers';
+import { amountForCurrency } from '../lib/format';
 
 /* ---------- کمکی‌های سناریو (همان ساختار هارنس موج ۱) ---------- */
 function mkData(): any {
@@ -644,7 +645,7 @@ describe('تقویم و قالب فارسی', () => {
 
 describe('موج ۲ — زیرساخت dataStamp / partialize / پشتیبان (DEC-15 و DEC-10)', () => {
   it('نسخه برنامه و هم‌نسخگی package.json', () => {
-    expect(APP_VERSION).toBe('6.2.0');
+    expect(APP_VERSION).toBe('6.3.0');
     expect(packageVersionMatchesApp()).toBe(true);
   });
 
@@ -777,3 +778,41 @@ describe('ابزار و سرفصل‌ها', () => {
     expect(rows[0].accountId).toBe('2102');
   });
 });
+
+describe('موج ۳ — چاپ، واحد پول و بازه گزارش (DEC-16/DEC-17)', () => {
+  it('amountForCurrency: تومان = ریال ÷۱۰ با گردکردن؛ ریال بدون تغییر (رفع T-R48-1)', () => {
+    expect(amountForCurrency(4_620_000, 'ریال')).toBe(4_620_000);
+    expect(amountForCurrency(4_620_000, undefined)).toBe(4_620_000);
+    expect(amountForCurrency(4_620_000, 'تومان')).toBe(462_000);
+    expect(amountForCurrency(12_345, 'تومان')).toBe(1_235);
+    expect(amountForCurrency(0, 'تومان')).toBe(0);
+  });
+
+  it('بازه گزارش (پایه DateRangeInput/RangeBar): مرزهای از/تا شمول (T-R16-3)', () => {
+    // منطق passRange: fromDate <= date <= toDate با cmpDate
+    const inRange = (date: string, from: string, to: string) =>
+      (!from || J.cmpDate(date, from) >= 0) && (!to || J.cmpDate(date, to) <= 0);
+    expect(inRange('1405-09-20', '1405-09-20', '1405-12-29')).toBe(true);
+    expect(inRange('1405-09-20', '1405-09-21', '1405-12-29')).toBe(false);
+    expect(inRange('1405-12-29', '1405-01-01', '1405-12-29')).toBe(true);
+    expect(inRange('1405-12-30', '1405-01-01', '1405-12-29')).toBe(false);
+    expect(inRange('1405-06-01', '', '')).toBe(true); // بازه خالی = همه
+    // اسفند ۱۴۰۵ = ۲۹ روز — ۱۲/۳۰ نامعتبر است و از فیلتر رد نمی‌شود بلکه parse رد می‌کند
+    expect(J.monthLength(1405, 12)).toBe(29);
+  });
+
+  it('میان‌بر تقویم بازه: ساخت بازه «این ماه/ماه قبل» منطقاً از monthLength درست است (T-R16-3)', () => {
+    // الگوی DateRangeInput: از = روز ۱ ماه، تا = monthLength(سال، ماه)
+    const from = J.fmtJ(1405, 9, 1);
+    const to = J.fmtJ(1405, 9, J.monthLength(1405, 9));
+    expect(from).toBe('1405/09/01');
+    expect(to).toBe('1405/09/30');
+    expect(inRangeCheck('1405/09/15', from, to)).toBe(true);
+    expect(inRangeCheck('1405/10/01', from, to)).toBe(false);
+  });
+});
+
+function inRangeCheck(date: string, from: string, to: string): boolean {
+  const norm = (s: string) => s.replaceAll('-', '/');
+  return J.cmpDate(norm(date), norm(from)) >= 0 && J.cmpDate(norm(date), norm(to)) <= 0;
+}

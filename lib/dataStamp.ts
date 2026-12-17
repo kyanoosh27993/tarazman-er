@@ -6,7 +6,7 @@
 
 /** نسخه برنامه — منبع یگانه شماره نسخه در dataStamp و payload پشتیبان
  *  (با package.json هم‌گام نگه داشته می‌شود؛ تست هم‌نسخگی در tests دارد) */
-export const APP_VERSION = '6.2.0';
+export const APP_VERSION = '6.3.0';
 
 /** نسخه schema داده ذخیره‌شده — هم‌ارز persist version در store.ts */
 export const SCHEMA_VERSION = 7;

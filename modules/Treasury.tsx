@@ -6,6 +6,7 @@ import { TreasuryDoc, uid, sanadRowsTreasury, toRial , assertSanadRemovable } fr
 import { faNum } from '@/lib/format';
 import { todayStr } from '@/lib/jalali';
 import { MetalButton, Panel, Field, TextInput, NumberInput, DateInput, Select, Badge } from '@/components/ui';
+import DataList, { DataCol } from '@/components/DataList';
 
 const METHOD_LABEL: Record<string, string> = { cash: 'نقدی — صندوق', bank: 'بانک', pos: 'کارت‌خوان', petty: 'تنخواه‌گردان' };
 
@@ -133,31 +134,36 @@ export default function Treasury({ params }: { params?: any }) {
         </Panel>
       ) : (
         <Panel icon="journal" title={`فهرست ${kind === 'receive' ? 'دریافت‌ها' : 'پرداخت‌ها'}`}>
-          <table className="table">
-            <thead>
-              <tr><th style={{ width: 60 }}>شماره</th><th style={{ width: 100 }}>تاریخ</th><th>نحوه</th><th>حساب خزانه</th><th>طرف حساب</th><th style={{ width: 130, textAlign: 'left' }}>مبلغ</th><th style={{ width: 90 }}>سند</th><th style={{ width: 60 }} /></tr>
-            </thead>
-            <tbody>
-              {list.map(d => {
-                const tA = data.accounts.find(a => a.id === d.treasuryAccId);
-                const cA = data.accounts.find(a => a.id === d.counterAccId);
+          {/* موج ۳ (DEC-32 — T-R15-1): مهاجرت به DataList — سرچ/سورت/صفحه‌بندی + هایلایت مبدأ دریل */}
+          <DataList
+            rows={list}
+            columns={[
+              { key: 'no', label: 'شماره', kind: 'num', width: 70, render: d => (
+                <span className="mono" style={d.id === focusDocId ? { outline: '2px solid var(--accent, #d4a017)', borderRadius: 4, padding: '2px 6px' } : undefined}>{d.no}</span>
+              ) },
+              { key: 'date', label: 'تاریخ', kind: 'date', width: 110 },
+              { key: 'method', label: 'نحوه', width: 120, val: d => METHOD_LABEL[d.method], render: d => METHOD_LABEL[d.method] },
+              { key: 'treasuryAccId', label: 'حساب خزانه', val: d => data.accounts.find(a => a.id === d.treasuryAccId)?.title || '', render: d => data.accounts.find(a => a.id === d.treasuryAccId)?.title || '—' },
+              { key: 'counterAccId', label: 'طرف حساب', val: d => data.accounts.find(a => a.id === d.counterAccId)?.title || '', render: d => data.accounts.find(a => a.id === d.counterAccId)?.title || '—' },
+              { key: 'amount', label: 'مبلغ', kind: 'money', total: true, width: 170, render: d => (
+                <span className="num">{faNum(d.amount)}{d.currencyCode && d.rate ? <span className="muted"> ({d.currencyCode} @{faNum(d.rate)})</span> : ''}</span>
+              ) },
+              { key: 'sanadId', label: 'سند', width: 90, val: d => d.sanadId ? (sanadById.get(d.sanadId)?.no || 0) : 0, render: d => {
                 const s = d.sanadId ? sanadById.get(d.sanadId) : null;
-                return (
-                  <tr key={d.id} style={d.id === focusDocId ? { outline: '2px solid var(--accent, #d4a017)' } : undefined}>
-                    <td className="mono">{d.no}</td>
-                    <td className="mono">{d.date}</td>
-                    <td>{METHOD_LABEL[d.method]}</td>
-                    <td>{tA?.title}</td>
-                    <td>{cA?.title}</td>
-                    <td className="num">{faNum(d.amount)}{d.currencyCode && d.rate ? <span className="muted"> ({d.currencyCode} @{faNum(d.rate)})</span> : ''}</td>
-                    <td>{s ? <Badge kind="info">سند {s.no}</Badge> : '—'}</td>
-                    <td><MetalButton size="icon" icon="trash" variant="danger" onClick={() => delDoc(d)} /></td>
-                  </tr>
-                );
-              })}
-              {!list.length && <tr><td colSpan={8} className="muted">موردی ثبت نشده است</td></tr>}
-            </tbody>
-          </table>
+                return s ? <Badge kind="info">سند {s.no}</Badge> : '—';
+              } },
+            ] as DataCol<TreasuryDoc>[]}
+            rowKey={d => d.id}
+            ranges={[
+              { key: 'date', label: 'بازه تاریخ', kind: 'date', get: d => d.date },
+              { key: 'no', label: 'بازه شماره', kind: 'num', get: d => d.no },
+            ]}
+            emptyText="موردی ثبت نشده است"
+            storageKey="treasury"
+            renderActions={d => (
+              <MetalButton size="icon" icon="trash" variant="danger" onClick={() => delDoc(d)} />
+            )}
+          />
         </Panel>
       )}
     </div>
