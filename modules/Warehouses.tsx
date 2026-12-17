@@ -12,8 +12,8 @@ import { faNum, faNumOpt } from '@/lib/format';
 import { todayStr } from '@/lib/jalali';
 import { MetalButton, Panel, Field, TextInput, NumberInput, DateInput, Select, Badge, Modal } from '@/components/ui';
 
-const KIND_LABEL: Record<WareMoveKind, string> = { in: 'رسید انبار', consume: 'حواله مصرفی', transfer: 'انتقال انبار' };
-const KIND_KIND: Record<WareMoveKind, 'ok' | 'warn' | 'info'> = { in: 'ok', consume: 'warn', transfer: 'info' };
+const KIND_LABEL: Record<WareMoveKind, string> = { in: 'رسید انبار', consume: 'حواله مصرفی', transfer: 'انتقال انبار', waste: 'حواله ضایعات', carriage: 'حواله حمل و نقل' };
+const KIND_KIND: Record<WareMoveKind, 'ok' | 'warn' | 'info' | 'bad'> = { in: 'ok', consume: 'warn', transfer: 'info', waste: 'bad', carriage: 'info' };
 
 export default function Warehouses() {
   const { data, setData, showToast, settings } = useStore();
@@ -62,6 +62,8 @@ export default function Warehouses() {
     if (mvForm.kind === 'transfer' && (!mvForm.toWarehouseId || mvForm.toWarehouseId === mvForm.warehouseId)) { showToast('انبار مقصد باید متفاوت باشد', 'bad'); return; }
     if (!mvForm.qty || mvForm.qty <= 0) { showToast('مقدار باید بزرگ‌تر از صفر باشد', 'bad'); return; }
     if (mvForm.kind === 'consume' && !mvForm.counterAccId) { showToast('حساب هزینه مصرف الزامی است', 'bad'); return; }
+    if (mvForm.kind === 'waste' && !am.wasteExp) { showToast('حساب ۵۲۰۴ حواله ضایعات در کدینگ یافت نشد (مهاجرت موج ۹)', 'bad'); return; }
+    if (mvForm.kind === 'carriage' && !am.carriageExp) { showToast('حساب ۵۲۰۵ حمل و نقل در کدینگ یافت نشد (مهاجرت موج ۹)', 'bad'); return; }
     const no = data.counters.ware;
     const m: WareMove = {
       id: uid(), no, date: mvForm.date, kind: mvForm.kind,
@@ -73,8 +75,7 @@ export default function Warehouses() {
     let sanadId: string | undefined;
     if (mvForm.kind !== 'transfer') {
       const drafts = sanadRowsWareMove(m, am, mvForm.counterAccId);
-      if (drafts.some(d => !d.accountId)) { showToast('حساب موجودی/هزینه در کدینگ یافت نشد', 'bad'); return; }
-      const auto = addSanadAuto(data, drafts, m.date, `${KIND_LABEL[m.kind]} شماره ${no}`, `${KIND_LABEL[m.kind]} ${no}`,
+      const auto = addSanadAuto(data, drafts, m.date, `${KIND_LABEL[m.kind]} شماره ${no}`, `${KIND_LABEL[m.kind]} ${no} (بند ۲۲)`,
         { locked: settings.lockSanads, createdBy: me.userId || undefined });
       sanads = auto.sanads;
       sanadId = auto.sanad.id;
@@ -175,6 +176,8 @@ export default function Warehouses() {
               <MetalButton size="sm" icon="receive" variant="green" onClick={() => openMove('in')}>رسید انبار</MetalButton>
               <MetalButton size="sm" icon="send" variant="gold" onClick={() => openMove('consume')}>حواله مصرفی</MetalButton>
               <MetalButton size="sm" icon="exchange" onClick={() => openMove('transfer')}>انتقال انبار</MetalButton>
+              <MetalButton size="sm" icon="trash" variant="danger" onClick={() => openMove('waste')}>حواله ضایعات (۵۲۰۴)</MetalButton>
+              <MetalButton size="sm" icon="exchange" onClick={() => openMove('carriage')}>حواله حمل (۵۲۰۵)</MetalButton>
             </div>
           }
         >
@@ -230,7 +233,7 @@ export default function Warehouses() {
                   options={data.warehouses.filter(w => w.id !== mvForm.warehouseId).map(w => ({ value: w.id, label: w.title }))} />
               </Field>
             )}
-            {mvForm.kind !== 'transfer' && (
+            {mvForm.kind !== 'transfer' && mvForm.kind !== 'waste' && mvForm.kind !== 'carriage' && (
               <Field label={mvForm.kind === 'in' ? 'طرف حساب رسید (حساب بستانکار)' : 'حساب هزینه مصرف'}>
                 <Select value={mvForm.counterAccId} onChange={v => setMvForm({ ...mvForm, counterAccId: v })}
                   options={data.accounts.filter(a => a.isLeaf && !['1101', '1102', '1103', '1201'].some(c => a.code.startsWith(c))).map(a => ({ value: a.id, label: `${a.code} — ${a.title}` }))} />
@@ -245,7 +248,11 @@ export default function Warehouses() {
               ? 'انتقال بین انبارها سند حسابداری ندارد — فقط موجودی دو انبار جابجا می‌شود.'
               : mvForm.kind === 'in'
                 ? 'سند رسید: بدهکار موجودی کالا (1201) / بستانکار طرف حساب.'
-                : 'سند حواله مصرفی: بدهکار حساب هزینه / بستانکار موجودی کالا.'}
+                : mvForm.kind === 'waste'
+                  ? 'حواله ضایعات غیرعادی (نظر کارشناسان — حساب جدا): بدهکار ۵۲۰۴ حواله ضایعات / بستانکار موجودی کالا.'
+                  : mvForm.kind === 'carriage'
+                    ? 'حواله حمل و نقل: بدهکار ۵۲۰۵ حمل‌ونقل / بستانکار موجودی کالا.'
+                    : 'سند حواله مصرفی: بدهکار حساب هزینه / بستانکار موجودی کالا.'}
           </div>
           <div className="toolbar" style={{ marginTop: 12 }}>
             <MetalButton icon="save" variant="gold" onClick={saveMove}>ثبت</MetalButton>

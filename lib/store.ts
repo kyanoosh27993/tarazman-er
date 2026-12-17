@@ -6,7 +6,7 @@ import {
   Account, Sanad, TreasuryDoc, Item, Partner, Invoice, CheckDoc, PettyDoc,
   Employee, PayrollRun, Proforma, InvCount, MoadianDoc, Reminder,
   FloatGroup, FloatAccount, Verifier, Role, User, CompanyInfo,
-  Warehouse, WareMove, CurrencyRate, SmsCfg, GuaranteeDoc, CheckbookDoc,
+  Warehouse, WareMove, CurrencyRate, SmsCfg, GuaranteeDoc, CheckbookDoc, ProductionDoc,
   uid, newSanadNo, sanadFromDraft, RowDraft, AccMap, DEFAULT_CODES, findAccByCode,
   newAatf, ensureAatf,
 } from './rules';
@@ -73,7 +73,9 @@ export type Data = {
   /* موج ۵ — بندهای ۱۷/۱۸/۱۹ */
   guarantees: GuaranteeDoc[];  // اسناد تضمینی (چک/سفته/ضمانت‌نامه) در انتظامی
   checkbooks: CheckbookDoc[];  // دسته‌چک‌ها و وضعیت برگ‌ها
-  counters: { sanad: number; sell: number; buy: number; treasury: number; petty: number; proforma: number; invCount: number; moadian: number; sms: number; ware: number; guar: number; checkbook: number };
+  /* موج ۹ — بند ۲۲ بخش دوم */
+  productions: ProductionDoc[]; // دستورات تولید (حواله مواد + رسید محصول + سند خودکار)
+  counters: { sanad: number; sell: number; buy: number; treasury: number; petty: number; proforma: number; invCount: number; moadian: number; sms: number; ware: number; guar: number; checkbook: number; production: number };
 };
 
 export type Toast = { msg: string; kind: 'ok' | 'bad' | 'info' } | null;
@@ -188,10 +190,18 @@ export function seedData(): Data {
   const d1 = fmtJ(jy, jm, Math.max(1, jd - 4));
   const d2 = fmtJ(jy, jm, Math.max(1, jd - 2));
   const today = fmtJ(jy, jm, jd);
+  const k101 = uid(), k102 = uid(), k103 = uid();
   const items: Item[] = [
-    { id: uid(), code: 'K-101', title: 'روغن موتور ۴ لیتری', unit: 'عدد', buyPrice: 1_800_000, sellPrice: 2_100_000, vatable: true, barcode: '6260000101001', unit2: 'کارتن', unit2Coef: 12, vatRate: 10 },
-    { id: uid(), code: 'K-102', title: 'فیلتر هوا', unit: 'عدد', buyPrice: 350_000, sellPrice: 450_000, vatable: true, barcode: '6260000102008', vatRate: 10 },
-    { id: uid(), code: 'K-103', title: 'خدمات سرویس دوره‌ای', unit: 'خدمت', buyPrice: 0, sellPrice: 3_500_000, vatable: false, vatRate: 0 },
+    { id: k101, code: 'K-101', title: 'روغن موتور ۴ لیتری', unit: 'عدد', buyPrice: 1_800_000, sellPrice: 2_100_000, vatable: true, barcode: '6260000101001', unit2: 'کارتن', unit2Coef: 12, vatRate: 10 },
+    { id: k102, code: 'K-102', title: 'فیلتر هوا', unit: 'عدد', buyPrice: 350_000, sellPrice: 450_000, vatable: true, barcode: '6260000102008', vatRate: 10 },
+    { id: k103, code: 'K-103', title: 'خدمات سرویس دوره‌ای', unit: 'خدمت', buyPrice: 0, sellPrice: 3_500_000, vatable: false, vatRate: 0 },
+    /* محصول تولیدی نمونه با ریسیپی (موج ۹ — بند ۲۲ بخش دوم) */
+    {
+      id: uid(), code: 'K-104', title: 'بسته سرویس کامل روغن و فیلتر', unit: 'بسته', buyPrice: 0, sellPrice: 3_200_000,
+      vatable: true, vatRate: 10, barcode: '6260000104015',
+      recipe: [{ itemId: k101, qty: 1, wastePct: 10 }, { itemId: k102, qty: 2, wastePct: 0 }],
+      overheadPct: 15, targetMargin: 25, leadDays: 7, safetyQty: 5,
+    },
   ];
   const partners: Partner[] = [
     { id: uid(), code: 'P-01', title: 'شرکت پخش البرز', type: 'supplier', phone: '02133445566', nationalId: '10101234567' },
@@ -255,8 +265,8 @@ export function seedData(): Data {
     smsLog: [], wooCfg: { url: '', key: '', secret: '', enabled: false, lastSync: '' },
     floatGroups, floats, verifiers, roles, users, company,
     warehouses, wareMoves: [], currencies, smsCfg: { provider: 'sim', apiKey: '', sender: '', origin: '' },
-    guarantees: [], checkbooks: [],
-    counters: { sanad: 2, sell: 1, buy: 1, treasury: 1, petty: 1, proforma: 1, invCount: 1, moadian: 1, sms: 1, ware: 1, guar: 1, checkbook: 1 } };
+    guarantees: [], checkbooks: [], productions: [],
+    counters: { sanad: 2, sell: 1, buy: 1, treasury: 1, petty: 1, proforma: 1, invCount: 1, moadian: 1, sms: 1, ware: 1, guar: 1, checkbook: 1, production: 1 } };
 }
 
 const defaultSettings: Settings = {
@@ -271,8 +281,8 @@ const emptyData: Data = { accounts: [], sanads: [], treasuries: [], items: [], p
   floatGroups: [], floats: [], verifiers: [], roles: [], users: [],
   company: { title: '', nationalId: '', economicCode: '', address: '', phone: '', moadianSellerId: '' },
   warehouses: [], wareMoves: [], currencies: [], smsCfg: { provider: 'sim', apiKey: '', sender: '', origin: '' },
-  guarantees: [], checkbooks: [],
-  counters: { sanad: 1, sell: 1, buy: 1, treasury: 1, petty: 1, proforma: 1, invCount: 1, moadian: 1, sms: 1, ware: 1, guar: 1, checkbook: 1 } };
+  guarantees: [], checkbooks: [], productions: [],
+  counters: { sanad: 1, sell: 1, buy: 1, treasury: 1, petty: 1, proforma: 1, invCount: 1, moadian: 1, sms: 1, ware: 1, guar: 1, checkbook: 1, production: 1 } };
 
 /** پرکردن فیلدهای جدید داده برای نسخه‌های ذخیره‌شده قبلی */
 function fillMissing(d: Partial<Data> | undefined): Data {
@@ -280,7 +290,7 @@ function fillMissing(d: Partial<Data> | undefined): Data {
   if (!d) return base;
   const out = {
     ...base, ...d,
-    counters: { ...base.counters, ware: 1, guar: 1, checkbook: 1, ...(d.counters || {}) },
+    counters: { ...base.counters, ware: 1, guar: 1, checkbook: 1, production: 1, ...(d.counters || {}) },
     wooCfg: { ...base.wooCfg, ...(d.wooCfg || {}) },
     company: { ...base.company, ...(d.company || {}) },
     floatGroups: d.floatGroups || [],
@@ -294,9 +304,11 @@ function fillMissing(d: Partial<Data> | undefined): Data {
     smsCfg: { ...base.smsCfg, ...(d.smsCfg || {}) },
     guarantees: d.guarantees || [],       // بند ۱۸ (موج ۵)
     checkbooks: d.checkbooks || [],       // بند ۱۹ (موج ۵)
+    productions: d.productions || [],     // بند ۲۲ (موج ۹)
   } as Data;
   out.accounts = ensureDefaultAccounts(out.accounts);
   out.sanads = ensureAatf(out.sanads || []); // مهاجرت شماره عطف (موج ۲ — بند ۴)
+  out.counters = { ...out.counters, production: out.counters?.production || 1 }; // مهاجرت شمارنده تولید (موج ۹)
   /* ارجاع مستقیم به رکورد مبدأ برای اسناد خودکار تنخواه موجود (موج ۶ — بند ۲۰):
      اسناد خودکارِ رکوردهای تنخواه، sourceRef می‌گیرند تا از پنجره سند باز شوند */
   const pettyBySanad = new Map<string, PettyDoc>((out.petty || []).filter(p => p.sanadId).map(p => [p.sanadId!, p]));
@@ -330,6 +342,35 @@ function ensureDefaultAccounts(accounts: Account[]): Account[] {
       out.push(
         { id: 'm3102', code: '3102', title: 'سود و زیان انباشته', level: 3, parentId: k31.id, group: 'equity', kind: 'creditor', isLeaf: false },
         { id: 'l3102', code: '310201', title: 'سود و زیان انباشته', level: 4, parentId: 'm3102', group: 'equity', kind: 'creditor', isLeaf: true },
+      );
+    }
+  }
+  /* موج ۹ — بند ۲۲ بخش دوم: 5204 حواله ضایعات / 5205 حمل‌ونقل / 5103 سربار تولید جذب‌شده
+     (در این کدینگ کل «51» پدر همه هزینه‌های عملیاتی است — شامل 52xx) */
+  if (!has('5204')) {
+    const k51 = out.find(a => a.code === '51');
+    if (k51) {
+      out.push(
+        { id: 'm5204', code: '5204', title: 'حواله ضایعات غیرعادی', level: 3, parentId: k51.id, group: 'expense', kind: 'debtor', isLeaf: false },
+        { id: 'l5204', code: '520401', title: 'حواله ضایعات غیرعادی', level: 4, parentId: 'm5204', group: 'expense', kind: 'debtor', isLeaf: true },
+      );
+    }
+  }
+  if (!has('5205')) {
+    const k51 = out.find(a => a.code === '51');
+    if (k51) {
+      out.push(
+        { id: 'm5205', code: '5205', title: 'حمل و نقل', level: 3, parentId: k51.id, group: 'expense', kind: 'debtor', isLeaf: false },
+        { id: 'l5205', code: '520501', title: 'حمل و نقل', level: 4, parentId: 'm5205', group: 'expense', kind: 'debtor', isLeaf: true },
+      );
+    }
+  }
+  if (!has('5103')) {
+    const k51 = out.find(a => a.code === '51');
+    if (k51) {
+      out.push(
+        { id: 'm5103', code: '5103', title: 'سربار تولید جذب‌شده', level: 3, parentId: k51.id, group: 'expense', kind: 'creditor', isLeaf: false },
+        { id: 'l5103', code: '510301', title: 'سربار تولید جذب‌شده', level: 4, parentId: 'm5103', group: 'expense', kind: 'creditor', isLeaf: true },
       );
     }
   }
@@ -470,6 +511,9 @@ export function accMap(accounts: Account[]): AccMap {
     guarRecv: findAccByCode(accounts, DEFAULT_CODES.guarRecv),
     guarIssued: findAccByCode(accounts, DEFAULT_CODES.guarIssued),
     guarCounter: findAccByCode(accounts, DEFAULT_CODES.guarCounter),
+    wasteExp: findAccByCode(accounts, DEFAULT_CODES.wasteExp),
+    carriageExp: findAccByCode(accounts, DEFAULT_CODES.carriageExp),
+    ovhAbsorbed: findAccByCode(accounts, DEFAULT_CODES.ovhAbsorbed),
   };
 }
 

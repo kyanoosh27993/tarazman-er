@@ -112,7 +112,69 @@ export type Item = {
   unit2Coef?: number;
   /** نرخ مالیات ارزش افزوده این کالا — پیش‌فرض ۰ و دستی (الزام مالیاتی — نظر کارشناسان بند ۲۲) */
   vatRate?: number;
+  /* ---- موج ۹ — بند ۲۲ بخش دوم (طراحی نهایی EXPERT-PANEL-22.md) ---- */
+  /** ریسیپی تولید: مواد تشکیل‌دهنده محصول با مقدار و درصد ضایعات مجاز (عادی، داخل بهای تمام‌شده) */
+  recipe?: { itemId: string; qty: number; wastePct: number }[];
+  /** سربار تولید — درصدی از بهای مواد (نظر کارشناسان: ساده، شفاف، قابل ممیزی) */
+  overheadPct?: number;
+  /** حاشیه سود هدف (درصد) — مبنای قیمت‌گذاری اتوماتیک از ریسیپی */
+  targetMargin?: number;
+  /** زمان تدارک (روز) — در فرمول نقطه سفارش */
+  leadDays?: number;
+  /** موجودی احتیاطی — جزء ثابت نقطه سفارش */
+  safetyQty?: number;
 };
+
+/** بهای تمام‌شده یک واحد محصول از روی ریسیپی (موج ۹ — بند ۲۲):
+ *  مواد = Σ(مقدار ماده × بهای میانگین ماده × (۱ + درصد ضایعات))؛ سربار = درصدی از بهای مواد */
+export function recipeCost(
+  product: Item, items: Item[],
+  avgCost: (itemId: string, fallback: number) => number,
+): { materialCost: number; overhead: number; unitCost: number; rows: { item: Item; qty: number; wastePct: number; cost: number }[]; complete: boolean } {
+  const byId = new Map(items.map(i => [i.id, i]));
+  const rows: { item: Item; qty: number; wastePct: number; cost: number }[] = [];
+  let materialCost = 0, complete = (product.recipe || []).length > 0;
+  for (const r of product.recipe || []) {
+    const m = byId.get(r.itemId);
+    if (!m) { complete = false; continue; }
+    const cost = r.qty * avgCost(r.itemId, m.buyPrice) * (1 + (r.wastePct || 0) / 100);
+    materialCost += cost;
+    rows.push({ item: m, qty: r.qty, wastePct: r.wastePct || 0, cost: Math.round(cost) });
+  }
+  const overhead = Math.round(materialCost * (product.overheadPct || 0) / 100);
+  return { materialCost: Math.round(materialCost), overhead, unitCost: Math.round(materialCost) + overhead, rows, complete };
+}
+
+/** مصرف میانگین روزانه یک کالا از خروجی‌های انبار و فروش (موج ۹ — نقطه سفارش، نظر کارشناسان) */
+export function avgDailyUsage(data: { invoices: Invoice[]; wareMoves: WareMove[] }, itemId: string, months = 3): number {
+  const t = todayJ();
+  const cutoffMonthsAgo = (() => {
+    let m = t.jm - months, y = t.jy;
+    while (m <= 0) { m += 12; y -= 1; }
+    return fmtJ(y, m, 1);
+  })();
+  let out = 0;
+  for (const i of data.invoices) {
+    if (cmpDate(i.date, cutoffMonthsAgo) < 0) continue;
+    for (const r of i.rows) if (r.itemId === itemId) out += r.qty;
+  }
+  for (const m of data.wareMoves) {
+    if (m.kind !== 'consume' && m.kind !== 'waste') continue;
+    if (cmpDate(m.date, cutoffMonthsAgo) < 0) continue;
+    if (m.itemId === itemId) out += m.qty;
+  }
+  return Math.round((out / (months * 30)) * 1000) / 1000;
+}
+
+/** نقطه سفارش فرمولی (نظر کارشناسان): مصرف میانگین روزانه × leadDays + موجودی احتیاطی */
+export function reorderPoint(item: Item, usage: number): number {
+  return Math.round(usage * (item.leadDays || 0) + (item.safetyQty || 0));
+}
+
+/** قیمت پیشنهادی از ریسیپی + حاشیه هدف (موج ۹ — قیمت‌گذاری اتوماتیک) */
+export function suggestedPrice(unitCost: number, targetMargin?: number): number {
+  return Math.round(unitCost * (1 + (targetMargin || 0) / 100));
+}
 
 /** نرخ VAT پیش‌فرض ردیف فاکتور از کالا (پیش‌فرض ۰) — موج ۷ بند ۲۲ */
 export function itemVatRate(item?: Item): number {
@@ -780,6 +842,7 @@ export type AccMap = {
   inventory: string; salaryExp: string; insEmpExp: string; adminExp: string;
   salaryTaxPay: string; insPayable: string; cogs: string;
   guarRecv: string; guarIssued: string; guarCounter: string; // انتظامی تضمینی (بند ۱۸)
+  wasteExp: string; carriageExp: string; ovhAbsorbed: string; // موج ۹ — بند ۲۲: ضایعات/حمل/سربار جذب‌شده
 };
 
 /** پیدا کردن حساب پیش‌فرض بر اساس کد معین (ساختار کدینگ استاندارد)
@@ -798,6 +861,7 @@ export const DEFAULT_CODES = {
   sales: '4101', purchases: '5101',
   inventory: '1201', salaryExp: '5201', insEmpExp: '5202', adminExp: '5203',
   salaryTaxPay: '2105', insPayable: '2106', cogs: '5102',
+  wasteExp: '5204', carriageExp: '5205', ovhAbsorbed: '5103', // موج ۹ — بند ۲۲: ضایعات/حمل/سربار جذب‌شده
   guarRecv: '8101', guarIssued: '8102', guarCounter: '8103', // انتظامی تضمینی (بند ۱۸)
 } as const;
 
@@ -1192,12 +1256,26 @@ export function invoiceTaxNo(company: CompanyInfo, inv: Invoice): string {
 /* ---------------- انبارها ---------------- */
 
 export type Warehouse = { id: string; code: string; title: string; keeper: string };
-export type WareMoveKind = 'in' | 'consume' | 'transfer';
+export type WareMoveKind = 'in' | 'consume' | 'transfer' | 'waste' | 'carriage';
 export type WareMove = {
   id: string; no: number; date: string; kind: WareMoveKind;
   warehouseId: string; toWarehouseId?: string;
   itemId: string; qty: number; unitPrice: number;
   desc: string; sanadId?: string; createdBy?: string;
+  /** ارجاع دستور تولید مبدأ (موج ۹) */
+  productionId?: string;
+};
+
+/** دستور تولید (موج ۹ — بند ۲۲): حواله مواد + رسید محصول با بهای محاسبه‌شده از ریسیپی + سند خودکار پیش‌نویس */
+export type ProductionDoc = {
+  id: string; no: number; date: string;
+  productItemId: string; qty: number;
+  overheadPct: number;        // سربار واقعی این دستور (درصد از بهای مواد) — قابل ویرایش در فرم (نظر کارشناسان)
+  unitCost: number;           // بهای تمام‌شده هر واحد در لحظه تولید
+  desc: string; sanadId?: string;
+  materialMoveIds?: string[]; // حواله‌های مصرف مواد
+  productMoveId?: string;     // رسید انبار محصول
+  createdBy?: string;
 };
 
 /** موجودی دفتری هر کالا در همه انبارها: خرید (+) فروش (−) رسید (+) مصرف (−) */
@@ -1269,7 +1347,41 @@ export function sanadRowsWareMove(m: WareMove, acc: AccMap, counterAccId: string
       { accountId: acc.inventory, desc: `کاهش موجودی حواله مصرفی ${m.no}`, bes: m.qty * m.unitPrice },
     ];
   }
+  /* موج ۹ — بند ۲۲ (نظر کارشناسان): حواله ضایعات غیرعادی → حساب جدا ۵۲۰۴؛ حواله حمل → ۵۲۰۵ */
+  if (m.kind === 'waste') {
+    return [
+      { accountId: acc.wasteExp, desc: `حواله ضایعات شماره ${m.no}`, bed: m.qty * m.unitPrice },
+      { accountId: acc.inventory, desc: `کاهش موجودی حواله ضایعات ${m.no}`, bes: m.qty * m.unitPrice },
+    ];
+  }
+  if (m.kind === 'carriage') {
+    return [
+      { accountId: acc.carriageExp, desc: `حواله حمل و نقل شماره ${m.no}`, bed: m.qty * m.unitPrice },
+      { accountId: acc.inventory, desc: `کاهش موجودی حواله حمل ${m.no}`, bes: m.qty * m.unitPrice },
+    ];
+  }
   return []; // انتقال بین انبارها سند حسابداری ندارد (فقط جابجایی انباری — مطابق رویه مرجع)
+}
+
+/* ---------------- تولید و ریسیپی (موج ۹ — بند ۲۲ بخش دوم) ----------------
+   سند دستور تولید: بدهکار موجودی محصول (بهای محاسبه‌شده) / بستانکار موجودی هر ماده
+   (به بهای میانگین × (۱+ضایعات)) + بستانکار سربار تولید جذب‌شده (۵۱۰۳).
+   مأخذ: EXPERT-PANEL-22.md — سند خودکار پیش‌نویس (موجودی 1201 ← مواد/سربار) */
+export function sanadRowsProduction(
+  p: ProductionDoc, acc: AccMap,
+  materialRows: { itemId: string; qty: number; unitCost: number; desc: string }[],
+): RowDraft[] {
+  const total = p.qty * p.unitCost;
+  const materialTotal = materialRows.reduce((s, m) => s + m.qty * m.unitCost, 0);
+  const overhead = Math.round(materialTotal * p.overheadPct / 100);
+  const rows: RowDraft[] = [
+    { accountId: acc.inventory, desc: `رسید محصول دستور تولید شماره ${p.no} (${p.qty} واحد)`, bed: total },
+  ];
+  for (const m of materialRows) {
+    rows.push({ accountId: acc.inventory, desc: m.desc, bes: Math.round(m.qty * m.unitCost) });
+  }
+  if (overhead > 0) rows.push({ accountId: acc.ovhAbsorbed, desc: `سربار تولید دستور شماره ${p.no} (${p.overheadPct}٪ از بهای مواد)`, bes: overhead });
+  return rows;
 }
 
 /* ---------------- ارز (ثبات ارزی) ---------------- */

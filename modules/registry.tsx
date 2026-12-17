@@ -22,6 +22,7 @@ import Settings from './Settings';
 import Verifiers from './Verifiers';
 import UsersRoles from './UsersRoles';
 import Warehouses from './Warehouses';
+import Production from './Production';
 import Currencies from './Currencies';
 import YearEnd from './YearEnd';
 import AccountReview from './AccountReview';
@@ -55,6 +56,7 @@ export const MODULES: Record<string, ModuleComp> = {
   verifiers: () => <Verifiers />,
   users: () => <UsersRoles />,
   warehouses: () => <Warehouses />,
+  production: (p) => <Production params={p?.params} />,
   currencies: () => <Currencies />,
   yearend: () => <YearEnd />,
   settings: () => <Settings />,
@@ -100,6 +102,7 @@ export const MENU: MenuGroup[] = [
     items: [
       { label: 'کالا و خدمات', module: 'items', title: 'کالا و خدمات', icon: 'box' },
       { label: 'انبارها و حواله', module: 'warehouses', title: 'انبارها و حواله انبار', icon: 'warehouse' },
+      { label: 'تولید و ریسیپی', module: 'production', title: 'تولید و ریسیپی (بند ۲۲)', icon: 'spark' },
       { label: 'طرف حساب‌ها', module: 'partners', title: 'طرف حساب‌ها', icon: 'users' },
       { label: 'فاکتور فروش', module: 'invoice', title: 'فاکتور فروش', icon: 'cart', params: { kind: 'sell' } },
       { label: 'فاکتور خرید', module: 'invoice', title: 'فاکتور خرید', icon: 'box', params: { kind: 'buy' } },
