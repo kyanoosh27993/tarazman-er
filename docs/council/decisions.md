@@ -42,6 +42,15 @@
 
 ---
 
+## وضعیت اجرا پس از موج ۴ (۱۴۰۵/۰۹/۲۶)
+
+| # | وضعیت | شاهد |
+|---|---|---|
+| DEC-18 | ✅ اجرا شد | data.auditLog + store.audit + پنجره AuditLog + سقف ۲۰۰۰ (WAVE-4-REPORT بند ۱۰) |
+| DEC-19 | ✅ اجرا شد | sanadRowsCogsReturn + POS ۸۱۰۶ + تسویه با کارمزد ۵۲۰۷ |
+| DEC-20 | ✅ اجرا شد | costCenterId تولید (float1Id) + overheadVariance |
+| DEC-21 | ✅ اجرا شد | balanceSheet/incomeStatement مستقل از کدینگ + بج تطبیق |
+
 ## وضعیت اجرا پس از موج ۳ (۱۴۰۵/۰۹/۲۶)
 
 | # | وضعیت | شاهد |

@@ -8,7 +8,7 @@ import {
   FloatGroup, FloatAccount, Verifier, Role, User, CompanyInfo,
   Warehouse, WareMove, CurrencyRate, SmsCfg, GuaranteeDoc, CheckbookDoc, ProductionDoc,
   ItemGroup, ItemSub, ItemCat,
-  uid, newSanadNo, sanadFromDraft, RowDraft, AccMap, DEFAULT_CODES, findAccByCode,
+  uid, newSanadNo, sanadFromDraft, RowDraft, AccMap, DEFAULT_CODES, findAccByCode, AuditEntry, logAudit,
   newAatf, ensureAatf, itemChain, nextItemCode, assertSanadBalanced, AttDay, hashPassword,
 } from './rules';
 import { todayStr, todayJ, fmtJ } from './jalali';
@@ -84,6 +84,7 @@ export type Data = {
   itemGroups: ItemGroup[];      // گروه‌های کالا و خدمات (مثل حساب کل)
   itemSubs: ItemSub[];          // زیرگروه‌ها (مثل کل)
   itemCats: ItemCat[];          // دسته‌ها با سرفصل‌های مالی (مثل معین)
+  auditLog: AuditEntry[];       // موج ۴ (DEC-18 — رفع T-R21-01): دفتر رخدادها (کی/چه‌زمانی/چه کرد)
   /* موج ۸ پلن ۰۲ — تائید روز اسناد تجمیعی */
   dayConfirms: { id: string; date: string; kind: string; sig: string; at: string; by: string }[];
   /* موج ۱ — حضور حداقلی (DEC-33 جزء؛ رفع T-R35-003): مبنای اشتقاق روز کارکرد لیست حقوق */
@@ -114,6 +115,8 @@ type Store = {
   setLocked: (locked: boolean) => void;
   setStampVerdict: (v: StampVerdict) => void;
   setStorageError: (v: boolean) => void;
+  /** موج ۴ (DEC-18 — رفع T-R21-01): ثبت رخداد در دفتر audit — کی/چه‌زمانی/چه کرد */
+  audit: (action: 'create' | 'edit' | 'delete' | 'status', entity: string, entityId: string, detail?: string) => void;
   showToast: (msg: string, kind?: 'ok' | 'bad' | 'info') => void;
   openModule: (module: string, title: string, params?: any) => void;
   closeWindow: (id: string) => void;
@@ -182,6 +185,9 @@ export function seedAccounts(): Account[] {
   const m8104 = m('m8104', '8104', 'انتقال بین انبارها — مبدأ (بستانکار)', 'k81', 'memo', 'creditor');
   const m8105 = m('m8105', '8105', 'انتقال بین انبارها — مقصد (بدهکار)', 'k81', 'memo', 'debtor');
   const m5206 = m('m5206', '5206', 'اختلاف بهای تبدیل کالا', 'k51', 'expense', 'debtor');
+  /* موج ۴ (DEC-19 — رفع T-R36-3): حساب واسط کارت‌خوان + کارمزد پوز */
+  const m8106 = m('m8106', '8106', 'در انتظار تسویه کارت‌خوان (POS)', 'k81', 'memo', 'debtor');
+  const m5207 = m('m5207', '5207', 'کارمزد بانکی و کارت‌خوان', 'k51', 'expense', 'debtor');
   const leaf = (id: string, code: string, title: string, pid: string, group: Account['group'], kind: Account['kind']) =>
     ({ id, code, title, level: 4, parentId: pid, group, kind, isLeaf: true } as Account);
   const L: Account[] = [
@@ -210,12 +216,14 @@ export function seedAccounts(): Account[] {
     leaf('l8101', '810101', 'اسناد تضمینی دریافتی', 'm8101', 'memo', 'debtor'),
     leaf('l8104', '810401', 'انتقال بین انبارها — مبدأ', 'm8104', 'memo', 'creditor'),
     leaf('l8105', '810501', 'انتقال بین انبارها — مقصد', 'm8105', 'memo', 'debtor'),
+    leaf('l8106', '810601', 'در انتظار تسویه کارت‌خوان (POS)', 'm8106', 'memo', 'debtor'),
+    leaf('l5207', '520701', 'کارمزد بانکی و کارت‌خوان', 'm5207', 'expense', 'debtor'),
     leaf('l5206', '520601', 'اختلاف بهای تبدیل کالا', 'm5206', 'expense', 'debtor'),
     leaf('l8102', '810201', 'اسناد تضمینی پرداختی', 'm8102', 'memo', 'creditor'),
     leaf('l8103', '810301', 'طرف حساب انتظامی تضمین‌ها', 'm8103', 'memo', 'both'),
   ];
   return [g1, g2, g3, g4, g5, k11, k12, k21, k31, k41, k51, g8, k81,
-    m1101, m1102, m1103, m1104, m1105, m1106, m1201, m2101, m2102, m2103, m2104, m2105, m2106, m2107, m3101, m3102, m4101, m5101, m5102, m5201, m5202, m5203, m8101, m8102, m8103, m8104, m8105, m5206, ...L];
+    m1101, m1102, m1103, m1104, m1105, m1106, m1201, m2101, m2102, m2103, m2104, m2105, m2106, m2107, m3101, m3102, m4101, m5101, m5102, m5201, m5202, m5203, m8101, m8102, m8103, m8104, m8105, m8106, m5206, m5207, ...L];
 }
 
 export function seedData(): Data {
@@ -324,7 +332,7 @@ export function seedData(): Data {
     floatGroups, floats, verifiers, roles, users, company,
     warehouses, wareMoves: [], currencies, smsCfg: { provider: 'sim', apiKey: '', sender: '', origin: '' },
     itemGroups, itemSubs, itemCats,
-    guarantees: [], checkbooks: [], productions: [], dayConfirms: [],
+    guarantees: [], checkbooks: [], productions: [], dayConfirms: [], auditLog: [],
     attendance: [],
     counters: { sanad: 2, sell: 1, buy: 1, sellRet: 1, buyRet: 1, treasury: 1, petty: 1, proforma: 1, invCount: 1, moadian: 1, sms: 1, ware: 1, guar: 1, checkbook: 1, production: 1 } };
 }
@@ -344,7 +352,7 @@ const emptyData: Data = { accounts: [], sanads: [], treasuries: [], items: [], p
   company: { title: '', nationalId: '', economicCode: '', address: '', phone: '', moadianSellerId: '' },
   warehouses: [], wareMoves: [], currencies: [], smsCfg: { provider: 'sim', apiKey: '', sender: '', origin: '' },
   guarantees: [], checkbooks: [], productions: [], dayConfirms: [],
-  itemGroups: [], itemSubs: [], itemCats: [],
+  itemGroups: [], itemSubs: [], auditLog: [], itemCats: [],
   attendance: [],
   counters: { sanad: 1, sell: 1, buy: 1, sellRet: 1, buyRet: 1, treasury: 1, petty: 1, proforma: 1, invCount: 1, moadian: 1, sms: 1, ware: 1, guar: 1, checkbook: 1, production: 1 } };
 
@@ -368,6 +376,7 @@ function fillMissing(d: Partial<Data> | undefined): Data {
     smsCfg: { ...base.smsCfg, ...(d.smsCfg || {}) },
     guarantees: d.guarantees || [],       // بند ۱۸ (موج ۵)
     checkbooks: d.checkbooks || [],       // بند ۱۹ (موج ۵)
+    auditLog: d.auditLog || [],           // موج ۴ (DEC-18)
     productions: d.productions || [],     // بند ۲۲ (موج ۹)
     dayConfirms: d.dayConfirms || [],     // موج ۸ پلن ۰۲ — تائید روز اسناد تجمیعی
     itemGroups: d.itemGroups || [],       // موج ۲ پلن ۰۲ — کدینگ سه‌سطحی کالا
@@ -476,6 +485,25 @@ function ensureDefaultAccounts(accounts: Account[]): Account[] {
       out.push(
         { id: 'm8105', code: '8105', title: 'انتقال بین انبارها — مقصد (بدهکار)', level: 3, parentId: k81.id, group: 'memo', kind: 'debtor', isLeaf: false },
         { id: 'l8105', code: '810501', title: 'انتقال بین انبارها — مقصد', level: 4, parentId: 'm8105', group: 'memo', kind: 'debtor', isLeaf: true },
+      );
+    }
+  }
+  /* موج ۴ (DEC-19 — رفع T-R36-3): حساب واسط کارت‌خوان ۸۱۰۶ + کارمزد ۵۲۰۷ برای داده‌های قبل */
+  if (!has('8106')) {
+    const k81 = out.find(a => a.code === '81');
+    if (k81) {
+      out.push(
+        { id: 'm8106', code: '8106', title: 'در انتظار تسویه کارت‌خوان (POS)', level: 3, parentId: k81.id, group: 'memo', kind: 'debtor', isLeaf: false },
+        { id: 'l8106', code: '810601', title: 'در انتظار تسویه کارت‌خوان (POS)', level: 4, parentId: 'm8106', group: 'memo', kind: 'debtor', isLeaf: true },
+      );
+    }
+  }
+  if (!has('5207')) {
+    const k51 = out.find(a => a.code === '51');
+    if (k51) {
+      out.push(
+        { id: 'm5207', code: '5207', title: 'کارمزد بانکی و کارت‌خوان', level: 3, parentId: k51.id, group: 'expense', kind: 'debtor', isLeaf: false },
+        { id: 'l5207', code: '520701', title: 'کارمزد بانکی و کارت‌خوان', level: 4, parentId: 'm5207', group: 'expense', kind: 'debtor', isLeaf: true },
       );
     }
   }
@@ -636,6 +664,9 @@ export const useStore = create<Store>()(
       setLocked: (locked) => set({ locked }),
       setStampVerdict: (v) => set({ stampVerdict: v }),
       setStorageError: (v) => set({ storageError: v }),
+      audit: (action, entity, entityId, detail) => set(s => ({
+        data: { ...s.data, auditLog: logAudit(s.data.auditLog, { action, entity, entityId, userId: s.settings.currentUserId || '', detail }) },
+      })),
       showToast: (msg, kind = 'ok') => {
         set({ toast: { msg, kind } });
         setTimeout(() => set(s => (s.toast?.msg === msg ? { toast: null } : {})), 2600);
@@ -777,6 +808,8 @@ export function accMap(accounts: Account[]): AccMap {
     convertDiff: findAccByCode(accounts, DEFAULT_CODES.convertDiff),
     ovhAbsorbed: findAccByCode(accounts, DEFAULT_CODES.ovhAbsorbed),
     otherDedPay: findAccByCode(accounts, DEFAULT_CODES.otherDedPay),
+    posTransit: findAccByCode(accounts, DEFAULT_CODES.posTransit),
+    posFee: findAccByCode(accounts, DEFAULT_CODES.posFee),
   };
 }
 

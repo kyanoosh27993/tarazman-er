@@ -44,7 +44,8 @@ export default function YearEnd() {
   const postClose = () => {
     if (!hasPerm(me.perms, 'define', 'sanad')) { showToast('پرمیشن قطعی کردن سند را ندارید', 'bad'); return; }
     if (!acc3102) { showToast('حساب سود و زیان انباشته (3102) در کدینگ یافت نشد', 'bad'); return; }
-    const rows = sanadRowsCloseYear(data.sanads, data.accounts, acc3102);
+    /* موج ۴ (رفع T-R26-03): بستن فقط تا تاریخ بستن انتخابی — درآمد/هزینه بعد از مرز به سال بعد می‌رود */
+    const rows = sanadRowsCloseYear(data.sanads, data.accounts, acc3102, closeDate);
     if (!rows.length) { showToast('حساب‌های موقتی گردشی ندارند — سند بستن لازم نیست', 'info'); return; }
     /* موج ۱ (رفع بسیار مهم T-R26-02 — DEC-04): سند بستن «قفل‌شده» ثبت می‌شود (هم‌راستا با متن راهنما) —
        sanadRowsOpening فقط از اسناد final/locked مانده می‌گیرد؛ اگر بستن پیش‌نویس بماند، افتتاحیه ناتوازن می‌شد */

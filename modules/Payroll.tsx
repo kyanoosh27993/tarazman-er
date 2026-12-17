@@ -23,7 +23,7 @@ const emptyEmp: Employee = {
 };
 
 export default function Payroll() {
-  const { data, setData, showToast, openModule } = useStore();
+  const { data, setData, showToast, openModule, audit } = useStore();
   const am = accMap(data.accounts);
   const t = todayJ();
 
@@ -110,6 +110,7 @@ export default function Payroll() {
     });
     if (drafts.some(d => !d.accountId)) { showToast('حساب‌های پیش‌فرض حقوق در کدینگ یافت نشد (۵۲۰۱/۵۲۰۲/۲۱۰۵/۲۱۰۶/۲۱۰۷/۱۱۰۲)', 'bad'); return; }
     const auto = addSanadAuto(data, drafts, run.date, `لیست حقوق ${monthLabel}`, `حقوق ${ym}`);
+    audit('create', 'لیست حقوق', run.id, `لیست حقوق ${ym} — سند ${auto.sanad.no} — ${faNum(computed.reduce((t, l) => t + l.gross, 0))} ریال ناخالص`);
     setData({
       payrolls: [...data.payrolls, { ...run, sanadId: auto.sanad.id }],
       sanads: auto.sanads,

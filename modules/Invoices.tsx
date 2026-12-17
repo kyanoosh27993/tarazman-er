@@ -2,7 +2,7 @@
 
 import React, { useMemo, useState } from 'react';
 import { useStore, accMap, addSanadAuto, currentPerms } from '@/lib/store';
-import { Invoice, InvoiceRow, uid, invoiceTotals, rowCalc, sanadRowsInvoiceSell, sanadRowsInvoiceBuy, sanadRowsCogs, hasPerm, weightedAvgCost, itemVatRate, unit2ToBase, activeItems, catAccResolver, type WareMove, itemChain, movesForInvoiceRows, assertSanadRemovable } from '@/lib/rules';
+import { sanadRowsCogsReturn, Invoice, InvoiceRow, uid, invoiceTotals, rowCalc, sanadRowsInvoiceSell, sanadRowsInvoiceBuy, sanadRowsCogs, hasPerm, weightedAvgCost, itemVatRate, unit2ToBase, activeItems, catAccResolver, type WareMove, itemChain, movesForInvoiceRows, assertSanadRemovable } from '@/lib/rules';
 import { faNum, faNumOpt } from '@/lib/format';
 import { todayStr, parseJ, toEnDigits } from '@/lib/jalali';
 import { MetalButton, Panel, Field, TextInput, NumberInput, DateInput, Select, Badge, Modal } from '@/components/ui';
@@ -13,7 +13,7 @@ const KIND_ICON: Record<Invoice['kind'], string> = { sell: 'cart', buy: 'box', s
 
 export default function Invoices({ params }: { params?: any }) {
   const kind: Invoice['kind'] = ['sell', 'buy', 'sellReturn', 'buyReturn'].includes(params?.kind) ? params.kind : 'sell';
-  const { data, setData, showToast, settings, openModule } = useStore();
+  const { data, setData, showToast, settings, openModule, audit } = useStore();
   const am = accMap(data.accounts);
   const me = currentPerms({ settings, data });
   const canCreate = hasPerm(me.perms, 'create', 'invoice');
@@ -110,6 +110,16 @@ export default function Invoices({ params }: { params?: any }) {
         cogsNote = ` + COGS ${faNum(cogsSum)}`;
       }
     }
+    /* موج ۴ (DEC-19 — رفع T-R24-02): برگشت از فروش در انبار دائمی = کسر بهاء از COGS (معکوس بهاء) */
+    if (kind === 'sellReturn' && settings.perpetual) {
+      const cogsRet = sanadRowsCogsReturn(inv, data.items, { cogs: am.cogs, inventory: am.inventory },
+        (itemId) => weightedAvgCost(data, itemId, itemById.get(itemId)?.buyPrice || 0));
+      if (cogsRet.length) {
+        drafts = [...drafts, ...cogsRet];
+        const retSum = cogsRet.reduce((t, d) => t + (d.bed || 0), 0);
+        cogsNote = ` + کسر بهاء COGS ${faNum(retSum)}`;
+      }
+    }
     if (drafts.some(d => !d.accountId)) { showToast('حساب‌های پیش‌فرض در کدینگ یافت نشد — کدینگ را بررسی کنید', 'bad'); return; }
     /* موج ۸ — ارجاع مستقیم سند فاکتور به خود فاکتور (ماده ۳ قانون — از پنجره سند به مبدأ) */
     const auto = addSanadAuto(data, drafts, inv.date, `${KIND_LABEL[kind]} شماره ${no} — ${partnerById.get(inv.partnerId)?.title || ''}`, `${KIND_LABEL[kind]} ${no}`,
@@ -131,6 +141,7 @@ export default function Invoices({ params }: { params?: any }) {
       counters: { ...auto.counters, [counterKey]: no + 1, ware: wareNo } as any,
     });
     showToast(`${KIND_LABEL[kind]} شماره ${no} ثبت شد — سند ${auto.sanad.no} صادر شد${newMoves.length ? ` + ${faNum(newMoves.length)} حواله انبار متناظر` : ''}${settings.lockSanads ? ' (قفل‌شده)' : ''}${cogsNote}`);
+    audit('create', 'فاکتور', inv.id, `${KIND_LABEL[kind]} شماره ${no} — سند ${auto.sanad.no} — ${faNum(total.total)} ریال`);
     setForm({ date: todayStr(), partnerId: '', desc: '', rows: [] });
     setOpen(false);
   };

@@ -32,6 +32,8 @@ import Guarantees from './Guarantees';
 import Checkbooks from './Checkbooks';
 import DailyConsolidated from './DailyConsolidated';
 import ComingSoon from './ComingSoon';
+import Financials from './Financials';
+import AuditLog from './AuditLog';
 
 export type ModuleComp = (props: { params?: any }) => React.ReactNode;
 
@@ -54,6 +56,8 @@ export const MODULES: Record<string, ModuleComp> = {
   sms: () => <Sms />,
   woo: () => <Woo />,
   reports: (p) => <Reports params={p?.params} />,
+  financials: () => <Financials />,
+  auditlog: () => <AuditLog />,
   ledger: (p) => <Ledger params={p?.params} />,
   floatrep: (p) => <FloatReport />,
   accreview: (p) => <AccountReview params={p?.params} />,
@@ -78,6 +82,7 @@ export const MENU: MenuGroup[] = [
     items: [
       { label: 'داشبورد', module: 'dashboard', title: 'داشبورد', icon: 'dashboard' },
       { label: 'یادآوری', module: 'reminders', title: 'یادآوری', icon: 'bell' },
+      { label: 'دفتر رخدادها (Audit)', module: 'auditlog', title: 'دفتر رخدادها — Audit Trail', icon: 'clock' },
     ],
   },
   {
@@ -89,6 +94,7 @@ export const MENU: MenuGroup[] = [
       { label: 'سند تجمیعی روزانه', module: 'dailyconsol', title: 'سند تجمیعی روزانه (موج ۸)', icon: 'journal' },
       { label: 'دفتر روزنامه', module: 'reports', title: 'دفتر روزنامه', icon: 'journal', params: { tab: 'journal' } },
       { label: 'تراز آزمایشی', module: 'reports', title: 'تراز آزمایشی', icon: 'scale', params: { tab: 'trial' } },
+      { label: 'صورت‌های مالی (ترازنامه/سود و زیان)', module: 'financials', title: 'صورت‌های مالی استاندارد', icon: 'chart' },
       { label: 'بستن سال مالی', module: 'yearend', title: 'بستن سال مالی', icon: 'exchange' },
     ],
   },

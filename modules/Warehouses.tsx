@@ -20,7 +20,7 @@ const KIND_LABEL_FA: Record<string, string> = { sell: 'فروش', buy: 'خرید
 const KIND_KIND: Record<WareMoveKind, 'ok' | 'warn' | 'info' | 'bad'> = { in: 'ok', out: 'info', consume: 'warn', transfer: 'info', waste: 'bad', carriage: 'info', convert: 'warn' };
 
 export default function Warehouses({ params }: { params?: any }) {
-  const { data, setData, showToast, settings, openModule } = useStore();
+  const { data, setData, showToast, settings, openModule, audit } = useStore();
   const me = currentPerms({ settings, data });
   const am = accMap(data.accounts);
   const canCreate = hasPerm(me.perms, 'create', 'items');
@@ -174,6 +174,7 @@ export default function Warehouses({ params }: { params?: any }) {
 
   const invById = useMemo(() => new Map(data.invoices.map(i => [i.id, i])), [data.invoices]);
   const delMove = (m: WareMove) => {
+    audit('delete', 'حواله انبار', m.id, `حذف ${KIND_LABEL[m.kind]} شماره ${m.no} — کالا ${m.itemId} مقدار ${m.qty}`);
     /* قانون یکپارچگی ماده ۴: حواله ناشی از فاکتور فقط با حذف فاکتور مبدأ حذف می‌شود */
     if (m.fromInvoiceId) { showToast('این حواله به‌صورت خودکار از فاکتور ساخته شده — از ماژول فاکتور مبدأ حذف کنید', 'bad'); return; }
     /* موج ۱ (رفع بحرانی T-R22-01 — ماده ۶): حذف فقط با سند پیش‌نویس */

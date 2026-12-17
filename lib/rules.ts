@@ -1205,6 +1205,7 @@ export type AccMap = {
   wasteExp: string; carriageExp: string; ovhAbsorbed: string; // موج ۹ — بند ۲۲: ضایعات/حمل/سربار جذب‌شده
   transIn: string; transOut: string; convertDiff: string; // موج ۶ — انتقال انتظامی + اختلاف تبدیل
   otherDedPay: string; // سایر کسورات پرداختنی (۲۱۰۷) — موج ۱
+  posTransit: string; posFee: string; // موج ۴ (DEC-19): حساب واسط کارت‌خوان (۸۱۰۶) + کارمزد (۵۲۰۷)
 };
 
 /** پیدا کردن حساب پیش‌فرض بر اساس کد معین (ساختار کدینگ استاندارد)
@@ -1227,6 +1228,7 @@ export const DEFAULT_CODES = {
   transIn: '8105', transOut: '8104', convertDiff: '5206', // موج ۶ — انتقال انتظامی + اختلاف بهای تبدیل
   guarRecv: '8101', guarIssued: '8102', guarCounter: '8103', // انتظامی تضمینی (بند ۱۸)
   otherDedPay: '2107', // سایر کسورات پرداختنی (مساعده/وام کارکنان) — موج ۱: رفع T-R34-01
+  posTransit: '8106', posFee: '5207', // موج ۴ (DEC-19): واسط POS انتظامی + کارمزد پوز
 } as const;
 
 /* ============================================================
@@ -1679,6 +1681,8 @@ export type ProductionDoc = {
   srcWarehouseId?: string;
   dstWarehouseId?: string;
   createdBy?: string;
+  /** موج ۴ (DEC-20 — T-R25-01): مرکز هزینه دستور تولید — روی سطرهای سند خودکار می‌نشیند */
+  costCenterId?: string;
 };
 
 /** موجودی دفتری هر کالا در همه انبارها: خرید (+) فروش (−) رسید (+) مصرف (−) */
@@ -2063,14 +2067,151 @@ export function sanadRowsProduction(
   const total = p.qty * p.unitCost;
   const materialTotal = materialRows.reduce((s, m) => s + m.qty * m.unitCost, 0);
   const overhead = Math.round(materialTotal * p.overheadPct / 100);
+  /* موج ۴ (DEC-20 — T-R25-01): مرکز هزینه (شناور) روی همه سطرهای سند تولید */
+  const cc = p.costCenterId ? { float1Id: p.costCenterId } : {};
   const rows: RowDraft[] = [
-    { accountId: acc.inventory, desc: `رسید محصول دستور تولید شماره ${p.no} (${p.qty} واحد)`, bed: total },
+    { accountId: acc.inventory, desc: `رسید محصول دستور تولید شماره ${p.no} (${p.qty} واحد)`, bed: total, ...cc },
   ];
   for (const m of materialRows) {
-    rows.push({ accountId: acc.inventory, desc: m.desc, bes: Math.round(m.qty * m.unitCost) });
+    rows.push({ accountId: acc.inventory, desc: m.desc, bes: Math.round(m.qty * m.unitCost), ...cc });
   }
-  if (overhead > 0) rows.push({ accountId: acc.ovhAbsorbed, desc: `سربار تولید دستور شماره ${p.no} (${p.overheadPct}٪ از بهای مواد)`, bes: overhead });
+  if (overhead > 0) rows.push({ accountId: acc.ovhAbsorbed, desc: `سربار تولید دستور شماره ${p.no} (${p.overheadPct}٪ از بهای مواد)`, bes: overhead, ...cc });
   return rows;
+}
+
+/* ============================================================
+   موج ۴ (v6.4.0) — DEC-18..21: audit trail، COGS برگشتی، POS تسویه، صورت‌های مالی
+   ============================================================ */
+
+/** DEC-18 (رفع بحرانی T-R21-01 + K12: T-R36-1/2): ورودی دفتر رخدادها — کی/چه‌زمانی/چه کرد */
+export type AuditAction = 'create' | 'edit' | 'delete' | 'status';
+export type AuditEntry = {
+  id: string; at: string; userId: string;
+  action: AuditAction; entity: string; entityId: string; detail?: string;
+};
+
+/** الحاق خالص به دفتر رخدادها — سقف ۲۰۰۰ رکورد اخیر (گارد حجم — T-R50-3) */
+export function logAudit(log: AuditEntry[] | undefined, e: Omit<AuditEntry, 'id' | 'at'>, at?: string): AuditEntry[] {
+  const out = [...(log || []), { ...e, id: uid(), at: at || new Date().toISOString() }];
+  return out.length > 2000 ? out.slice(out.length - 2000) : out;
+}
+
+/** DEC-19 (رفع T-R24-02): معکوس COGS برای برگشت از فروش در انبار دائمی —
+ *  بدهکار موجودی / بستانکار بهای فروش‌رفته به بهای میانگین لحظه برگشت؛ هر ردیف جفت متوازن */
+export function sanadRowsCogsReturn(inv: Invoice, items: Item[], codes: { cogs: string; inventory: string }, costOf?: (itemId: string) => number): RowDraft[] {
+  const byId = new Map(items.map(i => [i.id, i]));
+  const rows: RowDraft[] = [];
+  for (const r of inv.rows) {
+    const it = byId.get(r.itemId);
+    const cost = costOf ? costOf(r.itemId) : (it?.buyPrice || 0);
+    if (cost > 0 && r.qty > 0) {
+      rows.push({ accountId: codes.inventory, desc: `برگشت کالا به انبار — ${it?.title || ''}`, bed: Math.round(cost * r.qty) });
+      rows.push({ accountId: codes.cogs, desc: `کسر بهاء برگشت از فروش — ${it?.title || ''}`, bes: Math.round(cost * r.qty) });
+    }
+  }
+  return rows;
+}
+
+/** DEC-19 (رفع T-R25-03/T-R36-3): تسویه دوره کارت‌خوان — حساب واسط POS (۸۱۰۶) به بانک پس از کسر کارمزد (۵۲۰۷) */
+export function sanadRowsPosSettle(p: { amount: number; fee: number; posAcc: string; bankAcc: string; feeAcc: string; from?: string; to?: string }): RowDraft[] {
+  const fee = Math.max(0, Math.round(p.fee));
+  const net = Math.max(0, p.amount - fee);
+  return [
+    { accountId: p.bankAcc, desc: `واریز تسویه POS${p.from ? ` از ${p.from}` : ''}${p.to ? ` تا ${p.to}` : ''}`, bed: net },
+    { accountId: p.feeAcc, desc: 'کارمزد کارت‌خوان (POS)', bed: fee },
+    { accountId: p.posAcc, desc: 'تسویه حساب واسط کارت‌خوان', bes: p.amount },
+  ];
+}
+
+export type FinRow = { code: string; title: string; amount: number };
+export type BalanceSheet = {
+  assets: FinRow[]; liabilities: FinRow[]; equity: FinRow[];
+  netIncome: number; totalAssets: number; totalLiabEquity: number; balanced: boolean;
+};
+
+/** والد نمایشی برای تجمیع: تا سطح معین (۳) بالا می‌رود */
+function finParent(byId: Map<string, Account>, a: Account | undefined): Account | undefined {
+  let cur = a;
+  while (cur && cur.level > 3) cur = cur.parentId ? byId.get(cur.parentId) : undefined;
+  return cur;
+}
+
+/** DEC-21 (رفع T-R26-01 بخش ترازنامه + T-R26-04): ترازنامه مستقل از کدینگ انتخابی —
+ *  ملاک ساختاری `group` حساب است نه کد؛ سود دوره (درآمد−هزینه تا تاریخ) در حقوق صاحبان سرمایه */
+export function balanceSheet(sanads: Sanad[], accounts: Account[], untilDate?: string): BalanceSheet {
+  const byId = new Map(accounts.map(a => [a.id, a]));
+  const bal = new Map<string, number>(); // parentId(سطح ۳) → مانده بدهکارانه
+  for (const s of sanads) {
+    if (s.status !== 'final' && s.status !== 'locked') continue;
+    if (untilDate && cmpDate(s.date, untilDate) > 0) continue;
+    for (const r of s.rows) {
+      const a = byId.get(r.accountId);
+      if (!a || a.group === 'memo') continue; // انتظامی یادداشت است نه صورت مالی
+      const p = finParent(byId, a);
+      if (!p) continue;
+      bal.set(p.id, (bal.get(p.id) || 0) + r.bed - r.bes);
+    }
+  }
+  const assets: FinRow[] = [], liabilities: FinRow[] = [], equity: FinRow[] = [];
+  let net = 0;
+  for (const [accId, b] of bal) {
+    const a = byId.get(accId)!;
+    if (a.group === 'asset') { if (b !== 0) assets.push({ code: a.code, title: a.title, amount: b }); }
+    else if (a.group === 'liability') { if (b !== 0) liabilities.push({ code: a.code, title: a.title, amount: -b }); }
+    else if (a.group === 'equity') { if (b !== 0) equity.push({ code: a.code, title: a.title, amount: -b }); }
+    else if (a.group === 'income') net += -b;   // مانده بستانکار درآمد = +سود
+    else if (a.group === 'expense') net -= b;   // مانده بدهکار هزینه = −سود (رفع باگ کشف‌شده با تست موج ۴)
+  }
+  const tot = (l: FinRow[]) => l.reduce((t, r) => t + r.amount, 0);
+  const totalAssets = tot(assets);
+  const totalLiabEquity = tot(liabilities) + tot(equity) + net;
+  equity.push({ code: '—', title: `سود (زیان) دوره مالی تا ${untilDate || 'امروز'}`, amount: net });
+  return { assets, liabilities, equity, netIncome: net, totalAssets, totalLiabEquity, balanced: Math.abs(totalAssets - totalLiabEquity) < 2 };
+}
+
+export type IncomeStatement = { revenues: FinRow[]; expenses: FinRow[]; totalRevenues: number; totalExpenses: number; net: number };
+
+/** DEC-21 (رفع T-R26-04): صورت سود و زیان دوره‌ای مستقل از کدینگ — سطرها به والد معین تجمیع می‌شوند */
+export function incomeStatement(sanads: Sanad[], accounts: Account[], fromDate?: string, toDate?: string): IncomeStatement {
+  const byId = new Map(accounts.map(a => [a.id, a]));
+  const bal = new Map<string, number>();
+  for (const s of sanads) {
+    if (s.status !== 'final' && s.status !== 'locked') continue;
+    if (fromDate && cmpDate(s.date, fromDate) < 0) continue;
+    if (toDate && cmpDate(s.date, toDate) > 0) continue;
+    for (const r of s.rows) {
+      const a = byId.get(r.accountId);
+      if (!a || (a.group !== 'income' && a.group !== 'expense')) continue;
+      const p = finParent(byId, a);
+      if (!p) continue;
+      bal.set(p.id, (bal.get(p.id) || 0) + r.bed - r.bes);
+    }
+  }
+  const revenues: FinRow[] = [], expenses: FinRow[] = [];
+  for (const [accId, b] of bal) {
+    const a = byId.get(accId)!;
+    if (a.group === 'income' && -b !== 0) revenues.push({ code: a.code, title: a.title, amount: -b });
+    if (a.group === 'expense' && b !== 0) expenses.push({ code: a.code, title: a.title, amount: b });
+  }
+  const tot = (l: FinRow[]) => l.reduce((t, r) => t + r.amount, 0);
+  return { revenues, expenses, totalRevenues: tot(revenues), totalExpenses: tot(expenses), net: tot(revenues) - tot(expenses) };
+}
+
+/** DEC-20 (رفع T-R24-05): گزارش انحراف جذب سربار — جذب‌شده (۵۱۰۳) در برابر واقعی (۵۲۰۱..۵۲۰۳ و ۵۲۰۴/۵۲۰۵) */
+export function overheadVariance(sanads: Sanad[], accounts: Account[]): { absorbed: number; actual: number; variance: number } {
+  const byId = new Map(accounts.map(a => [a.id, a]));
+  let absorbed = 0, actual = 0;
+  for (const s of sanads) {
+    if (s.status !== 'final' && s.status !== 'locked') continue;
+    for (const r of s.rows) {
+      const a = byId.get(r.accountId);
+      if (!a) continue;
+      const code = (a.code || '').slice(0, 4);
+      if (code === '5103') absorbed += r.bes - r.bed;
+      else if (a.group === 'expense' && ['5201', '5202', '5203', '5204', '5205'].includes(code)) actual += r.bed - r.bes;
+    }
+  }
+  return { absorbed, actual, variance: absorbed - actual };
 }
 
 /* ---------------- ارز (ثبات ارزی) ---------------- */
@@ -2153,11 +2294,13 @@ export function netProfit(sanads: Sanad[], accounts: Account[]): number {
 }
 
 /** سند بستن حساب‌های موقت: بستن درآمدها (بدهکار) و هزینه‌ها (بستانکار) در برابر 3102 */
-export function sanadRowsCloseYear(sanads: Sanad[], accounts: Account[], closeAccId: string): RowDraft[] {
+export function sanadRowsCloseYear(sanads: Sanad[], accounts: Account[], closeAccId: string, untilDate?: string): RowDraft[] {
   const byId = new Map(accounts.map(a => [a.id, a]));
   const bal = new Map<string, number>();
   for (const s of sanads) {
     if (s.status !== 'final' && s.status !== 'locked') continue;
+    /* موج ۴ (رفع T-R26-03): مرز دوره بستن — فقط درآمد/هزینه تا این تاریخ بسته می‌شود */
+    if (untilDate && cmpDate(s.date, untilDate) > 0) continue;
     for (const r of s.rows) {
       const a = byId.get(r.accountId);
       if (!a || (a.group !== 'income' && a.group !== 'expense')) continue;

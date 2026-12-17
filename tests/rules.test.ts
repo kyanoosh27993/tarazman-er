@@ -645,7 +645,7 @@ describe('تقویم و قالب فارسی', () => {
 
 describe('موج ۲ — زیرساخت dataStamp / partialize / پشتیبان (DEC-15 و DEC-10)', () => {
   it('نسخه برنامه و هم‌نسخگی package.json', () => {
-    expect(APP_VERSION).toBe('6.3.0');
+    expect(APP_VERSION).toBe('6.4.0');
     expect(packageVersionMatchesApp()).toBe(true);
   });
 
@@ -816,3 +816,142 @@ function inRangeCheck(date: string, from: string, to: string): boolean {
   const norm = (s: string) => s.replaceAll('-', '/');
   return J.cmpDate(norm(date), norm(from)) >= 0 && J.cmpDate(norm(date), norm(to)) <= 0;
 }
+
+describe('موج ۴ — audit trail، COGS برگشتی، POS، صورت‌های مالی (DEC-18..21)', () => {
+  it('logAudit: الحاق با id/زمان + سقف ۲۰۰۰ (DEC-18 — T-R21-01)', () => {
+    let log = R.logAudit(undefined, { action: 'create', entity: 'سند', entityId: 's1', userId: 'u1' }, '2026-01-01T00:00:00.000Z');
+    expect(log.length).toBe(1);
+    expect(log[0].action).toBe('create');
+    expect(log[0].at).toBe('2026-01-01T00:00:00.000Z');
+    expect(log[0].id).toBeTruthy();
+    for (let i = 0; i < 2100; i++) log = R.logAudit(log, { action: 'edit', entity: 'x', entityId: String(i), userId: 'u1' });
+    expect(log.length).toBe(2000);
+    expect(log[log.length - 1].entityId).toBe('2099'); // آخرین باقی مانده
+  });
+
+  it('sanadRowsCogsReturn: برگشت از فروش = کسر بهاء جفت متوازن (DEC-19 — T-R24-02)', () => {
+    const invx = inv('sr1', 'sellReturn', [row('i1', 2, 1_000_000)]) as any;
+    const rows = R.sanadRowsCogsReturn(invx, mkData().items, { cogs: '5102', inventory: '1201' }, () => 600_000);
+    const tt = sum(rows);
+    expect(tt.bed).toBe(tt.bes);
+    expect(tt.bed).toBe(1_200_000); // ۲ واحد × ۶۰۰٬۰۰۰ میانگین
+    expect(rows[0].accountId).toBe('1201');
+    expect(rows[1].accountId).toBe('5102');
+  });
+
+  it('sanadRowsPosSettle: واریز خالص + کارمزد = تسویه واسط (DEC-19 — T-R36-3)', () => {
+    const rows = R.sanadRowsPosSettle({ amount: 1_000_000, fee: 20_000, posAcc: '8106', bankAcc: '1102', feeAcc: '5207' });
+    const tt = sum(rows);
+    expect(tt.bed).toBe(tt.bes);
+    expect(tt.bed).toBe(1_000_000);
+    expect(rows[0].bed).toBe(980_000); // خالص بانک
+    expect(rows[1].bed).toBe(20_000);  // کارمزد
+    expect(rows[2].bes).toBe(1_000_000);
+  });
+
+  it('balanceSheet: متوازن و مستقل از کدینگ؛ سود دوره در سرمایه (DEC-21 — T-R26-01/04)', () => {
+    const accounts = [
+      { id: 'bank', code: '110201', title: 'بانک', level: 3, group: 'asset', kind: 'debtor' },
+      { id: 'inv', code: '120101', title: 'موجودی', level: 3, group: 'asset', kind: 'debtor' },
+      { id: 'cap', code: '310201', title: 'سرمایه', level: 3, group: 'equity', kind: 'creditor' },
+      { id: 'sales', code: '410101', title: 'فروش', level: 3, group: 'income', kind: 'creditor' },
+      { id: 'cogs', code: '510201', title: 'بهای فروش', level: 3, group: 'expense', kind: 'debtor' },
+      { id: 'vat', code: '210401', title: 'مالیات فروش', level: 3, group: 'liability', kind: 'creditor' },
+      { id: 'memo', code: '810501', title: 'انتظامی', level: 3, group: 'memo', kind: 'both' },
+    ] as any[];
+    const mkS = (no: number, date: string, rows: any[][]) => ({
+      id: 's' + no, no, date, desc: '', status: 'locked', auto: false, ref: '', aatf: no,
+      rows: rows.map((r, i) => ({ id: 'r' + no + i, accountId: r[0], desc: '', bed: r[1] || 0, bes: r[2] || 0 })),
+    }) as any;
+    const sanads = [
+      mkS(1, '1405-07-01', [['bank', 5_000_000_000], ['cap', 0, 5_000_000_000]]),
+      mkS(2, '1405-08-01', [['bank', 4_620_000], ['sales', 0, 4_200_000], ['vat', 0, 420_000]]),
+      mkS(3, '1405-09-01', [['cogs', 1_800_000], ['inv', 0, 1_800_000]]),
+      mkS(4, '1405-10-01', [['sales', 100_000], ['bank', 0, 100_000]]), // بعد از untilDate
+    ];
+    const bs = R.balanceSheet(sanads, accounts, '1405-09-30');
+    expect(bs.balanced).toBe(true);
+    expect(bs.totalAssets).toBe(5_000_000_000 + 4_620_000 - 1_800_000);
+    expect(bs.liabilities.reduce((t, r) => t + r.amount, 0)).toBe(420_000);
+    expect(bs.netIncome).toBe(4_200_000 - 1_800_000); // 2,400,000
+    /* توجه: سطر «سود دوره» داخل equity هست — جمع بدهی+سرمایه (با سود) باید برابر دارایی‌ها باشد */
+    const sumEq = bs.liabilities.reduce((t, r) => t + r.amount, 0) + bs.equity.reduce((t, r) => t + r.amount, 0);
+    expect(sumEq).toBe(bs.totalAssets);
+    // حساب انتظامی در صورت مالی نیست
+    expect([...bs.assets, ...bs.liabilities].some(r => r.title === 'انتظامی')).toBe(false);
+  });
+
+  it('incomeStatement: دوره‌ای با مرز از/تا و سود خالص (DEC-21 — T-R26-04)', () => {
+    const accounts = [
+      { id: 'sales', code: '410101', title: 'فروش', level: 3, group: 'income', kind: 'creditor' },
+      { id: 'cogs', code: '510201', title: 'بهای فروش', level: 3, group: 'expense', kind: 'debtor' },
+    ] as any[];
+    const mkS = (no: number, date: string, rows: any[][]) => ({
+      id: 's' + no, no, date, desc: '', status: 'final', auto: false, ref: '', aatf: no,
+      rows: rows.map((r, i) => ({ id: 'r' + no + i, accountId: r[0], desc: '', bed: r[1] || 0, bes: r[2] || 0 })),
+    }) as any;
+    const sanads = [
+      mkS(1, '1405-07-01', [['sales', 0, 4_200_000], ['1104', 4_200_000]]),
+      mkS(2, '1405-08-01', [['cogs', 1_800_000], ['1201', 0, 1_800_000]]),
+      mkS(3, '1405-11-01', [['sales', 0, 999_000], ['1104', 999_000]]),
+    ];
+    const pl = R.incomeStatement(sanads, accounts, '1405-06-01', '1405-10-29');
+    expect(pl.totalRevenues).toBe(4_200_000);
+    expect(pl.totalExpenses).toBe(1_800_000);
+    expect(pl.net).toBe(2_400_000);
+    expect(R.incomeStatement(sanads, accounts).net).toBe(2_400_000 + 999_000);
+  });
+
+  it('overheadVariance: جذب‌شده ۵۱۰۳ در برابر واقعی ۵۲xx (DEC-20 — T-R24-05)', () => {
+    const accounts = [
+      { id: 'ovh', code: '510301', title: 'سربار جذب‌شده', level: 4, group: 'expense', kind: 'creditor' },
+      { id: 'sal', code: '520101', title: 'حقوق', level: 4, group: 'expense', kind: 'debtor' },
+      { id: 'conv', code: '520601', title: 'اختلاف تبدیل', level: 4, group: 'expense', kind: 'debtor' },
+    ] as any[];
+    const mkS = (rows: any[][]) => ({
+      id: 'x', no: 1, date: '1405-09-01', desc: '', status: 'locked', auto: false, ref: '', aatf: 1,
+      rows: rows.map((r, i) => ({ id: 'r' + i, accountId: r[0], desc: '', bed: r[1] || 0, bes: r[2] || 0 })),
+    }) as any;
+    const v = R.overheadVariance([mkS([['ovh', 0, 500], ['1201', 500]]), mkS([['sal', 800], ['1102', 0, 800]]), mkS([['conv', 100], ['1102', 0, 100]])], accounts);
+    expect(v.absorbed).toBe(500);
+    expect(v.actual).toBe(800); // اختلاف تبدیل ۵۲۰۶ سربار واقعی نیست
+    expect(v.variance).toBe(-300);
+  });
+
+  it('sanadRowsCloseYear با مرز دوره: فقط تا untilDate بسته می‌شود (رفع T-R26-03)', () => {
+    const accounts = [
+      { id: 'sales', code: '410101', title: 'فروش', level: 3, group: 'income', kind: 'creditor' },
+      { id: 'cap', code: '310201', title: 'سود انباشته', level: 3, group: 'equity', kind: 'creditor' },
+    ] as any[];
+    const mkS = (no: number, date: string, rows: any[][]) => ({
+      id: 's' + no, no, date, desc: '', status: 'locked', auto: false, ref: '', aatf: no,
+      rows: rows.map((r, i) => ({ id: 'r' + no + i, accountId: r[0], desc: '', bed: r[1] || 0, bes: r[2] || 0 })),
+    }) as any;
+    const sanads = [mkS(1, '1405-06-01', [['sales', 0, 1_000_000], ['1104', 1_000_000]]), mkS(2, '1405-11-01', [['sales', 0, 500_000], ['1104', 500_000]])];
+    const rows = R.sanadRowsCloseYear(sanads, accounts, 'cap', '1405-06-29');
+    expect(sum(rows).bes).toBe(1_000_000); // فقط سند قبل از مرز
+    const all = R.sanadRowsCloseYear(sanads, accounts, 'cap');
+    expect(sum(all).bes).toBe(1_500_000);
+  });
+
+  it('sanadRowsProduction با مرکز هزینه: float1Id روی همه سطرها (DEC-20 — T-R25-01)', () => {
+    const am = { cash: '1101', bank: '1102', petty: '1103', ar: '1104', ap: '2101', sales: '4101', purchases: '5101', vatIn: '2103', vatOut: '2104', checksIn: '1105', checksOut: '2102', inventory: '1201', salaryExp: '5201', insEmpExp: '5202', adminExp: '5203', salaryTaxPay: '2105', insPayable: '2106', cogs: '5102', guarRecv: '8101', guarIssued: '8102', guarCounter: '8103', wasteExp: '5204', carriageExp: '5205', ovhAbsorbed: '5103', transIn: '8105', transOut: '8104', convertDiff: '5206', otherDedPay: '2107', posTransit: '8106', posFee: '5207' } as any;
+    const prod = { id: 'p1', no: 1, date: '1405-09-20', productItemId: 'i1', qty: 2, overheadPct: 10, unitCost: 1_100_000, desc: '', costCenterId: 'cc-1' } as any;
+    const rows = R.sanadRowsProduction(prod, am, [{ itemId: 'm1', qty: 2, unitCost: 1_000_000, desc: 'مصرف' }]);
+    expect(rows.every(r => r.float1Id === 'cc-1')).toBe(true);
+    const tt = sum(rows);
+    expect(tt.bed).toBe(tt.bes);
+  });
+
+  it('seedAccounts: حساب واسط POS ۸۱۰۶ و کارمزد ۵۲۰۷ موجود است (DEC-19)', () => {
+    const accs = seedAccounts();
+    const codes = accs.map(a => a.code);
+    expect(codes).toContain('8106');
+    expect(codes).toContain('810601');
+    expect(codes).toContain('5207');
+    expect(codes).toContain('520701');
+    expect(R.findAccByCode(accs, '8106')).not.toBe('');
+    expect(R.findAccByCode(accs, '5207')).not.toBe('');
+  });
+})
+

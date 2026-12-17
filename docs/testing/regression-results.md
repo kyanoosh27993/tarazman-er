@@ -1,3 +1,28 @@
+# نتایج تست رگرسیون — پس از موج ۴ (v6.4.0 — بازاجرا ۱۴۰۵/۰۹/۲۶)
+
+> وضعیت قبل از موج ۴: PASS=۱۱ | FAIL=۰ | BLOCKED=۱ | NOT TESTED=۲
+
+| # | ناحیه | قبلی | اکنون | شاهد |
+|---|---|---|---|---|
+| ۱ | tsc / build / CI | PASS | **PASS** | exit 0 + workflow |
+| ۲ | تست واحد مالی | ۸۶ | **۹۵/۹۵** | +۹ تست موج ۴ |
+| ۳ | هارنس موج ۱ | ۲۳/۲۳ | **۲۳/۲۳** | regression-wave1.mjs |
+| ۴ | مرجع ۷ سند | PASS | **PASS** | REFERENCE-7 |
+| ۵ | audit trail | NOT TESTED | **PASS** | logAudit سقف ۲۰۰۰ + مسیرهای ماژول |
+| ۶ | COGS برگشتی | NOT TESTED | **PASS** | جفت متوازن ۱٬۲۰۰٬۰۰۰ |
+| ۷ | POS واسط + تسویه | NOT TESTED | **PASS** | ۹۸۰٬۰۰۰+۲۰٬۰۰۰=۱٬۰۰۰٬۰۰۰ |
+| ۸ | ترازنامه متوازن | NOT TESTED | **PASS** | TA=TLE (سود ۲٬۴۰۰٬۰۰۰ در سرمایه) |
+| ۹ | سود و زیان دوره‌ای | NOT TESTED | **PASS** | مرز از/تا |
+| ۱۰ | بستن سال با مرز دوره | PASS | **PASS** | تا ۱۴۰۵-۰۶-۲۹ فقط ۱٬۰۰۰٬۰۰۰ |
+| ۱۱ | مرکز هزینه تولید | NOT TESTED | **PASS** | float1Id همه سطرها |
+| ۱۲ | موج ۲/۳ (persist/مهر/پشتیبان/چاپ/DataList) | PASS | **PASS** | بدون تغییر منطق |
+| ۱۳ | EXE ویندوز | BLOCKED | BLOCKED | موج ۹ |
+| ۱۴ | سناریوهای انسانی GUI | NOT TESTED | NOT TESTED | بدون Xvfb |
+
+**جمع جدید: PASS=۱۱ | FAIL=۰ | BLOCKED=۱ | NOT TESTED=۲**
+
+---
+
 # نتایج تست رگرسیون — پس از موج ۳ (v6.3.0 — بازاجرا ۱۴۰۵/۰۹/۲۶)
 
 > وضعیت قبل از موج ۳: PASS=۱۳ | FAIL=۰ | BLOCKED=۱ | NOT TESTED=۲

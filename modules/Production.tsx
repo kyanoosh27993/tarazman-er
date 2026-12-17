@@ -26,7 +26,7 @@ export function hasRecipe(i?: { recipe?: unknown[] }): boolean {
 }
 
 export default function Production({ params }: { params?: any }) {
-  const { data, setData, showToast, settings, openModule } = useStore();
+  const { data, setData, showToast, settings, openModule, audit } = useStore();
   const me = currentPerms({ settings, data });
   const am = accMap(data.accounts);
   const canCreate = hasPerm(me.perms, 'create', 'items');
@@ -48,8 +48,11 @@ export default function Production({ params }: { params?: any }) {
 
   /* ---------- دستور تولید ---------- */
   const mainWh = data.warehouses[0]?.id || '';
-  const [form, setForm] = useState<{ date: string; productItemId: string; qty: number; overheadPct: number; desc: string; srcWarehouseId: string; dstWarehouseId: string }>(
-    { date: todayStr(), productItemId: '', qty: 1, overheadPct: 0, desc: '', srcWarehouseId: '', dstWarehouseId: '' });
+  /* موج ۴ (DEC-20 — T-R25-01): مرکز هزینه تولید = شناورِ گروه «مرکز هزینه» */
+  const costCenters = data.floatGroups.filter(g => g.isCostCenter);
+  const costCenterOptions = data.floats.filter(f => costCenters.some(g => g.id === f.groupId));
+  const [form, setForm] = useState<{ date: string; productItemId: string; qty: number; overheadPct: number; desc: string; srcWarehouseId: string; dstWarehouseId: string; costCenterId: string }>(
+    { date: todayStr(), productItemId: '', qty: 1, overheadPct: 0, desc: '', srcWarehouseId: '', dstWarehouseId: '', costCenterId: '' });
   const srcWh = form.srcWarehouseId || mainWh;   // انبار مبدأ مواد (موج ۷)
   const dstWh = form.dstWarehouseId || mainWh;   // انبار مقصد محصول (موج ۷)
   const whTitle = (id: string) => data.warehouses.find(w => w.id === id)?.title || '—';
@@ -79,6 +82,7 @@ export default function Production({ params }: { params?: any }) {
     const prod: ProductionDoc = {
       id: uid(), no, date: form.date, productItemId: product.id, qty: form.qty,
       overheadPct: form.overheadPct, unitCost: rc.unitCost, desc: form.desc,
+      costCenterId: form.costCenterId || undefined,
       srcWarehouseId: srcWh, dstWarehouseId: dstWh, createdBy: me.userId || undefined,
     };
     /* حواله مواد از انبار مبدأ (موجودی کاهش) + رسید محصول در انبار مقصد — با ارجاع به دستور تولید */
@@ -107,8 +111,9 @@ export default function Production({ params }: { params?: any }) {
       wareMoves, sanads: auto.sanads,
       counters: { ...auto.counters, ware: wareNo, production: no + 1 },
     });
+    audit('create', 'تولید', prod.id, `تولید شماره ${no} — سند ${auto.sanad.no} — محصول ${product.title} (${faNum(form.qty)}) بهای ${faNum(rc.unitCost)}`);
     showToast(`تولید شماره ${faNum(no)} ثبت شد — سند ${faNum(auto.sanad.no)} + ${faNum(materialMoveIds.length)} حواله مواد از «${whTitle(srcWh)}» + رسید محصول در «${whTitle(dstWh)}»`);
-    setForm({ date: todayStr(), productItemId: '', qty: 1, overheadPct: 0, desc: '', srcWarehouseId: '', dstWarehouseId: '' });
+    setForm({ date: todayStr(), productItemId: '', qty: 1, overheadPct: 0, desc: '', srcWarehouseId: '', dstWarehouseId: '', costCenterId: '' });
   };
 
   const delProduction = (p: ProductionDoc) => {
@@ -176,6 +181,10 @@ export default function Production({ params }: { params?: any }) {
                   options={data.warehouses.map(w => ({ value: w.id, label: w.title }))} />
               </Field>
               <Field label="تاریخ"><DateInput value={form.date} onChange={v => setForm({ ...form, date: v })} /></Field>
+              <Field label="مرکز هزینه (سربار روی سطرهای سند)">
+                <Select value={form.costCenterId} onChange={v => setForm({ ...form, costCenterId: v })}
+                  options={[{ value: '', label: '— بدون مرکز هزینه —' }, ...costCenterOptions.map((f: any) => ({ value: f.id, label: `${f.code} — ${f.title}` }))]} />
+              </Field>
             </div>
 
             {product && rc && (

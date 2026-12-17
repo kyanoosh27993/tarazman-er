@@ -16,7 +16,7 @@ const STATUS_KIND: Record<SanadStatus, 'warn' | 'ok' | 'bad'> = { draft: 'warn',
 type Draft = { id: string; accountId: string; desc: string; bed: number; bes: number; float1Id?: string; float2Id?: string };
 
 export default function SanadModule({ params }: { params?: any }) {
-  const { data, setData, showToast, settings, openModule } = useStore();
+  const { data, setData, showToast, settings, openModule, audit } = useStore();
   const me = currentPerms({ settings, data });
   const canCreate = hasPerm(me.perms, 'create', 'sanad');
   const canUpdate = hasPerm(me.perms, 'update', 'sanad');
@@ -95,6 +95,7 @@ export default function SanadModule({ params }: { params?: any }) {
       .map(r => ({ id: r.id || uid(), accountId: r.accountId, desc: r.desc, bed: r.bed, bes: r.bes, float1Id: r.float1Id, float2Id: r.float2Id }));
     if (editing?.id) {
       setData({ sanads: data.sanads.map(s => s.id === editing.id ? { ...s, date: head.date, desc: head.desc, rows, status } : s) });
+      audit('edit', 'سند', editing.id, `ویرایش سند شماره ${faNum(editing.no)} — وضعیت ${status === 'draft' ? 'پیش‌نویس' : status === 'final' ? 'قطعی' : 'قفل'} — ${faNum(rows.reduce((t, r) => t + (r.bed || 0), 0))} ریال`);
       showToast('سند ویرایش شد');
     } else {
       const proposed = newSanadNo(data.sanads);
@@ -175,6 +176,7 @@ export default function SanadModule({ params }: { params?: any }) {
     if (!canDelete) { showToast('پرمیشن حذف سند را ندارید', 'bad'); return; }
     if (!window.confirm(`سند شماره ${faNum(s.no)} حذف شود؟ عطف ${faNum(s.aatf)} نیز با حذف سند حذف می‌شود.`)) return;
     setData({ sanads: data.sanads.filter(x => x.id !== s.id) });
+    audit('delete', 'سند', s.id, `حذف سند پیش‌نویس شماره ${faNum(s.no)} — عطف ${faNum(s.aatf)}`);
     showToast('سند حذف شد');
   };
 

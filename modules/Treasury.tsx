@@ -2,7 +2,7 @@
 
 import React, { useMemo, useState } from 'react';
 import { useStore, accMap, addSanadAuto } from '@/lib/store';
-import { TreasuryDoc, uid, sanadRowsTreasury, toRial , assertSanadRemovable } from '@/lib/rules';
+import { sanadRowsPosSettle, TreasuryDoc, uid, sanadRowsTreasury, toRial , assertSanadRemovable } from '@/lib/rules';
 import { faNum } from '@/lib/format';
 import { todayStr } from '@/lib/jalali';
 import { MetalButton, Panel, Field, TextInput, NumberInput, DateInput, Select, Badge } from '@/components/ui';
@@ -12,7 +12,7 @@ const METHOD_LABEL: Record<string, string> = { cash: 'نقدی — صندوق', 
 
 export default function Treasury({ params }: { params?: any }) {
   const kind: 'receive' | 'pay' = params?.kind === 'pay' ? 'pay' : 'receive';
-  const { data, setData, showToast } = useStore();
+  const { data, setData, showToast, audit } = useStore();
   const am = accMap(data.accounts);
   const [mode, setMode] = useState<'new' | 'list'>(params?.mode === 'new' ? 'new' : 'list');
   /* موج ۸ — دریل مرحله ۲ از سند تجمیعی روزانه: هایلایت سند خزانه مبدأ */
@@ -38,6 +38,38 @@ export default function Treasury({ params }: { params?: any }) {
 
   const list = data.treasuries.filter(t => t.type === kind).sort((a, b) => b.no - a.no);
 
+  /* ---------- موج ۴ (DEC-19 — رفع T-R25-03/T-R36-3): تسویه دوره کارت‌خوان ----------
+     فروش‌های POS در حساب واسط انتظامی ۸۱۰۶ جمع می‌شوند؛ تسویه دوره = واریز خالص به بانک
+     + کارمزد ۵۲۰۷ + تسویه ۸۱۰۶ — سند خودکار پیش‌نویس با ارجاع مبدأ (ماده ۳ قانون) */
+  const [posForm, setPosForm] = useState({ amount: 0, fee: 0, date: todayStr() });
+  const [posOpen, setPosOpen] = useState(false);
+  const posTransitBal = useMemo(() => {
+    let bal = 0;
+    for (const s of data.sanads) {
+      if (s.status === 'draft') continue;
+      for (const r of s.rows) if (r.accountId === am.posTransit) bal += r.bed - r.bes;
+    }
+    return bal;
+  }, [data.sanads, am.posTransit]);
+  const settlePos = () => {
+    if (!posForm.amount || posForm.amount <= 0) { showToast('مبلغ تسویه الزامی است', 'bad'); return; }
+    if (posForm.amount > posTransitBal) { showToast(`مبلغ از مانده حساب واسط POS بیشتر است (مانده: ${posTransitBal})`, 'bad'); return; }
+    const drafts = sanadRowsPosSettle({
+      amount: posForm.amount, fee: posForm.fee,
+      posAcc: am.posTransit, bankAcc: am.bank, feeAcc: am.posFee || am.adminExp,
+      from: undefined, to: posForm.date,
+    });
+    if (drafts.some(d => !d.accountId)) { showToast('حساب‌های ۸۱۰۶/۵۲۰۷ در کدینگ یافت نشد — کدینگ به‌روز نشده؟', 'bad'); return; }
+    const no = data.counters.sanad;
+    const auto = addSanadAuto(data, drafts, posForm.date, `تسویه کارت‌خوان (POS) تا ${posForm.date} — واریز به بانک`, `تسویه POS ${no}`,
+      { sourceRef: { module: 'treasury', docId: 'pos-settle', label: 'تسویه کارت‌خوان' } });
+    setData({ sanads: auto.sanads, counters: auto.counters });
+    audit('create', 'تسویه POS', auto.sanad.id, `مبلغ ${posForm.amount} ریال، کارمزد ${posForm.fee}، سند ${auto.sanad.no}`);
+    setPosForm({ amount: 0, fee: 0, date: todayStr() });
+    setPosOpen(false);
+    showToast(`تسویه POS ثبت شد — سند ${auto.sanad.no} صادر شد`);
+  };
+
   const save = () => {
     if (!form.treasuryAccId || !form.counterAccId) { showToast('حساب خزانه و طرف حساب الزامی است', 'bad'); return; }
     if (!form.amount || form.amount <= 0) { showToast('مبلغ باید بزرگ‌تر از صفر باشد', 'bad'); return; }
@@ -54,12 +86,14 @@ export default function Treasury({ params }: { params?: any }) {
       { sourceRef: { module: 'treasury', docId: doc.id, label: `${kind === 'receive' ? 'دریافت' : 'پرداخت'} شماره ${no}` } });
     const sanadId = auto.sanad.id;
     setData({ treasuries: [...data.treasuries, { ...doc, sanadId }], sanads: auto.sanads, counters: { ...auto.counters, treasury: no + 1 } });
+    audit('create', kind === 'receive' ? 'دریافت' : 'پرداخت', doc.id, `شماره ${no} — سند ${auto.sanad.no} — ${faNum(rialAmount)} ریال`);
     showToast(`${kind === 'receive' ? 'دریافت' : 'پرداخت'} شماره ${no} ثبت و سند شماره ${auto.sanad.no} صادر شد`);
     setMode('list');
     setForm({ date: todayStr(), method: 'cash', treasuryAccId: am.cash, counterAccId: '', amount: 0, desc: '', currencyId: '', rate: 0 });
   };
 
   const delDoc = (d: TreasuryDoc) => {
+    audit('delete', kind === 'receive' ? 'دریافت' : 'پرداخت', d.id, `حذف ${kind === 'receive' ? 'دریافت' : 'پرداخت'} شماره ${d.no} به مبلغ ${d.amount} ریال`);
     /* موج ۱ (رفع بحرانی T-R22-01 — ماده ۶): حذف دریافت/پرداخت فقط با سند پیش‌نویس — قطعی/قفل مسدود */
     const gate = assertSanadRemovable(data.sanads.find(s => s.id === d.sanadId), true);
     if (!gate.ok) { showToast(gate.msg!, 'bad'); return; }
@@ -83,7 +117,8 @@ export default function Treasury({ params }: { params?: any }) {
           <div className="form-row">
             <Field label={`نحوه ${kind === 'receive' ? 'دریافت' : 'پرداخت'}`}>
               <Select value={form.method} onChange={v => {
-                const acc = v === 'cash' ? am.cash : v === 'bank' ? am.bank : v === 'petty' ? am.petty : am.bank;
+                /* موج ۴ (DEC-19 — رفع T-R36-3): کارت‌خوان به حساب واسط انتظامی ۸۱۰۶ می‌رود — نه مستقیم بانک */
+                const acc = v === 'cash' ? am.cash : v === 'bank' ? am.bank : v === 'petty' ? am.petty : v === 'pos' ? (am.posTransit || am.bank) : am.bank;
                 setForm({ ...form, method: v, treasuryAccId: acc });
               }}
                 options={Object.entries(METHOD_LABEL).map(([value, label]) => ({ value, label }))} />
@@ -133,6 +168,26 @@ export default function Treasury({ params }: { params?: any }) {
           </div>
         </Panel>
       ) : (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+        {kind === 'receive' && (
+          <Panel icon="wallet" title="تسویه دوره کارت‌خوان (POS) — حساب واسط انتظامی ۸۱۰۶"
+            actions={<MetalButton size="sm" icon={posOpen ? 'x' : 'plus'} onClick={() => setPosOpen(o => !o)}>{posOpen ? 'بستن' : 'تسویه جدید'}</MetalButton>}>
+            <div className="hint-box">
+              فروش‌های کارت‌خوان (روش POS) به حساب واسط ۸۱۰۶ می‌روند؛ مانده فعلی: <b className="mono">{faNum(posTransitBal)}</b> ریال.
+              تسویه دوره = واریز خالص به بانک + ثبت کارمزد ۵۲۰۷ (رفع T-R36-3 — کارمزد پوز و بستن دوره).
+            </div>
+            {posOpen && (
+              <div className="form-row" style={{ marginTop: 10 }}>
+                <Field label="مبلغ واریز به بانک (ریال)"><NumberInput value={posForm.amount} onChange={v => setPosForm({ ...posForm, amount: v })} /></Field>
+                <Field label="کارمزد کارت‌خوان (ریال)"><NumberInput value={posForm.fee} onChange={v => setPosForm({ ...posForm, fee: v })} /></Field>
+                <Field label="تاریخ تسویه"><DateInput value={posForm.date} onChange={v => setPosForm({ ...posForm, date: v })} /></Field>
+                <div style={{ display: 'flex', alignItems: 'flex-end' }}>
+                  <MetalButton icon="save" variant="gold" onClick={settlePos}>ثبت تسویه و صدور سند</MetalButton>
+                </div>
+              </div>
+            )}
+          </Panel>
+        )}
         <Panel icon="journal" title={`فهرست ${kind === 'receive' ? 'دریافت‌ها' : 'پرداخت‌ها'}`}>
           {/* موج ۳ (DEC-32 — T-R15-1): مهاجرت به DataList — سرچ/سورت/صفحه‌بندی + هایلایت مبدأ دریل */}
           <DataList
@@ -165,6 +220,7 @@ export default function Treasury({ params }: { params?: any }) {
             )}
           />
         </Panel>
+        </div>
       )}
     </div>
   );
