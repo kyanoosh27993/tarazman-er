@@ -124,6 +124,10 @@ npx tsc --noEmit                # کامپایل TypeScript
 - CI: `.github/workflows/ci.yml` — روی هر push/PR: npm ci → `tsc --noEmit` → `vitest run` → `next build`
 - پشتیبان خودکار: در نسخه دسکتاپ هر ۲۴ ساعت یک نسخه بازیابی‌پذیر در `userData/auto-backups` ذخیره می‌شود (نگه‌داری ۳۰ نسخه)؛ مرز هشدار سقف حجم: ۸۰٪
 
+## نصب نسخه ویندوز
+
+راهنمای کامل نصب و راستی‌آزمایی checksum: [README-INSTALL.md](README-INSTALL.md)
+
 ## مجوز استفاده
 
 این نرم‌افزار اختصاصی است — پروانه و سند مسئولیت کاربر (EULA): [LICENSE](LICENSE)

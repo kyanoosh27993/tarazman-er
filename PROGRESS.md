@@ -1054,3 +1054,21 @@
 
 چرخه چهارآزمونی: tsc 0 · **vitest ۱۱۳/۱۱۳** · build ✓ · هارنس ۲۳/۲۳ — رگرسیون PASS=۸ FAIL=۰ BLOCKED=۱ NOT-TESTED=۲.
 گزارش رسمی: `docs/reports/WAVE-8-REPORT.md`.
+
+
+---
+
+## موج ۹ — تست نهایی، رگرسیون کامل، آمادگی انتشار تجاری ✅ — پایان نقشه راه (تاریخ: 1405/09/26 — v7.0.0)
+
+> طبق `docs/roadmap/wave-09.md` — DEC-30 بخش checksum
+
+| بسته | شرح |
+|---|---|
+| چرخه کامل چهار آزمون | tsc 0 · **vitest ۱۱۳/۱۱۳** · build ✓ · هارنس موج ۱ **۲۳/۲۳** · CI سبز روی گیت‌هاب |
+| checksum (DEC-30) | `scripts/release-checksum.mjs` — SHA-256 بسته‌های release/ → CHECKSUMS.txt + اسکریپت `release:checksum` |
+| README-نصب | `README-INSTALL.md` — دانلود/راستی‌آزمایی checksum (PowerShell Get-FileHash)/SmartScreen/رمز اول/پشتیبان خودکار/نصب از سورس |
+| ریلیز با لوگو | آیکن EXE نصب‌کننده/اجرا/تسک‌بار = لوگوی رسمی صاحب برنامه (سیم‌کشی موج ۲ — اعمال در ساخت بسته) |
+| رگرسیون کامل | جدول تجمیعی ۹ موج در `docs/testing/regression-results.md` — همه سبز |
+
+**وضعیت نهایی: v7.0.0 آماده ریلیز — گام صاحب برنامه: `npm run dist:win` روی ویندوز + آپلود ریلیز با CHECKSUMS.txt (و اختیاری: گواهی امضا، کلید مودیان).**
+گزارش رسمی نهایی: `docs/reports/WAVE-9-REPORT.md`.

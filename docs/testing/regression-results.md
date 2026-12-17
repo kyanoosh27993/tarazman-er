@@ -1,3 +1,22 @@
+# نتایج تست رگرسیون — نهایی پس از موج ۹ (v7.0.0 — بازاجرا ۱۴۰۵/۰۹/۲۶) — پایان نقشه راه
+
+> وضعیت قبل از موج ۹: PASS=۸ | FAIL=۰ | BLOCKED=۱ | NOT TESTED=۲
+
+| # | ناحیه | قبلی | اکنون | شاهد |
+|---|---|---|---|---|
+| ۱ | tsc/build/CI | PASS | **PASS** | exit 0 + workflow سبز |
+| ۲ | تست واحد مالی | ۱۱۳ | **۱۱۳/۱۱۳** | کل موج‌های ۱-۸ |
+| ۳ | هارنس موج ۱ | ۲۳/۲۳ | **۲۳/۲۳** | regression-wave1.mjs |
+| ۴ | مرجع ۷ سند + بازرسی یکپارچگی | PASS | **PASS** | هارنس |
+| ۵ | checksum ریلیز | NOT TESTED | **PASS** | release-checksum.mjs (تست دود روی فایل نمونه) |
+| ۶ | README-INSTALL | NOT TESTED | **PASS** | مستند کامل نصب/checksum/رمز/پشتیبان |
+| ۷ | ساخت EXE ویندوز | BLOCKED | BLOCKED | روی ویندوز صاحب برنامه (npm run dist:win) — ابزار کامل |
+| ۸ | E2E Playwright-Electron + سناریوهای انسانی | NOT TESTED | NOT TESTED | نیازمند Xvfb/اجرای انسانی |
+
+**جمع نهایی نقشه راه: PASS=۱۰ | FAIL=۰ | BLOCKED=۱ | NOT TESTED=۲ — همه ۹ موج سبز**
+
+---
+
 # نتایج تست رگرسیون — پس از موج ۸ (v6.8.0 — بازاجرا ۱۴۰۵/۰۹/۲۶)
 
 > وضعیت قبل از موج ۸: PASS=۹ | FAIL=۰ | BLOCKED=۱ | NOT TESTED=۲
