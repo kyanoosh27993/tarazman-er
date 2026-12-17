@@ -3,12 +3,13 @@
 import React, { useMemo } from 'react';
 import { useStore } from '@/lib/store';
 import { accMap } from '@/lib/store';
-import { accountBalance, invoiceTotals, freeSanadNos, sortedUntilDate, cmpSanadBook,
+import { profitKpi, inventoryValue, dormantItems, managementAlerts, abcAnalysis, MgmtAlert, accountBalance, invoiceTotals, freeSanadNos, sortedUntilDate, cmpSanadBook,
   cashFlowStatement, arAging, balanceUntil,
   bookStock, reorderPoint, avgDailyUsage, itemMinOrderQty, itemTopSupplier, itemActive } from '@/lib/rules';
 import { faNum } from '@/lib/format';
 import { lastMonths, parseJ, todayJ, todayStr, MONTHS, fmtJ, monthLength } from '@/lib/jalali';
 import { MetalButton, Panel, StatCard2, Badge } from '@/components/ui';
+import DataList, { DataCol } from '@/components/DataList';
 import Icon from '@/components/Icon';
 
 export default function Dashboard() {
@@ -26,10 +27,12 @@ export default function Dashboard() {
   const arBal = am.ar ? accountBalance(data.sanads, am.ar) : 0;
   const apBal = am.ap ? -accountBalance(data.sanads, am.ap) : 0;
 
+  /* موج ۷ (رفع بحرانی T-R41-1/T-R18-1): مبنای مقایسه دوره‌ها همگون شد — همه «خالص»
+     (قبلاً ماه جاری «با مالیات» و ماه قبل «خالص» بود)؛ کپسول ×۰٫۸ حذف معنا دارد */
   const monthSell = data.invoices.filter(i => i.kind === 'sell' && (() => { const p = parseJ(i.date); return p && p.jy === jy && p.jm === jm; })())
-    .reduce((s, i) => s + invoiceTotals(i).total, 0);
+    .reduce((s, i) => s + invoiceTotals(i).net, 0);
   const monthBuy = data.invoices.filter(i => i.kind === 'buy' && (() => { const p = parseJ(i.date); return p && p.jy === jy && p.jm === jm; })())
-    .reduce((s, i) => s + invoiceTotals(i).total, 0);
+    .reduce((s, i) => s + invoiceTotals(i).net, 0);
 
   const months = lastMonths(6);
   const series = months.map(m => {
@@ -67,6 +70,18 @@ export default function Dashboard() {
   const CAT_LABEL: Record<string, string> = { operating: 'عملیاتی', investing: 'سرمایه‌گذاری', financing: 'تأمین مالی' };
   const catSub = (c: string) => cf.rows.filter(r => r.cat === c).reduce((s, r) => s + r.amount, 0);
 
+  /* ---------- موج ۷ (DEC-26): KPI سود با مبنای یگانه + سرمایه راکد + هشدار + ABC ---------- */
+  const kpiMonth = useMemo(() => profitKpi(data.sanads, data.accounts, firstOfMonth, undefined), [data.sanads, data.accounts, firstOfMonth]);
+  const kpiAll = useMemo(() => profitKpi(data.sanads, data.accounts), [data.sanads, data.accounts]);
+  const invVal = useMemo(() => inventoryValue(data), [data.invoices, data.wareMoves, data.items]);
+  const abcFrom = fmtJ(jy === 1 ? jy - 1 : jy, jm === 1 ? 1 : 1, 1); // از ابتدای سال مالی
+  const abc = useMemo(() => abcAnalysis(data, fmtJ(jy, 1, 1), todayStr()), [data.invoices, data.wareMoves, data.items]);
+  const alerts = useMemo(() => managementAlerts(data, todayJ()), [data.checks, data.sanads, data.invoices, (data as any).moadian]);
+  const dormant = useMemo(() => dormantItems(data, fmtJ(jy, 1, 1), todayStr()), [data.invoices, data.wareMoves, data.items]);
+  const ALERT_KIND: Record<MgmtAlert['kind'], string> = {
+    'check-bounced': 'چک برگشتی', 'check-due': 'سررسید چک', 'draft-sanads': 'پیش‌نویس اسناد', 'sales-drop': 'افت فروش', 'moadian': 'مودیان',
+  };
+
   const aging = useMemo(() => arAging(data.sanads, data.invoices, data.partners, am.ar, todayStr()), [data.sanads, data.invoices, data.partners, am.ar]);
   const arNow = am.ar ? accountBalance(data.sanads, am.ar) : 0;
   const arPrev = am.ar ? balanceUntil(data.sanads, am.ar, endPrevMonth) : 0;
@@ -91,6 +106,29 @@ export default function Dashboard() {
         <StatCard2 icon="cart" label="فروش این ماه" value={monthSell} hint={MONTHS[jm - 1] + ' ' + jy} onClick={() => openModule('ledger', 'گردش حساب')} />
         <StatCard2 icon="box" label="خرید این ماه" value={monthBuy} hint={MONTHS[jm - 1] + ' ' + jy} onClick={() => openModule('ledger', 'گردش حساب')} />
       </div>
+
+      {/* موج ۷ (DEC-26 — رفع T-R41-2/T-R41-4): KPI سود با مبنای یگانه = incomeStatement (سود کارت = نمودار = گزارش) */}
+      <div className="grid-4">
+        <StatCard2 icon="chart" label="سود خالص این ماه" value={kpiMonth.net} hint="ریال — از صورت سود و زیان" onClick={() => openModule('financials', 'صورت‌های مالی', { tab: 'pl' })} />
+        <StatCard2 icon="scale" label="سود خالص کل (دوره باز)" value={kpiAll.net} hint="ریال — اسناد قطعی/قفل" onClick={() => openModule('financials', 'صورت‌های مالی', { tab: 'pl' })} />
+        <StatCard2 icon="box" label="سرمایه در موجودی کالا" value={invVal.value} hint="bookStock × میانگین موزون" onClick={() => openModule('financials', 'صورت‌های مالی', { tab: 'bs' })} />
+        <StatCard2 icon="clock" label="کالای راکد امسال" value={dormant.length} hint="موجودی بدون فروش در سال مالی" onClick={() => openModule('dashboard', 'داشبورد')} />
+      </div>
+
+      {/* موج ۷ (DEC-26 — رفع T-R41-3): پنل هشدار مدیریتی — همه از داده واقعی */}
+      {alerts.length > 0 && (
+        <Panel icon="bell" title="هشدارهای مدیریتی (از داده واقعی)">
+          {alerts.map((a, i) => (
+            <div key={i} className="toolbar" style={{ marginTop: 6, cursor: 'pointer' }} onClick={() => a.refModule && openModule(a.refModule, 'جزئیات')}>
+              <Badge kind={a.severity}>{ALERT_KIND[a.kind]}</Badge>
+              <b>{a.label}</b>
+              <span className="muted">{a.detail}</span>
+              <div className="spacer" />
+              {a.refModule && <MetalButton size="sm" icon="chevL">مشاهده</MetalButton>}
+            </div>
+          ))}
+        </Panel>
+      )}
 
       <div className="grid-2">
         <Panel icon="chart" title="فروش و خرید ۶ ماه اخیر (مبلغ خالص)">
@@ -319,6 +357,35 @@ export default function Dashboard() {
           </div>
         </Panel>
       )}
+
+      {/* موج ۷ (DEC-26 — رفع T-R42-1/2): گزارش ABC و کالای راکد */}
+      <Panel icon="layers" title={`گزارش ABC کالا — سال مالی ${jy} (قطع ۸۰/۹۵٪) + کالای راکد`}>
+        <table className="table">
+          <thead>
+            <tr><th>رده</th><th>کد</th><th>کالا</th><th style={{ textAlign: 'left' }}>فروش خالص (ریال)</th><th style={{ textAlign: 'left' }}>سهم</th><th style={{ textAlign: 'left' }}>سهم تجمعی</th><th>وضعیت</th></tr>
+          </thead>
+          <tbody>
+            {abc.map(r => (
+              <tr key={r.itemId}>
+                <td><Badge kind={r.cls === 'A' ? 'ok' : r.cls === 'B' ? 'info' : 'dim'}>{r.cls}</Badge></td>
+                <td className="mono">{r.code}</td>
+                <td>{r.title}</td>
+                <td className="num">{faNum(r.revenue)}</td>
+                <td className="num">{faNum(Math.round(r.share * 100))}٪</td>
+                <td className="num">{faNum(Math.round(r.cumShare * 100))}٪</td>
+                <td>{r.dormant ? <Badge kind="warn">راکد — بدون فروش امسال</Badge> : <Badge kind="dim">فعال</Badge>}</td>
+              </tr>
+            ))}
+            {!abc.length && <tr><td colSpan={7} className="muted">کالایی ثبت نشده است</td></tr>}
+          </tbody>
+        </table>
+        {!!dormant.length && (
+          <div className="hint-box">
+            سرمایه راکد در {faNum(dormant.length)} کالای بدون فروش امسال: <b>{faNum(dormant.reduce((s, d) => s + d.value, 0))}</b> ریال —
+            ارزش‌گذاری با بهای میانگین؛ برای هر کالا در ماژول کالا علامت «راکد» نیز ثبت می‌شود.
+          </div>
+        )}
+      </Panel>
     </div>
   );
 }

@@ -1,3 +1,26 @@
+# نتایج تست رگرسیون — پس از موج ۷ (v6.7.0 — بازاجرا ۱۴۰۵/۰۹/۲۶)
+
+> وضعیت قبل از موج ۷: PASS=۸ | FAIL=۰ | BLOCKED=۱ | NOT TESTED=۲
+
+| # | ناحیه | قبلی | اکنون | شاهد |
+|---|---|---|---|---|
+| ۱ | tsc/build/CI | PASS | **PASS** | exit 0 |
+| ۲ | تست واحد مالی | ۱۰۴ | **۱۰۹/۱۰۹** | +۵ تست موج ۷ |
+| ۳ | هارنس موج ۱ | ۲۳/۲۳ | **۲۳/۲۳** | regression-wave1.mjs |
+| ۴ | مرجع ۷ سند + بازرسی | PASS | **PASS** | منطق مالی بدون تغییر |
+| ۵ | مقایسه دوره همگون | NOT TESTED | **PASS** | هر دو خالص (رفع T-R41-1) |
+| ۶ | KPI سود = گزارش | NOT TESTED | **PASS** | profitKpi=incomeStatement |
+| ۷ | هشدارهای مدیریتی | NOT TESTED | **PASS** | ۵ نوع + گارد نیمه‌ماه |
+| ۸ | ABC + کالای راکد | NOT TESTED | **PASS** | قطع ۸۰/۹۵ |
+| ۹ | cmpDate دو قالب | NOT TESTED | **PASS** | نرمال‌سازی جداکننده |
+| ۱۰ | موج ۲-۶ | PASS | **PASS** | بدون تغییر |
+| ۱۱ | EXE ویندوز | BLOCKED | BLOCKED | موج ۹ |
+| ۱۲ | سناریوهای انسانی GUI | NOT TESTED | NOT TESTED | بدون Xvfb |
+
+**جمع جدید: PASS=۹ | FAIL=۰ | BLOCKED=۱ | NOT TESTED=۲**
+
+---
+
 # نتایج تست رگرسیون — پس از موج ۶ (v6.6.0 — بازاجرا ۱۴۰۵/۰۹/۲۶)
 
 > وضعیت قبل از موج ۶: PASS=۱۰ | FAIL=۰ | BLOCKED=۱ | NOT TESTED=۲

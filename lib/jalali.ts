@@ -70,8 +70,15 @@ export function longDate(j: JDate): string {
   return `${dow} ${toFaDigits(j.jd)} ${MONTHS[j.jm - 1]} ${toFaDigits(j.jy)}`;
 }
 
+/** مقایسه تاریخ شمسی — موج ۷: نرمال‌سازی جداکننده (- و /) چون کاربر ممکن است در DateInput
+ *  خط‌تیره تایپ کند؛ قبلاً localeCompare بود و مقایسه دو قالب با هم ناسازگار می‌شد (کشف با تست) */
 export function cmpDate(a: string, b: string): number {
-  return (a || '').localeCompare(b || '');
+  const pa = (a || '').replace(/[-]/g, '/').split('/').map(x => parseInt(x, 10) || 0);
+  const pb = (b || '').replace(/[-]/g, '/').split('/').map(x => parseInt(x, 10) || 0);
+  for (let i = 0; i < 3; i++) {
+    if ((pa[i] || 0) !== (pb[i] || 0)) return (pa[i] || 0) - (pb[i] || 0);
+  }
+  return 0;
 }
 
 /** last N months list as {jy, jm, label} */

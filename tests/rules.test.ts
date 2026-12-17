@@ -645,7 +645,7 @@ describe('تقویم و قالب فارسی', () => {
 
 describe('موج ۲ — زیرساخت dataStamp / partialize / پشتیبان (DEC-15 و DEC-10)', () => {
   it('نسخه برنامه و هم‌نسخگی package.json', () => {
-    expect(APP_VERSION).toBe('6.6.0');
+    expect(APP_VERSION).toBe('6.7.0');
     expect(packageVersionMatchesApp()).toBe(true);
   });
 
@@ -1093,6 +1093,103 @@ describe('موج ۶ — مغایرت‌گیری بانکی، تخصیص فاکت
     expect(cmp.find(x => x.partnerId === 'b')!.diffFromBest).toBe(0);
     expect(cmp.find(x => x.partnerId === 'a')!.diffFromBest).toBe(100);
     expect(R.bestQuote({ ...q, quotes: [] })).toBe(null);
+  });
+})
+
+describe('موج ۷ — داشبورد مدیریتی: KPI/هشدار/سرمایه راکد/ABC (DEC-26)', () => {
+  const dashAccounts = [
+    { id: 'bank1', code: '110201', title: 'بانک', level: 3, group: 'asset', kind: 'debtor', isLeaf: true },
+    { id: 'sales', code: '410101', title: 'فروش', level: 3, group: 'income', kind: 'creditor', isLeaf: true },
+    { id: 'cogs', code: '510201', title: 'بهای فروش', level: 3, group: 'expense', kind: 'debtor', isLeaf: true },
+    { id: 'admin', code: '520301', title: 'اداری', level: 3, group: 'expense', kind: 'debtor', isLeaf: true },
+  ] as any[];
+  const mkS = (no: number, date: string, rows: any[][], status = 'locked') => ({
+    id: 's' + no, no, date, desc: '', status, auto: false, ref: '', aatf: no,
+    rows: rows.map((r, i) => ({ id: 'r' + no + '-' + i, accountId: r[0], desc: '', bed: r[1] || 0, bes: r[2] || 0 })),
+  }) as any;
+
+  it('profitKpi: مبنای یگانه با incomeStatement — سود کارت = گزارش (رفع T-R41-2)', () => {
+    const sanads = [
+      mkS(1, '1405-08-01', [['bank1', 4_620_000], ['sales', 0, 4_200_000]]),
+      mkS(2, '1405-09-01', [['cogs', 1_800_000], ['bank1', 0, 1_800_000]]),
+      mkS(3, '1405-09-15', [['admin', 100_000], ['bank1', 0, 100_000]]),
+    ];
+    const month = R.profitKpi(sanads, dashAccounts, '1405-09-01', undefined);
+    expect(month.net).toBe(-1_900_000); // ماه ۹: COGS ۱.۸M + اداری ۱۰۰k (سند فروش ماه ۸ خارج از بازه)
+    const all = R.profitKpi(sanads, dashAccounts);
+    expect(all.net).toBe(4_200_000 - 1_800_000 - 100_000);
+  });
+
+  it('inventoryValue/dormantItems: bookStock × میانگین؛ راکد = موجودی بدون فروش بازه (رفع T-R41-4/T-R42-2)', () => {
+    const d = mkData();
+    d.invoices.push(inv('b1', 'buy', [row('i1', 10, 100)]) as any);
+    d.invoices.push(inv('s1', 'sell', [row('i1', 2, 120)]) as any); // ۱۴۰۵-۰۹-۲۰
+    const v = R.inventoryValue(d);
+    expect(v.value).toBe(8 * 100);
+    const d1 = R.dormantItems(d, '1405-01-01', '1405-09-19'); // فروش بعد از بازه
+    expect(d1.length).toBe(1);
+    const d2 = R.dormantItems(d, '1405-01-01', '1405-09-30'); // شامل فروش
+    expect(d2.length).toBe(0);
+  });
+
+  it('managementAlerts: چک برگشتی/سررسید نزدیک/پیش‌نویس/افت فروش/مودیان — همه از داده واقعی (رفع T-R41-3)', () => {
+    const t = { jy: 1405, jm: 9, jd: 15 } as any;
+    const data = {
+      checks: [
+        { id: 'c1', checkNo: '111', amount: 5_000_000, dueDate: '1405/09/25', status: 'flow', kind: 'incoming', bank: 'melli' } as any,
+        { id: 'c2', checkNo: '222', amount: 2_000_000, dueDate: '1405/08/01', status: 'bounced', kind: 'outgoing', bank: 'saman' } as any,
+      ],
+      sanads: [mkS(9, '1405-09-01', [['bank1', 1_000], ['ar', 0, 1_000]], 'draft')],
+      invoices: [], // بدون فروش → میانگین صفر → هشدار افت فروش نمی‌دهد (بدون حدس)
+      moadian: [{ id: 'm1', no: 3, status: 'sent' } as any],
+    };
+    const a = R.managementAlerts(data as any, t);
+    const kinds = a.map(x => x.kind);
+    expect(kinds).toContain('check-bounced');
+    expect(kinds).toContain('check-due');
+    expect(kinds).toContain('draft-sanads');
+    expect(kinds).toContain('moadian');
+    expect(kinds).not.toContain('sales-drop'); // میانگین صفر → هشدار بی‌مبنا نمی‌دهیم
+    const bounced = a.find(x => x.kind === 'check-bounced')!;
+    expect(bounced.detail).toContain('۲,۰۰۰,۰۰۰');
+  });
+
+  it('managementAlerts: افت فروش = ماه جاری < ۷۰٪ میانگین ۳ ماه قبل و نیمه‌ماه گذشته (بدون هشدار زودهنگام)', () => {
+    const mkSell = (date: string, unitPrice: number) => inv('inv-' + date, 'sell', [row('i1', 1, unitPrice)], { date, status: 'final' }) as any;
+    const t = { jy: 1405, jm: 9, jd: 25 } as any; // ۲۵ آذر — نیمه‌ماه گذشته
+    const data = {
+      checks: [], sanads: [],
+      invoices: [
+        mkSell('1405-06-05', 3_000_000), mkSell('1405-07-05', 3_000_000), mkSell('1405-08-05', 3_000_000),
+        mkSell('1405-09-20', 1_000_000), // کمتر از ۷۰٪ میانگین ۳M
+      ],
+      moadian: [],
+    };
+    const a = R.managementAlerts(data as any, t);
+    expect(a.some(x => x.kind === 'sales-drop')).toBe(true);
+    // زودهنگام: روز ۵ ماه — هنوز هشدار نمی‌دهد حتی با فروش صفر
+    const tEarly = { jy: 1405, jm: 9, jd: 5 } as any;
+    const aEarly = R.managementAlerts({ ...data, invoices: [mkSell('1405-06-05', 3_000_000), mkSell('1405-07-05', 3_000_000), mkSell('1405-08-05', 3_000_000)] } as any, tEarly);
+    expect(aEarly.some(x => x.kind === 'sales-drop')).toBe(false);
+  });
+
+  it('abcAnalysis: قطع ۸۰/۹۵٪ (ردیف قطع‌کننده در همان رده) + فاکتور نمایشی شمرده نمی‌شود + پرچم راکد (رفع T-R42-1/2)', () => {
+    const d = mkData();
+    d.items.push({ id: 'i2', code: 'K2', title: 'شکر', unit: 'کیلو', buyPrice: 50, sellPrice: 60, vatable: false } as any);
+    d.items.push({ id: 'i3', code: 'K3', title: 'نمک', unit: 'کیلو', buyPrice: 10, sellPrice: 12, vatable: false } as any);
+    d.items.push({ id: 'i4', code: 'K4', title: 'روغن ۲', unit: 'عدد', buyPrice: 30, sellPrice: 40, vatable: false } as any);
+    d.invoices.push(inv('b1', 'buy', [row('i1', 100, 100), row('i2', 100, 50), row('i3', 50, 10), row('i4', 100, 30)]) as any);
+    d.invoices.push(inv('s1', 'sell', [row('i1', 10, 800), row('i2', 20, 50)]) as any); // 8000 + 1000
+    d.invoices.push(inv('s2', 'sell', [row('i4', 25, 40)]) as any); // 1000
+    const rows = R.abcAnalysis(d, '1405-01-01', '1405-12-29');
+    const byItem = new Map(rows.map(r => [r.itemId, r]));
+    expect(byItem.get('i1')!.revenue).toBe(8_000);
+    expect(byItem.get('i1')!.cls).toBe('A');   // سهم ۸۰٪ — رده A
+    expect(byItem.get('i2')!.cls).toBe('B');   // قطع‌کننده مرز ۸۰ در B می‌ماند
+    expect(byItem.get('i4')!.cls).toBe('B');
+    expect(byItem.get('i3')!.cls).toBe('C');
+    expect(byItem.get('i3')!.dormant).toBe(true); // موجودی ۵۰ و فروش صفر
+    expect(byItem.get('i2')!.dormant).toBe(false);
   });
 })
 

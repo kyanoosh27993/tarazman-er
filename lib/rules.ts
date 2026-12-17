@@ -2751,3 +2751,130 @@ export function quoteCompare(q: PurchaseRequest): { partnerId: string; price: nu
     .map(c => ({ ...c, diffFromBest: c.price - bestPrice, best: !!b && c.partnerId === b.partnerId }))
     .sort((x, y) => (x.price - y.price) || ((x.leadDays || 99) - (y.leadDays || 99))); // همان منطق bestQuote
 }
+
+/* ============================================================
+   موج ۷ (v6.7.0) — DEC-26: داشبورد مدیریتی (KPI سود، هشدار، سرمایه راکد، ABC)
+   مبنای یگانه همه شاخص‌ها = توابع صورت‌های مالی (سود کارت = نمودار = سود و زیان گزارش)
+   ============================================================ */
+
+/** KPI سود با مبنای یگانه (رفع بحرانی T-R41-1 بخش مبدأ + T-R41-2) — همیشه از incomeStatement */
+export function profitKpi(sanads: Sanad[], accounts: Account[], fromDate?: string, toDate?: string): { revenue: number; expense: number; net: number } {
+  const pl = incomeStatement(sanads, accounts, fromDate, toDate);
+  return { revenue: pl.totalRevenues, expense: pl.totalExpenses, net: pl.net };
+}
+
+/** ارزش ریالی موجودی بر مبنای دفتری (رفع T-R41-4): bookStock × میانگین موزون هر کالا */
+export function inventoryValue(data: { invoices: Invoice[]; wareMoves: WareMove[]; items: Item[] }): { value: number; items: { itemId: string; code: string; title: string; unit: string; qty: number; unitCost: number; value: number }[] } {
+  const rows = data.items.map(it => {
+    const qty = bookStock(data, it.id);
+    const unitCost = weightedAvgCost(data, it.id, it.buyPrice || 0);
+    return { itemId: it.id, code: it.code, title: it.title, unit: it.unit, qty, unitCost, value: Math.round(qty * unitCost) };
+  });
+  return { value: rows.reduce((t, r) => t + r.value, 0), items: rows };
+}
+
+/** کالای راکد (رفع T-R41-4/T-R42-2): موجودی مثبت ولی بدون فروش در بازه — با آخرین فروش */
+export function dormantItems(data: { invoices: Invoice[]; wareMoves: WareMove[]; items: Item[] }, fromDate: string, toDate: string): { itemId: string; code: string; title: string; qty: number; value: number; lastSaleDate: string | null }[] {
+  const sold = new Map<string, string>(); // itemId → آخرین تاریخ فروش در بازه
+  for (const i of data.invoices) {
+    if (i.kind !== 'sell' && i.kind !== 'sellReturn') continue;
+    if (cmpDate(i.date, fromDate) < 0 || cmpDate(i.date, toDate) > 0) continue;
+    for (const r of i.rows) {
+      const prev = sold.get(r.itemId);
+      if (!prev || cmpDate(i.date, prev) > 0) sold.set(r.itemId, i.date);
+    }
+  }
+  const inv = inventoryValue(data);
+  return inv.items
+    .filter(x => x.qty > 0 && !sold.get(x.itemId))
+    .map(x => ({ itemId: x.itemId, code: x.code, title: x.title, qty: x.qty, value: x.value, lastSaleDate: sold.get(x.itemId) || null }));
+}
+
+export type MgmtAlert = { kind: 'check-bounced' | 'check-due' | 'draft-sanads' | 'sales-drop' | 'moadian'; severity: 'bad' | 'warn' | 'info'; label: string; detail: string; refModule?: string };
+
+/** پنل هشدار مدیریتی (رفع T-R41-3) — همه از داده واقعی، بدون حدس */
+export function managementAlerts(data: { checks: CheckDoc[]; sanads: Sanad[]; invoices: Invoice[]; moadian?: MoadianDoc[] }, t: JDate): MgmtAlert[] {
+  const out: MgmtAlert[] = [];
+  const today = fmtJ(t.jy, t.jm, t.jd);
+  const addDaysStr = (d: string, n: number) => {
+    const p = parseJ(d); if (!p) return d;
+    const g = jToG(p.jy, p.jm, p.jd); g.setDate(g.getDate() + n);
+    return fmtJDate(gToJ(g));
+  };
+  const bounced = data.checks.filter(c => c.status === 'bounced');
+  if (bounced.length) out.push({
+    kind: 'check-bounced', severity: 'bad',
+    label: `${faNum(bounced.length)} چک برگشتی`,
+    detail: `جمع: ${faNum(bounced.reduce((s, c) => s + c.amount, 0))} ریال — پیگیری و ثبت جریمه/سند معکوس`,
+    refModule: 'checks',
+  });
+  const dueSoon = data.checks.filter(c => c.status === 'flow' && c.dueDate >= today && c.dueDate <= addDaysStr(today, 10));
+  if (dueSoon.length) out.push({
+    kind: 'check-due', severity: 'warn',
+    label: `${faNum(dueSoon.length)} چک با سررسید نزدیک (۱۰ روز)`,
+    detail: `جمع: ${faNum(dueSoon.reduce((s, c) => s + c.amount, 0))} ریال — تأمین موجودی حساب`,
+    refModule: 'checks',
+  });
+  const drafts = data.sanads.filter(s => s.status === 'draft');
+  if (drafts.length) out.push({
+    kind: 'draft-sanads', severity: 'info',
+    label: `${faNum(drafts.length)} سند پیش‌نویس باز`,
+    detail: 'قطعی/مرتب‌سازی شود — در صورت‌های مالی و بستن سال دیده نمی‌شوند',
+    refModule: 'sanad',
+  });
+  // افت فروش: ماه جاری در برابر میانگین ۳ ماه کامل قبل (مبنای خالص — همگون)
+  const inMonth = (i: Invoice, y: number, m: number) => { const p = parseJ(i.date); return p && p.jy === y && p.jm === m; };
+  const curSell = data.invoices.filter(i => i.kind === 'sell' && inMonth(i, t.jy, t.jm)).reduce((s, i) => s + invoiceTotals(i).net, 0);
+  const monthsBack: number[] = [];
+  for (let k = 1; k <= 3; k++) {
+    let m = t.jm - k, y = t.jy;
+    while (m <= 0) { m += 12; y -= 1; }
+    monthsBack.push(data.invoices.filter(i => i.kind === 'sell' && inMonth(i, y, m)).reduce((s, i) => s + invoiceTotals(i).net, 0));
+  }
+  const avg = monthsBack.reduce((s, x) => s + x, 0) / 3;
+  const dayFrac = t.jd / monthLength(t.jy, t.jm); // نیمه ماه نباید زود هشدار دهد
+  if (avg > 0 && dayFrac >= 0.6 && curSell < avg * 0.7) out.push({
+    kind: 'sales-drop', severity: 'warn',
+    label: 'افت فروش ماه جاری',
+    detail: `تا امروز: ${faNum(curSell)} ریال — میانگین ۳ ماه قبل: ${faNum(Math.round(avg))} ریال (کمتر از ۷۰٪)`,
+    refModule: 'invoice',
+  });
+  const pendingMoadian = (data.moadian || []).filter(d => d.status === 'sent' || d.status === 'pending');
+  if (pendingMoadian.length) out.push({
+    kind: 'moadian', severity: 'info',
+    label: `${faNum(pendingMoadian.length)} صورتحساب در انتظار واکنش خریدار`,
+    detail: 'پیگیری در کارپوشه مودیان (مهلت ۳۰ روز)',
+    refModule: 'moadian',
+  });
+  return out;
+}
+
+/** گزارش ABC کالا (رفع T-R42-1) — درآمد خالص بازه، مرتب نزولی، قطع ۸۰/۹۵٪
+ *  کالای با فروش صفر و موجودی مثبت = راکد (رفع T-R42-2) */
+export function abcAnalysis(data: { invoices: Invoice[]; wareMoves: WareMove[]; items: Item[] }, fromDate: string, toDate: string): { cls: 'A' | 'B' | 'C'; itemId: string; code: string; title: string; revenue: number; share: number; cumShare: number; dormant: boolean }[] {
+  const rev = new Map<string, number>();
+  for (const i of data.invoices) {
+    if (i.kind !== 'sell') continue;
+    if (i.fromMoveId) continue; // فاکتور نمایشی شمرده نمی‌شود
+    if (cmpDate(i.date, fromDate) < 0 || cmpDate(i.date, toDate) > 0) continue;
+    for (const r of i.rows) {
+      const c = rowCalc(r);
+      rev.set(r.itemId, (rev.get(r.itemId) || 0) + c.net);
+    }
+  }
+  const total = [...rev.values()].reduce((s, x) => s + x, 0);
+  const inv = inventoryValue(data);
+  const dormant = new Set(dormantItems(data, fromDate, toDate).map(d => d.itemId));
+  const rows = data.items
+    .map(it => ({ itemId: it.id, code: it.code, title: it.title, revenue: rev.get(it.id) || 0, dormant: dormant.has(it.id) }))
+    .sort((a, b) => b.revenue - a.revenue);
+  let cum = 0;
+  return rows.map(r => {
+    const share = total > 0 ? r.revenue / total : 0;
+    /* رده بر مبنای «کمبود تجمعی قبل از این ردیف»: ردیفی که مرز ۸۰/۹۵٪ را قطع می‌کند در همان رده می‌ماند */
+    const cumBefore = cum;
+    cum += share;
+    const cls: 'A' | 'B' | 'C' = cumBefore < 0.80 ? 'A' : cumBefore < 0.95 ? 'B' : 'C';
+    return { cls, itemId: r.itemId, code: r.code, title: r.title, revenue: r.revenue, share, cumShare: cum, dormant: r.dormant };
+  });
+}
