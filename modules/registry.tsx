@@ -25,6 +25,8 @@ import Warehouses from './Warehouses';
 import Currencies from './Currencies';
 import YearEnd from './YearEnd';
 import AccountReview from './AccountReview';
+import Guarantees from './Guarantees';
+import Checkbooks from './Checkbooks';
 import ComingSoon from './ComingSoon';
 
 export type ModuleComp = (props: { params?: any }) => React.ReactNode;
@@ -48,6 +50,8 @@ export const MODULES: Record<string, ModuleComp> = {
   woo: () => <Woo />,
   reports: (p) => <Reports params={p?.params} />,
   accreview: (p) => <AccountReview params={p?.params} />,
+  guarantees: () => <Guarantees />,
+  checkbooks: (p) => <Checkbooks params={p?.params} />,
   verifiers: () => <Verifiers />,
   users: () => <UsersRoles />,
   warehouses: () => <Warehouses />,
@@ -86,6 +90,8 @@ export const MENU: MenuGroup[] = [
       { label: 'پرداخت', module: 'treasury', title: 'پرداخت', icon: 'pay', params: { kind: 'pay' } },
       { label: 'چک‌های دریافتی', module: 'checks', title: 'چک‌های دریافتی', icon: 'check', params: { kind: 'incoming' } },
       { label: 'چک‌های پرداختی', module: 'checks', title: 'چک‌های پرداختی', icon: 'check', params: { kind: 'outgoing' } },
+      { label: 'دسته‌چک‌ها', module: 'checkbooks', title: 'دسته‌چک‌ها', icon: 'box' },
+      { label: 'اسناد تضمینی', module: 'guarantees', title: 'اسناد تضمینی (انتظامی)', icon: 'lock' },
       { label: 'تنخواه', module: 'petty', title: 'تنخواه', icon: 'wallet' },
     ],
   },
@@ -106,6 +112,7 @@ export const MENU: MenuGroup[] = [
     items: [
       { label: 'گردش حساب', module: 'reports', title: 'گردش حساب', icon: 'tree', params: { tab: 'ledger' } },
       { label: 'تراز تفصیلی دوگانه', module: 'reports', title: 'تراز تفصیلی دوگانه', icon: 'layers', params: { tab: 'float' } },
+      { label: 'گزارش کامل چک‌ها', module: 'checkbooks', title: 'گزارش کامل چک‌ها', icon: 'check', params: { tab: 'report' } },
     ],
   },
   {

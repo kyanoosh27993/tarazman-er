@@ -6,7 +6,7 @@ import {
   Account, Sanad, TreasuryDoc, Item, Partner, Invoice, CheckDoc, PettyDoc,
   Employee, PayrollRun, Proforma, InvCount, MoadianDoc, Reminder,
   FloatGroup, FloatAccount, Verifier, Role, User, CompanyInfo,
-  Warehouse, WareMove, CurrencyRate, SmsCfg,
+  Warehouse, WareMove, CurrencyRate, SmsCfg, GuaranteeDoc, CheckbookDoc,
   uid, newSanadNo, sanadFromDraft, RowDraft, AccMap, DEFAULT_CODES, findAccByCode,
   newAatf, ensureAatf,
 } from './rules';
@@ -70,7 +70,10 @@ export type Data = {
   wareMoves: WareMove[];       // رسید/حواله مصرفی/انتقال انبار
   currencies: CurrencyRate[];  // نرخ ارزها (ثبات ارزی)
   smsCfg: SmsCfg;              // تنظیمات وب‌سرویس پیامک
-  counters: { sanad: number; sell: number; buy: number; treasury: number; petty: number; proforma: number; invCount: number; moadian: number; sms: number; ware: number };
+  /* موج ۵ — بندهای ۱۷/۱۸/۱۹ */
+  guarantees: GuaranteeDoc[];  // اسناد تضمینی (چک/سفته/ضمانت‌نامه) در انتظامی
+  checkbooks: CheckbookDoc[];  // دسته‌چک‌ها و وضعیت برگ‌ها
+  counters: { sanad: number; sell: number; buy: number; treasury: number; petty: number; proforma: number; invCount: number; moadian: number; sms: number; ware: number; guar: number; checkbook: number };
 };
 
 export type Toast = { msg: string; kind: 'ok' | 'bad' | 'info' } | null;
@@ -141,6 +144,12 @@ export function seedAccounts(): Account[] {
   const m5201 = m('m5201', '5201', 'حقوق و دستمزد', 'k51', 'expense', 'debtor');
   const m5202 = m('m5202', '5202', 'بیمه تامین اجتماعی', 'k51', 'expense', 'debtor');
   const m5203 = m('m5203', '5203', 'هزینه‌های اداری و عمومی', 'k51', 'expense', 'debtor');
+  /* گروه ۸ — حساب‌های انتظامی (بند ۱۸ — مأخذ §۱-۵): کنترلی/یادداشت، بدون اثر بر سود و زیان */
+  const g8 = a('g8', '8', 'حساب‌های انتظامی', 1, null, 'memo', 'both');
+  const k81 = a('k81', '81', 'حساب‌های انتظامی تضمینی', 2, 'g8', 'memo', 'both');
+  const m8101 = m('m8101', '8101', 'اسناد تضمینی دریافتی (دیگران نزد ما)', 'k81', 'memo', 'debtor');
+  const m8102 = m('m8102', '8102', 'اسناد تضمینی پرداختی (ما نزد دیگران)', 'k81', 'memo', 'creditor');
+  const m8103 = m('m8103', '8103', 'طرف حساب انتظامی تضمین‌ها', 'k81', 'memo', 'both');
   const leaf = (id: string, code: string, title: string, pid: string, group: Account['group'], kind: Account['kind']) =>
     ({ id, code, title, level: 4, parentId: pid, group, kind, isLeaf: true } as Account);
   const L: Account[] = [
@@ -165,9 +174,12 @@ export function seedAccounts(): Account[] {
     leaf('l5201', '520101', 'حقوق و دستمزد', 'm5201', 'expense', 'debtor'),
     leaf('l5202', '520201', 'بیمه تامین اجتماعی', 'm5202', 'expense', 'debtor'),
     leaf('l5203', '520301', 'هزینه‌های اداری', 'm5203', 'expense', 'debtor'),
+    leaf('l8101', '810101', 'اسناد تضمینی دریافتی', 'm8101', 'memo', 'debtor'),
+    leaf('l8102', '810201', 'اسناد تضمینی پرداختی', 'm8102', 'memo', 'creditor'),
+    leaf('l8103', '810301', 'طرف حساب انتظامی تضمین‌ها', 'm8103', 'memo', 'both'),
   ];
-  return [g1, g2, g3, g4, g5, k11, k12, k21, k31, k41, k51,
-    m1101, m1102, m1103, m1104, m1105, m1201, m2101, m2102, m2103, m2104, m2105, m2106, m3101, m3102, m4101, m5101, m5102, m5201, m5202, m5203, ...L];
+  return [g1, g2, g3, g4, g5, k11, k12, k21, k31, k41, k51, g8, k81,
+    m1101, m1102, m1103, m1104, m1105, m1201, m2101, m2102, m2103, m2104, m2105, m2106, m3101, m3102, m4101, m5101, m5102, m5201, m5202, m5203, m8101, m8102, m8103, ...L];
 }
 
 export function seedData(): Data {
@@ -243,7 +255,8 @@ export function seedData(): Data {
     smsLog: [], wooCfg: { url: '', key: '', secret: '', enabled: false, lastSync: '' },
     floatGroups, floats, verifiers, roles, users, company,
     warehouses, wareMoves: [], currencies, smsCfg: { provider: 'sim', apiKey: '', sender: '', origin: '' },
-    counters: { sanad: 2, sell: 1, buy: 1, treasury: 1, petty: 1, proforma: 1, invCount: 1, moadian: 1, sms: 1, ware: 1 } };
+    guarantees: [], checkbooks: [],
+    counters: { sanad: 2, sell: 1, buy: 1, treasury: 1, petty: 1, proforma: 1, invCount: 1, moadian: 1, sms: 1, ware: 1, guar: 1, checkbook: 1 } };
 }
 
 const defaultSettings: Settings = {
@@ -258,7 +271,8 @@ const emptyData: Data = { accounts: [], sanads: [], treasuries: [], items: [], p
   floatGroups: [], floats: [], verifiers: [], roles: [], users: [],
   company: { title: '', nationalId: '', economicCode: '', address: '', phone: '', moadianSellerId: '' },
   warehouses: [], wareMoves: [], currencies: [], smsCfg: { provider: 'sim', apiKey: '', sender: '', origin: '' },
-  counters: { sanad: 1, sell: 1, buy: 1, treasury: 1, petty: 1, proforma: 1, invCount: 1, moadian: 1, sms: 1, ware: 1 } };
+  guarantees: [], checkbooks: [],
+  counters: { sanad: 1, sell: 1, buy: 1, treasury: 1, petty: 1, proforma: 1, invCount: 1, moadian: 1, sms: 1, ware: 1, guar: 1, checkbook: 1 } };
 
 /** پرکردن فیلدهای جدید داده برای نسخه‌های ذخیره‌شده قبلی */
 function fillMissing(d: Partial<Data> | undefined): Data {
@@ -266,7 +280,7 @@ function fillMissing(d: Partial<Data> | undefined): Data {
   if (!d) return base;
   const out = {
     ...base, ...d,
-    counters: { ...base.counters, ware: 1, ...(d.counters || {}) },
+    counters: { ...base.counters, ware: 1, guar: 1, checkbook: 1, ...(d.counters || {}) },
     wooCfg: { ...base.wooCfg, ...(d.wooCfg || {}) },
     company: { ...base.company, ...(d.company || {}) },
     floatGroups: d.floatGroups || [],
@@ -278,6 +292,8 @@ function fillMissing(d: Partial<Data> | undefined): Data {
     wareMoves: d.wareMoves || [],
     currencies: d.currencies?.length ? d.currencies : base.currencies,
     smsCfg: { ...base.smsCfg, ...(d.smsCfg || {}) },
+    guarantees: d.guarantees || [],       // بند ۱۸ (موج ۵)
+    checkbooks: d.checkbooks || [],       // بند ۱۹ (موج ۵)
   } as Data;
   out.accounts = ensureDefaultAccounts(out.accounts);
   out.sanads = ensureAatf(out.sanads || []); // مهاجرت شماره عطف (موج ۲ — بند ۴)
@@ -287,6 +303,8 @@ function fillMissing(d: Partial<Data> | undefined): Data {
 /** افزودن حساب‌های پیش‌فرض فازهای بعدی به داده‌های نسخه‌های قبل
  *  (مثال: 5102 بهای تمام‌شده فروش‌رفته — فاز ۳) */
 function ensureDefaultAccounts(accounts: Account[]): Account[] {
+  /* اگر کدینگ کاملاً خالی است، مهاجرت حساب‌ها انجام نمی‌شود تا seed اولیه رخ دهد */
+  if (!accounts.length) return accounts;
   const out = [...accounts];
   const has = (code: string) => out.some(a => a.code === code || a.code.startsWith(code));
   if (!has('5102')) {
@@ -304,6 +322,25 @@ function ensureDefaultAccounts(accounts: Account[]): Account[] {
       out.push(
         { id: 'm3102', code: '3102', title: 'سود و زیان انباشته', level: 3, parentId: k31.id, group: 'equity', kind: 'creditor', isLeaf: false },
         { id: 'l3102', code: '310201', title: 'سود و زیان انباشته', level: 4, parentId: 'm3102', group: 'equity', kind: 'creditor', isLeaf: true },
+      );
+    }
+  }
+  /* گروه ۸ — حساب‌های انتظامی تضمینی (موج ۵ — بند ۱۸) برای داده‌های نسخه‌های قبل */
+  if (!has('8101')) {
+    let g8 = out.find(a => a.code === '8');
+    if (!g8) out.push({ id: 'g8', code: '8', title: 'حساب‌های انتظامی', level: 1, parentId: null, kind: 'both', group: 'memo', isLeaf: false });
+    g8 = out.find(a => a.code === '8');
+    let k81 = out.find(a => a.code === '81');
+    if (!k81 && g8) out.push({ id: 'k81', code: '81', title: 'حساب‌های انتظامی تضمینی', level: 2, parentId: g8.id, kind: 'both', group: 'memo', isLeaf: false });
+    k81 = out.find(a => a.code === '81');
+    if (k81) {
+      out.push(
+        { id: 'm8101', code: '8101', title: 'اسناد تضمینی دریافتی (دیگران نزد ما)', level: 3, parentId: k81.id, group: 'memo', kind: 'debtor', isLeaf: false },
+        { id: 'l8101', code: '810101', title: 'اسناد تضمینی دریافتی', level: 4, parentId: 'm8101', group: 'memo', kind: 'debtor', isLeaf: true },
+        { id: 'm8102', code: '8102', title: 'اسناد تضمینی پرداختی (ما نزد دیگران)', level: 3, parentId: k81.id, group: 'memo', kind: 'creditor', isLeaf: false },
+        { id: 'l8102', code: '810201', title: 'اسناد تضمینی پرداختی', level: 4, parentId: 'm8102', group: 'memo', kind: 'creditor', isLeaf: true },
+        { id: 'm8103', code: '8103', title: 'طرف حساب انتظامی تضمین‌ها', level: 3, parentId: k81.id, group: 'memo', kind: 'both', isLeaf: false },
+        { id: 'l8103', code: '810301', title: 'طرف حساب انتظامی تضمین‌ها', level: 4, parentId: 'm8103', group: 'memo', kind: 'both', isLeaf: true },
       );
     }
   }
@@ -380,9 +417,9 @@ export const useStore = create<Store>()(
     }),
     {
       name: 'tarazman-er-v1',
-      version: 4,
+      version: 5,
       migrate: (persisted: any) => {
-        // نسخه ۱: بدون ماژول‌های قدرتمند؛ نسخه ۲: بدون فیلدهای فاز ۳
+        // نسخه ۱: بدون ماژول‌های قدرتمند؛ نسخه ۲: بدون فیلدهای فاز ۳؛ نسخه ۵: موج ۵ (صیاد/تضمینی/دسته‌چک + انتظامی گروه ۸)
         if (persisted?.data) persisted.data = fillMissing(persisted.data);
         return persisted as any;
       },
@@ -422,11 +459,16 @@ export function accMap(accounts: Account[]): AccMap {
     salaryTaxPay: findAccByCode(accounts, DEFAULT_CODES.salaryTaxPay),
     insPayable: findAccByCode(accounts, DEFAULT_CODES.insPayable),
     cogs: findAccByCode(accounts, DEFAULT_CODES.cogs),
+    guarRecv: findAccByCode(accounts, DEFAULT_CODES.guarRecv),
+    guarIssued: findAccByCode(accounts, DEFAULT_CODES.guarIssued),
+    guarCounter: findAccByCode(accounts, DEFAULT_CODES.guarCounter),
   };
 }
 
 export function addSanadAuto(data: Data, drafts: RowDraft[], date: string, desc: string, ref: string, opts?: { locked?: boolean; createdBy?: string }): { sanads: Sanad[]; counters: Data['counters']; sanad: Sanad } {
   const no = newSanadNo(data.sanads);
+  /* بخش ۴ پلن (موج ۵): سند خودکار پیش‌نویس صادر می‌شود و در چرخه مرتب‌سازی/تائید قرار می‌گیرد؛
+     LOCK_SANADS همچنان می‌تواند آن را قفل کند */
   const s = sanadFromDraft(no, date, desc, drafts, true, ref, { ...opts, aatf: newAatf(data.sanads) });
   return { sanads: [...data.sanads, s], counters: { ...data.counters, sanad: no + 1 }, sanad: s };
 }

@@ -61,7 +61,8 @@ export type Account = {
   level: number; // 1 گروه، 2 کل، 3 معین، 4 تفصیلی، 5 تفصیلی دوگانه (حسابداری ۸ سطحی)
   parentId: string | null;
   kind: 'debtor' | 'creditor' | 'both';
-  group: 'asset' | 'liability' | 'equity' | 'income' | 'expense';
+  /** memo = حساب انتظامی (گروه ۸) — کنترلی/یادداشت، بدون اثر بر سود و زیان و صورت وضعیت (بند ۱۸) */
+  group: 'asset' | 'liability' | 'equity' | 'income' | 'expense' | 'memo';
   isLeaf: boolean;
 };
 
@@ -122,11 +123,211 @@ export type Invoice = {
 };
 
 export type CheckStatus = 'flow' | 'collected' | 'bounced' | 'spent' | 'canceled';
+
+/* ============================================================
+   موج ۵ — بندهای ۱۷/۱۸/۱۹ (صیاد، انتظامی تضمینی، دسته‌چک و چرخه چک)
+   مأخذ: docs/CORRECTIONS-PLAN-01.md §۱-۴ و §۱-۵
+   - شناسه صیادی ۱۶ رقم (چاپ بالای برگ چک)
+   - وضعیت‌های صیاد ۸گانه + تاریخچه هر تغییر
+   - چرخه مالی چک: هر تغییر وضعیت مالی → سند خودکار «پیش‌نویس» با ارجاع به مبدأ (بند ۱۹)
+   ============================================================ */
+
+/** وضعیت‌های سامانه صیاد (بند ۱۷ — §۱-۴) */
+export type SayadStatus = 'registered' | 'confirmed' | 'rejected' | 'returned' | 'transferred' | 'collected' | 'bounced' | 'canceled';
+
+export const SAYAD_STATUS_LABEL: Record<SayadStatus, string> = {
+  registered: 'ثبت‌شده',
+  confirmed: 'تأییدشده',
+  rejected: 'ردشده',
+  returned: 'عودت‌داده‌شده',
+  transferred: 'انتقال‌شده',
+  collected: 'وصول‌شده',
+  bounced: 'برگشتی',
+  canceled: 'ابطال‌شده',
+};
+
+export const SAYAD_STATUS_KIND: Record<SayadStatus, 'info' | 'ok' | 'bad' | 'warn' | 'dim'> = {
+  registered: 'info',
+  confirmed: 'ok',
+  rejected: 'bad',
+  returned: 'warn',
+  transferred: 'warn',
+  collected: 'ok',
+  bounced: 'bad',
+  canceled: 'dim',
+};
+
+/** روند مجاز صیاد: ثبت → تأیید/رد → (تأییدشده) انتقال/وصول/برگشت/ابطال/عودت —
+ *  برای عمل‌پذیری، هر گذار به‌صورت دستی ثبت و در تاریخچه محفوظ می‌شود؛
+ *  فقط گذارهای مالی سند صادر می‌کنند (sayadFinancialEffect) */
+export const SAYAD_TRANSITIONS: Record<SayadStatus, SayadStatus[]> = {
+  registered: ['confirmed', 'rejected', 'canceled'],
+  confirmed: ['transferred', 'collected', 'bounced', 'returned', 'canceled'],
+  rejected: [],
+  returned: [],
+  transferred: [],
+  collected: [],
+  bounced: ['collected'], // برگشتی پس از رفع مغایرت می‌تواند وصول شود
+  canceled: [],
+};
+
+/** رویداد تاریخچه صیاد — هر تغییر وضعیت یک رکورد (بند ۱۷) */
+export type SayadEvent = {
+  id: string;
+  date: string;      // تاریخ شمسی رخداد
+  status: SayadStatus;
+  note: string;
+  byUser?: string;   // ثبت‌کننده
+};
+
+/** اثر مالی وضعیت صیاد روی چرخه مالی چک (بند ۱۹):
+ *  مقدار = وضعیت مالی جدید چک + نوع سند؛ null = بدون اثر مالی */
+export function sayadFinancialEffect(kind: 'incoming' | 'outgoing', st: SayadStatus): { fin: CheckStatus; action: 'collect' | 'bounce' | 'transfer' | 'cancel' } | null {
+  if (kind === 'incoming') {
+    if (st === 'collected') return { fin: 'collected', action: 'collect' };
+    if (st === 'bounced') return { fin: 'bounced', action: 'bounce' };
+    if (st === 'transferred') return { fin: 'spent', action: 'transfer' }; // خرج چک دریافتی به غیر
+    if (st === 'rejected' || st === 'returned' || st === 'canceled') return { fin: 'canceled', action: 'cancel' };
+    return null; // ثبت‌شده/تأییدشده — بدون اثر مالی
+  }
+  // چک پرداختی (ما صادرکننده‌ایم)
+  if (st === 'collected') return { fin: 'spent', action: 'collect' };   // پرداخت چک از بانک
+  if (st === 'bounced') return { fin: 'bounced', action: 'bounce' };
+  if (st === 'rejected' || st === 'returned' || st === 'canceled') return { fin: 'canceled', action: 'cancel' };
+  return null;
+}
+
+/** اعتبارسنجی شناسه صیادی: دقیقاً ۱۶ رقم عددی */
+export function validSayadId(s: string): boolean {
+  return /^\d{16}$/.test((s || '').replace(/[\u06F0-\u06F9]/g, d => String('0123456789'.indexOf(d))));
+}
+
 export type CheckDoc = {
   id: string; no: number; checkNo: string; date: string; dueDate: string;
   kind: 'incoming' | 'outgoing'; bank: string; amount: number;
   partnerId: string; desc: string; status: CheckStatus; sanadId?: string;
+  /* بند ۱۷ — صیاد */
+  sayadId?: string;          // شناسه صیادی ۱۶ رقمی
+  sayadStatus?: SayadStatus; // وضعیت صیاد فعلی
+  sayadHistory?: SayadEvent[]; // تاریخچه کامل تغییر وضعیت‌ها
 };
+
+/* ---------------- بند ۱۸ — اسناد تضمینی در حساب‌های انتظامی ----------------
+   مأخذ §۱-۵: اسناد تضمینی (چک/سفته/ضمانت‌نامه) در حساب‌های انتظامی ثبت می‌شوند —
+   حساب کنترلی/یادداشت بدون اثر بر سود و زیان؛ گروه ۸:
+   8101 اسناد تضمینی دریافتی (دیگران نزد ما — بدهکار) / 8102 اسناد تضمینی پرداختی
+   (ما نزد دیگران — بستانکار) / 8103 طرف حساب انتظامی تضمین‌ها؛
+   آزادسازی/برگشت تضمین = سند معکوس */
+
+export type GuaranteeDoc = {
+  id: string; no: number; date: string;
+  type: 'received' | 'issued';              // دریافتی از دیگران / پرداختی به دیگران
+  kind: 'cheque' | 'promissory' | 'letter'; // چک / سفته / ضمانت‌نامه
+  refNo: string;          // شماره سند تضمینی
+  bank: string;           // بانک/صادرکننده ضمانت‌نامه
+  partnerId: string;      // طرف حساب (طرف تضمین)
+  amount: number;
+  dueDate?: string;       // سررسید (در صورت داشتن)
+  desc: string;
+  status: 'held' | 'released'; // نزد ما / آزادشده
+  sanadId?: string;         // سند ثبت انتظامی
+  releaseSanadId?: string;  // سند معکوس آزادسازی
+  releaseDate?: string;
+  releaseNote?: string;
+};
+
+export const GUAR_KIND_LABEL: Record<GuaranteeDoc['kind'], string> = {
+  cheque: 'چک تضمینی',
+  promissory: 'سفته',
+  letter: 'ضمانت‌نامه بانکی',
+};
+
+/** سند ثبت تضمین در حساب‌های انتظامی (بند ۱۸) — دریافتی: بدهکار 8101 / بستانکار 8103؛
+ *  پرداختی: بدهکار 8103 / بستانکار 8102 (مانده بستانکار = تعهد ما) */
+export function sanadRowsGuarantee(g: GuaranteeDoc, acc: AccMap): RowDraft[] {
+  const kindTitle = GUAR_KIND_LABEL[g.kind];
+  if (g.type === 'received') {
+    return [
+      { accountId: acc.guarRecv, desc: `${kindTitle} دریافتی شماره ${g.refNo}`, bed: g.amount },
+      { accountId: acc.guarCounter, desc: `طرف حساب انتظامی — ${kindTitle} ${g.refNo}`, bes: g.amount },
+    ];
+  }
+  return [
+    { accountId: acc.guarCounter, desc: `طرف حساب انتظامی — ${kindTitle} پرداختی ${g.refNo}`, bed: g.amount },
+    { accountId: acc.guarIssued, desc: `${kindTitle} پرداختی شماره ${g.refNo}`, bes: g.amount },
+  ];
+}
+
+/** سند معکوس آزادسازی/برگشت تضمین (بند ۱۸ — §۱-۵) */
+export function sanadRowsGuaranteeRelease(g: GuaranteeDoc, acc: AccMap): RowDraft[] {
+  return sanadRowsGuarantee(g, acc).map(r => ({
+    accountId: r.accountId,
+    desc: `آزادسازی — ${r.desc}`,
+    bed: r.bes,
+    bes: r.bed,
+  }));
+}
+
+/* ---------------- بند ۱۹ — دسته‌چک و وضعیت برگ‌ها ---------------- */
+
+export type CheckbookLeafStatus = 'unused' | 'used' | 'void';
+export type CheckbookLeaf = { no: string; status: CheckbookLeafStatus };
+
+export type CheckbookDoc = {
+  id: string; no: number; date: string;
+  bankAccId: string; // حساب بانک (تفصیلی 1102*)
+  bankName: string;
+  series: string;    // سری دسته‌چک
+  fromNo: string;    // از شماره
+  toNo: string;      // تا شماره
+  leaves: CheckbookLeaf[]; // وضعیت هر برگ
+  desc: string;
+};
+
+/** تعداد برگ از بازه از-تا (عددی) */
+export function checkbookLeafCount(fromNo: string, toNo: string): number {
+  const f = parseInt(fromNo, 10), t = parseInt(toNo, 10);
+  if (!Number.isFinite(f) || !Number.isFinite(t) || t < f) return 0;
+  return t - f + 1;
+}
+
+/** ساخت برگ‌های دسته‌چک از بازه — با حفظ ارقام پیش‌صفر */
+export function makeCheckbookLeaves(fromNo: string, toNo: string): CheckbookLeaf[] {
+  const f = parseInt(fromNo, 10), t = parseInt(toNo, 10);
+  if (!Number.isFinite(f) || !Number.isFinite(t) || t < f || t - f > 4999) return [];
+  const pad = fromNo.length;
+  const out: CheckbookLeaf[] = [];
+  for (let n = f; n <= t; n++) out.push({ no: String(n).padStart(pad, '0'), status: 'unused' });
+  return out;
+}
+
+/** علامت‌گذاری برگ «استفاده‌شده» هنگام ثبت چک با شماره داخل بازه (بستن خودکار) */
+export function markLeafUsed(checkbooks: CheckbookDoc[], checkNo: string): CheckbookDoc[] {
+  const n = parseInt(checkNo, 10);
+  if (!Number.isFinite(n)) return checkbooks;
+  let hit = false;
+  const out = checkbooks.map(cb => {
+    const f = parseInt(cb.fromNo, 10), t = parseInt(cb.toNo, 10);
+    if (!Number.isFinite(f) || !Number.isFinite(t) || n < f || n > t) return cb;
+    const leaves = cb.leaves.map(l => (l.no === checkNo && l.status === 'unused' ? (hit = true, { ...l, status: 'used' as CheckbookLeafStatus }) : l));
+    return hit ? { ...cb, leaves } : cb;
+  });
+  return hit ? out : checkbooks;
+}
+
+/** خلاصه وضعیت برگ‌های یک دسته‌چک */
+export function leafSummary(cb: CheckbookDoc): { unused: number; used: number; void: number } {
+  const s = { unused: 0, used: 0, void: 0 };
+  for (const l of cb.leaves) s[l.status]++;
+  return s;
+}
+
+/** حساب‌های بانک (تفصیلی زیرمجموعه 1102) برای انتخاب در دسته‌چک (بند ۱۹) */
+export function bankAccountsOf(accounts: Account[]): Account[] {
+  const bankMoein = accounts.find(a => a.code === '1102');
+  if (!bankMoein) return accounts.filter(a => a.isLeaf && a.code.startsWith('1102'));
+  return accounts.filter(a => a.isLeaf && a.parentId === bankMoein.id);
+}
 
 export type PettyDoc = {
   id: string; no: number; date: string;
@@ -234,11 +435,13 @@ export function sortSanads(sanads: Sanad[], range: { untilDate?: string; untilNo
 
 export type RowDraft = { accountId: string; desc: string; bed?: number; bes?: number; float1Id?: string; float2Id?: string };
 
-export function sanadFromDraft(no: number, date: string, desc: string, drafts: RowDraft[], auto: boolean, ref?: string, opts?: { locked?: boolean; createdBy?: string; aatf?: number }): Sanad {
+export function sanadFromDraft(no: number, date: string, desc: string, drafts: RowDraft[], auto: boolean, ref?: string, opts?: { locked?: boolean; createdBy?: string; aatf?: number; status?: SanadStatus }): Sanad {
   return {
     id: uid(), no, date, desc,
     rows: drafts.filter(d => d.bed || d.bes).map(d => ({ id: uid(), accountId: d.accountId, desc: d.desc, bed: d.bed || 0, bes: d.bes || 0, float1Id: d.float1Id, float2Id: d.float2Id })),
-    status: opts?.locked ? 'locked' : 'final', auto, ref, aatf: opts?.aatf ?? 0, createdBy: opts?.createdBy,
+    /* بخش ۴ پلن: همه اسناد خودکار از این نسخه «پیش‌نویس» صادر می‌شوند و در چرخه
+       مرتب‌سازی/تائید قرار می‌گیرند؛ LOCK_SANADS همچنان می‌تواند قفل کند (بندهای ۱۹/۲۰) */
+    status: opts?.locked ? 'locked' : (opts?.status ?? 'draft'), auto, ref, aatf: opts?.aatf ?? 0, createdBy: opts?.createdBy,
   };
 }
 
@@ -277,8 +480,9 @@ export function sanadRowsTreasury(t: TreasuryDoc): RowDraft[] {
   ];
 }
 
-/** سند چک دریافتی در جریان وصول */
-export function sanadRowsCheck(c: CheckDoc, kind: 'issue' | 'collect' | 'bounce', acc: AccMap): RowDraft[] {
+/** سند چک در چرخه مالی (بند ۱۹): issue ثبت، collect وصول/پرداخت، bounce برگشت،
+ *  transfer خرج چک دریافتی به غیر، cancel ابطال/رد/عودت (معکوس ثبت — طلب/بدهی به حالت اول) */
+export function sanadRowsCheck(c: CheckDoc, kind: 'issue' | 'collect' | 'bounce' | 'transfer' | 'cancel', acc: AccMap): RowDraft[] {
   if (c.kind === 'incoming') {
     if (kind === 'issue') return [
       { accountId: acc.checksIn, desc: `چک دریافتی شماره ${c.checkNo}`, bed: c.amount },
@@ -288,9 +492,13 @@ export function sanadRowsCheck(c: CheckDoc, kind: 'issue' | 'collect' | 'bounce'
       { accountId: acc.bank, desc: `وصول چک شماره ${c.checkNo}`, bed: c.amount },
       { accountId: acc.checksIn, desc: `چک دریافتی وصول شد`, bes: c.amount },
     ];
-    return [ // bounce
-      { accountId: acc.ar, desc: `برگشت چک شماره ${c.checkNo}`, bed: c.amount },
-      { accountId: acc.checksIn, desc: `چک دریافتی برگشت خورد`, bes: c.amount },
+    if (kind === 'transfer') return [ // خرج چک دریافتی به غیر (انتقال به تأمین‌کننده)
+      { accountId: acc.ap, desc: `خرج چک دریافتی شماره ${c.checkNo} به غیر`, bed: c.amount },
+      { accountId: acc.checksIn, desc: `چک دریافتی خرج شد`, bes: c.amount },
+    ];
+    return [ // bounce و cancel: طلب به حالت اول برمی‌گردد
+      { accountId: acc.ar, desc: `${kind === 'cancel' ? 'ابطال/عودت' : 'برگشت'} چک شماره ${c.checkNo}`, bed: c.amount },
+      { accountId: acc.checksIn, desc: `چک دریافتی از جریان خارج شد`, bes: c.amount },
     ];
   }
   // outgoing
@@ -302,9 +510,10 @@ export function sanadRowsCheck(c: CheckDoc, kind: 'issue' | 'collect' | 'bounce'
     { accountId: acc.checksOut, desc: `پرداخت چک شماره ${c.checkNo}`, bed: c.amount },
     { accountId: acc.bank, desc: `چک پرداختی از بانک خارج شد`, bes: c.amount },
   ];
-  return [
-    { accountId: acc.checksOut, desc: `برگشت چک پرداختی شماره ${c.checkNo}`, bed: c.amount },
-    { accountId: acc.ap, desc: `برگشت چک پرداختی`, bes: c.amount },
+  if (kind === 'transfer') return []; // انتقال برای چک پرداختی موضوع ندارد
+  return [ // bounce و cancel: چک به جریان برمی‌گردد و بدهی احیا می‌شود
+    { accountId: acc.checksOut, desc: `${kind === 'cancel' ? 'ابطال' : 'برگشت'} چک پرداختی شماره ${c.checkNo}`, bed: c.amount },
+    { accountId: acc.ap, desc: `${kind === 'cancel' ? 'ابطال' : 'برگشت'} چک پرداختی`, bes: c.amount },
   ];
 }
 
@@ -384,6 +593,7 @@ export type AccMap = {
   checksIn: string; checksOut: string;
   inventory: string; salaryExp: string; insEmpExp: string; adminExp: string;
   salaryTaxPay: string; insPayable: string; cogs: string;
+  guarRecv: string; guarIssued: string; guarCounter: string; // انتظامی تضمینی (بند ۱۸)
 };
 
 /** پیدا کردن حساب پیش‌فرض بر اساس کد معین (ساختار کدینگ استاندارد)
@@ -402,6 +612,7 @@ export const DEFAULT_CODES = {
   sales: '4101', purchases: '5101',
   inventory: '1201', salaryExp: '5201', insEmpExp: '5202', adminExp: '5203',
   salaryTaxPay: '2105', insPayable: '2106', cogs: '5102',
+  guarRecv: '8101', guarIssued: '8102', guarCounter: '8103', // انتظامی تضمینی (بند ۱۸)
 } as const;
 
 /* ============================================================

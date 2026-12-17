@@ -8,7 +8,7 @@ import { MetalButton, Panel, Field, TextInput, Select, Modal, Badge } from '@/co
 import Icon from '@/components/Icon';
 
 const GROUP_LABEL: Record<string, string> = {
-  asset: 'دارایی', liability: 'بدهی', equity: 'سرمایه', income: 'درآمد', expense: 'هزینه',
+  asset: 'دارایی', liability: 'بدهی', equity: 'سرمایه', income: 'درآمد', expense: 'هزینه', memo: 'انتظامی',
 };
 const LEVEL_LABEL = ['', 'گروه', 'کل', 'معین', 'تفصیلی', 'تفصیلی دوگانه'];
 
