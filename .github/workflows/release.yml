@@ -54,10 +54,11 @@ jobs:
           $lines = @("# Tarazman_ERP CHECKSUMS (SHA-256) — $env:GITHUB_REF_NAME", "# Verified in PowerShell: Get-FileHash <file> -Algorithm SHA256", "")
           foreach ($f in $files) {
             $h = (Get-FileHash $f.FullName -Algorithm SHA256).Hash.ToLower()
-            $lines += "$h  $($f.Name)  ($($f.Length) bytes)"
+            $lines += "$h  $($f.Name)"
             Write-Host "$h  $($f.Name)"
           }
-          $lines | Out-File -Encoding utf8BOM release/CHECKSUMS.txt
+          # فرمت استاندارد sha256sum (بدون BOM) تا هم PowerShell و هم sha256sum -c بخوانند
+          [System.IO.File]::WriteAllLines("release/CHECKSUMS.txt", $lines)
 
       - name: Upload installer artifact
         uses: actions/upload-artifact@v4
