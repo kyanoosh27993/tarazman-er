@@ -1,0 +1,70 @@
+name: build-win-release
+
+# موج ۹ — ساخت بسته‌های ویندوز (EXE نصبی NSIS + پرتابل) روی runner واقعی ویندوز
+# اجرا: دستی (workflow_dispatch) یا هنگام پوش تگ نسخه (v*)
+# خروجی: آرتیفکت‌های Setup / Portable برای آپلود در GitHub Releases (با CHECKSUMS)
+
+on:
+  workflow_dispatch:
+    inputs:
+      electron_builder_args:
+        description: 'پارامترهای اضافی electron-builder (مثلا --publish never)'
+        required: false
+        default: '--publish never'
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        shell: pwsh
+        run: |
+          if (Test-Path package-lock.json) { npm ci } else { npm install }
+
+      - name: Build web assets (next build)
+        shell: pwsh
+        run: npm run build
+
+      - name: Package Windows installers (NSIS + Portable)
+        shell: pwsh
+        run: npx electron-builder --win nsis portable ${{ github.event.inputs.electron_builder_args || '--publish never' }}
+        env:
+          # بدون گواهی امضا (DEC-30 — گواهی نزد صاحب برنامه)
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+
+      - name: Generate SHA-256 checksums (DEC-30)
+        shell: pwsh
+        run: |
+          $files = Get-ChildItem release -File | Where-Object { $_.Extension -in '.exe','.zip' }
+          $lines = @("# Tarazman_ERP CHECKSUMS (SHA-256) — $env:GITHUB_REF_NAME", "# Verified in PowerShell: Get-FileHash <file> -Algorithm SHA256", "")
+          foreach ($f in $files) {
+            $h = (Get-FileHash $f.FullName -Algorithm SHA256).Hash.ToLower()
+            $lines += "$h  $($f.Name)  ($($f.Length) bytes)"
+            Write-Host "$h  $($f.Name)"
+          }
+          $lines | Out-File -Encoding utf8BOM release/CHECKSUMS.txt
+
+      - name: Upload installer artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Tarazman-ER-windows-installers
+          path: |
+            release/*.exe
+            release/CHECKSUMS.txt
+          if-no-files-found: error
+          retention-days: 14
