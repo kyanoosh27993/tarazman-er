@@ -87,15 +87,15 @@ export default function Dashboard() {
         <StatCard2 icon="bank" label="مانده بانک" value={bankBal} hint="ریال" onClick={() => reviewAcc('110201')} />
         <StatCard2 icon="receive" label="حساب‌های دریافتنی" value={arBal} hint="مانده بدهکار" onClick={() => reviewAcc('110401')} />
         <StatCard2 icon="pay" label="حساب‌های پرداختنی" value={apBal} hint="مانده بستانکار" onClick={() => reviewAcc('210101')} />
-        <StatCard2 icon="cart" label="فروش این ماه" value={monthSell} hint={MONTHS[jm - 1] + ' ' + jy} onClick={() => openModule('reports', 'گردش حساب', { tab: 'ledger' })} />
-        <StatCard2 icon="box" label="خرید این ماه" value={monthBuy} hint={MONTHS[jm - 1] + ' ' + jy} onClick={() => openModule('reports', 'گردش حساب', { tab: 'ledger' })} />
+        <StatCard2 icon="cart" label="فروش این ماه" value={monthSell} hint={MONTHS[jm - 1] + ' ' + jy} onClick={() => openModule('ledger', 'گردش حساب')} />
+        <StatCard2 icon="box" label="خرید این ماه" value={monthBuy} hint={MONTHS[jm - 1] + ' ' + jy} onClick={() => openModule('ledger', 'گردش حساب')} />
       </div>
 
       <div className="grid-2">
         <Panel icon="chart" title="فروش و خرید ۶ ماه اخیر (مبلغ خالص)">
           <div className="bars">
             {series.map(s => (
-              <div key={s.label} className="bar-col" style={{ cursor: 'pointer' }} onClick={() => openModule('reports', 'گردش حساب', { tab: 'ledger' })}>
+              <div key={s.label} className="bar-col" style={{ cursor: 'pointer' }} onClick={() => openModule('ledger', 'گردش حساب')}>
                 <span className="bar-val">{faNum(s.sell / 1_000_000)}</span>
                 <div className="bar" style={{ height: `${Math.max(3, (s.sell / maxV) * 100)}%` }} title={`فروش: ${faNum(s.sell)} — کلیک: گردش حساب`} />
                 <div className="bar alt" style={{ height: `${Math.max(3, (s.buy / maxV) * 80)}%` }} title={`خرید: ${faNum(s.buy)} — کلیک: گردش حساب`} />
@@ -173,7 +173,7 @@ export default function Dashboard() {
                       <td className="num"><b style={{ color: sub >= 0 ? 'var(--ok)' : 'var(--bad)' }}>{faNum(sub)}</b></td>
                     </tr>
                     {cf.rows.filter(r => r.cat === c).map((r, i) => (
-                      <tr key={c + i} style={{ cursor: 'pointer' }} onClick={() => openModule('reports', 'گردش حساب', { tab: 'ledger' })} title="باز کردن گردش حساب">
+                      <tr key={c + i} style={{ cursor: 'pointer' }} onClick={() => openModule('ledger', 'گردش حساب')} title="باز کردن گردش حساب">
                         <td className="muted">— {r.label}</td>
                         <td className="num" style={{ color: r.amount >= 0 ? 'var(--ok)' : 'var(--bad)' }}>{faNum(r.amount)}</td>
                       </tr>

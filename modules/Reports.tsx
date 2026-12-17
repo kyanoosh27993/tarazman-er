@@ -8,21 +8,21 @@
 
 import React, { useMemo, useState } from 'react';
 import { useStore } from '@/lib/store';
-import { trialBalance, cmpSanadBook, Sanad, SanadRow, FloatAccount } from '@/lib/rules';
+import { trialBalance, cmpSanadBook, Sanad, SanadRow } from '@/lib/rules';
 import { downloadCsv } from '@/lib/export';
 import { saveTablePdf } from '@/lib/pdf';
 import { faNum } from '@/lib/format';
 import { cmpDate, todayJ } from '@/lib/jalali';
-import { MetalButton, Panel, Select, Badge, Modal } from '@/components/ui';
+import { MetalButton, Panel, Select } from '@/components/ui';
 import DataList, { DataCol } from '@/components/DataList';
 import Icon from '@/components/Icon';
 
+/* بند ۱۱ اصلاحات جدید: گردش حساب و تراز تفصیلی دوگانه به صفحات مستقل Ledger.tsx و FloatReport.tsx منتقل شدند
+   و دیگر تب این پنجره نیستند — هر گزارش صفحه متمایز خودش را دارد */
 const TABS = [
   { id: 'trial', label: 'تراز آزمایشی', icon: 'scale' },
   { id: 'journal', label: 'دفتر روزنامه', icon: 'journal' },
   { id: 'monthly', label: 'روزنامه تجمیعی ماهانه', icon: 'calendar' },
-  { id: 'ledger', label: 'گردش حساب', icon: 'tree' },
-  { id: 'float', label: 'تراز تفصیلی دوگانه', icon: 'layers' },
 ];
 
 type Range = { fromDate: string; toDate: string; fromNo: string; toNo: string; onlyFinal: boolean };
@@ -61,15 +61,10 @@ export default function Reports({ params }: { params?: any }) {
   const [tab, setTab] = useState(params?.tab || 'trial');
   const [level, setLevel] = useState<'3' | '4' | '5'>('4');
   const [rng, setRng] = useState<Range>({ fromDate: '', toDate: '', fromNo: '', toNo: '', onlyFinal: false });
-  const [ledgerAcc, setLedgerAcc] = useState(params?.accId || '');
-  /* جزئیات بعد شناور (drill-down تفصیلی دوگانه) */
-  const [floatDetail, setFloatDetail] = useState<{ dim: 1 | 2; fid: string } | null>(null);
   /* بند ۱۲ — ماه انتخابی روزنامه تجمیعی ('all' = خلاصه همه ماه‌ها) */
   const [monthlyMonth, setMonthlyMonth] = useState<string>('latest');
 
   const accById = useMemo(() => new Map(data.accounts.map(a => [a.id, a])), [data.accounts]);
-  const floatById = useMemo(() => new Map(data.floats.map((f: FloatAccount) => [f.id, f])), [data.floats]);
-  const fgroupById = useMemo(() => new Map(data.floatGroups.map(g => [g.id, g])), [data.floatGroups]);
 
   const rangedSanads = useMemo(() => data.sanads.filter(s => passRange(s, rng)), [data.sanads, rng]);
   const sortedSanads = useMemo(() => [...rangedSanads].sort(cmpSanadBook), [rangedSanads]); // کلید کتاب: (تاریخ ثبت، عطف) — بند ۶
@@ -126,63 +121,6 @@ export default function Reports({ params }: { params?: any }) {
   const tb = useMemo(() => trialBalance(rangedSanads, data.accounts, parseInt(level) as any, false), [rangedSanads, data.accounts, level]);
   const tbTotals = tb.reduce((s, r) => ({ bed: s.bed + r.bed, bes: s.bes + r.bes, balBed: s.balBed + r.balBed, balBes: s.balBes + r.balBes }), { bed: 0, bes: 0, balBed: 0, balBes: 0 });
 
-  /* گردش حساب — ردیف‌های کتاب یک حساب */
-  const ledgerRows = useMemo(() => {
-    if (!ledgerAcc) return [];
-    const rows: { key: string; sanadId: string; no: number; date: string; desc: string; bed: number; bes: number; bal: number }[] = [];
-    let bal = 0;
-    for (const s of sortedSanads) {
-      for (const r of s.rows) {
-        if (r.accountId !== ledgerAcc) continue;
-        bal += r.bed - r.bes;
-        rows.push({ key: r.id, sanadId: s.id, no: s.no, date: s.date, desc: r.desc || s.desc, bed: r.bed, bes: r.bes, bal });
-      }
-    }
-    return rows;
-  }, [ledgerAcc, sortedSanads]);
-
-  /* تراز تفصیلی دوگانه — گردش هر بعد شناور + اطلاعات کامل برای سرچ (بند ۱۵) */
-  const floatRows = useMemo(() => {
-    const agg = new Map<string, { dim: 1 | 2; fid: string; bed: number; bes: number; n: number }>();
-    for (const s of rangedSanads) {
-      for (const r of s.rows) {
-        if (r.float1Id) {
-          const k = '1:' + r.float1Id;
-          const cur = agg.get(k) || { dim: 1 as const, fid: r.float1Id, bed: 0, bes: 0, n: 0 };
-          cur.bed += r.bed; cur.bes += r.bes; cur.n++;
-          agg.set(k, cur);
-        }
-        if (r.float2Id) {
-          const k = '2:' + r.float2Id;
-          const cur = agg.get(k) || { dim: 2 as const, fid: r.float2Id, bed: 0, bes: 0, n: 0 };
-          cur.bed += r.bed; cur.bes += r.bes; cur.n++;
-          agg.set(k, cur);
-        }
-      }
-    }
-    return [...agg.values()].map(v => {
-      const f = floatById.get(v.fid);
-      const bal = v.bed - v.bes;
-      return { key: v.dim + ':' + v.fid, dim: v.dim, fid: v.fid, fcode: f?.code || '؟', ftitle: f?.title || '؟', fgroup: f ? (fgroupById.get(f.groupId)?.title || '—') : '—', n: v.n, bed: v.bed, bes: v.bes, balBed: bal > 0 ? bal : 0, balBes: bal < 0 ? -bal : 0 };
-    }).sort((a, b) => (a.dim - b.dim) || a.fcode.localeCompare(b.fcode, 'fa'));
-  }, [rangedSanads, floatById, fgroupById]);
-
-  /* ردیف‌های جزئیات یک بعد شناور — با شرح و حساب برای سرچ کامل (بند ۱۵) */
-  const floatDetailRows = useMemo(() => {
-    if (!floatDetail) return [];
-    const out: { key: string; sanadId: string; no: number; aatf: number; date: string; accCode: string; accTitle: string; desc: string; bed: number; bes: number; otherDim: string; status: string }[] = [];
-    for (const s of sortedSanads) {
-      for (const r of s.rows) {
-        const fid = floatDetail.dim === 1 ? r.float1Id : r.float2Id;
-        if (fid !== floatDetail.fid) continue;
-        const a = accById.get(r.accountId);
-        const otherId = floatDetail.dim === 1 ? r.float2Id : r.float1Id;
-        out.push({ key: r.id, sanadId: s.id, no: s.no, aatf: s.aatf, date: s.date, accCode: a?.code || '؟', accTitle: a?.title || '؟', desc: r.desc || s.desc, bed: r.bed, bes: r.bes, otherDim: otherId ? (floatById.get(otherId)?.title || '؟') : '—', status: s.status });
-      }
-    }
-    return out;
-  }, [floatDetail, sortedSanads, accById, floatById]);
-
   /* ستون‌های DataList هر گزارش */
   const tbCols: DataCol<(typeof tb)[number]>[] = [
     { key: 'code', label: 'کد', kind: 'text', width: 110 },
@@ -224,53 +162,17 @@ export default function Reports({ params }: { params?: any }) {
     { key: 'bes', label: 'گردش بستانکار', kind: 'money', total: true },
   ];
 
-  const ledgerCols: DataCol<(typeof ledgerRows)[number]>[] = [
-    { key: 'date', label: 'تاریخ', kind: 'text', width: 92 },
-    { key: 'no', label: 'سند', kind: 'num', width: 58 },
-    { key: 'desc', label: 'شرح' },
-    { key: 'bed', label: 'بدهکار', kind: 'money', total: true },
-    { key: 'bes', label: 'بستانکار', kind: 'money', total: true },
-    { key: 'bal', label: 'مانده', kind: 'money' },
-  ];
-
-  const floatCols: DataCol<(typeof floatRows)[number]>[] = [
-    { key: 'fcode', label: 'کد', kind: 'text', width: 70 },
-    { key: 'ftitle', label: 'عنوان تفصیلی دوگانه' },
-    { key: 'fgroup', label: 'گروه', width: 150 },
-    { key: 'n', label: 'تعداد ردیف سند', kind: 'num', width: 110 },
-    { key: 'bed', label: 'گردش بدهکار', kind: 'money', total: true },
-    { key: 'bes', label: 'گردش بستانکار', kind: 'money', total: true },
-    { key: 'balBed', label: 'مانده بدهکار', kind: 'money', total: true },
-    { key: 'balBes', label: 'مانده بستانکار', kind: 'money', total: true },
-  ];
-
-  const floatDetailCols: DataCol<(typeof floatDetailRows)[number]>[] = [
-    { key: 'date', label: 'تاریخ', kind: 'text', width: 92 },
-    { key: 'no', label: 'سند', kind: 'num', width: 58 },
-    { key: 'aatf', label: 'عطف', kind: 'num', width: 58 },
-    { key: 'accCode', label: 'کد حساب', kind: 'text', width: 92 },
-    { key: 'accTitle', label: 'حساب', width: 150 },
-    { key: 'desc', label: 'شرح' },
-    { key: 'bed', label: 'بدهکار', kind: 'money', total: true },
-    { key: 'bes', label: 'بستانکار', kind: 'money', total: true },
-    { key: 'otherDim', label: 'بعد شناور دیگر', width: 130 },
-  ];
-
   /* ---------- خروجی Excel/PDF هر تب ---------- */
   const todayFa = `${todayJ().jy}/${String(todayJ().jm).padStart(2, '0')}/${String(todayJ().jd).padStart(2, '0')}`;
 
   const trialRowsX = () => tb.map(r => [r.code, r.title, r.bed, r.bes, r.balBed, r.balBes]);
   const journalRowsX = () => journalRows.map(r => [r.date, r.no, r.acc, r.desc, r.bed || '', r.bes || '']);
   const monthlyRowsX = () => monthlyRows.map(r => [r.month, r.acc, r.n, r.bed, r.bes]);
-  const ledgerRowsX = () => ledgerRows.map(r => [r.date, r.no, r.desc, r.bed, r.bes, r.bal]);
-  const floatRowsX = () => floatRows.map(r => [r.fcode, r.ftitle, r.fgroup, r.bed, r.bes, r.bed - r.bes]);
 
   const expExcel = () => {
     if (tab === 'trial') downloadCsv(`تراز-آزمایشی-${todayFa}`, ['کد', 'عنوان حساب', 'گردش بدهکار', 'گردش بستانکار', 'مانده بدهکار', 'مانده بستانکار'], trialRowsX());
     else if (tab === 'journal') downloadCsv(`دفتر-روزنامه-${todayFa}`, ['تاریخ', 'سند', 'حساب', 'شرح', 'بدهکار', 'بستانکار'], journalRowsX());
-    else if (tab === 'monthly') downloadCsv(`روزنامه-تجمیعی-${monthlyLabel()}-${todayFa}`, ['ماه', 'حساب', 'تعداد اسناد مبدأ', 'بدهکار', 'بستانکار'], monthlyRowsX());
-    else if (tab === 'ledger') downloadCsv(`گردش-حساب-${todayFa}`, ['تاریخ', 'سند', 'شرح', 'بدهکار', 'بستانکار', 'مانده'], ledgerRowsX());
-    else downloadCsv(`تراز-تفصیلی-دوگانه-${todayFa}`, ['کد', 'عنوان', 'گروه', 'گردش بدهکار', 'گردش بستانکار', 'مانده'], floatRowsX());
+    else downloadCsv(`روزنامه-تجمیعی-${monthlyLabel()}-${todayFa}`, ['ماه', 'حساب', 'تعداد اسناد مبدأ', 'بدهکار', 'بستانکار'], monthlyRowsX());
     showToast('فایل Excel (CSV) دانلود شد');
   };
 
@@ -280,9 +182,7 @@ export default function Reports({ params }: { params?: any }) {
       let res: 'saved' | 'printed' | 'canceled';
       if (tab === 'trial') res = await saveTablePdf({ title: 'تراز آزمایشی', subtitle: `تاریخ گزارش: ${todayFa} — واحد: ریال — سطح: ${level === '3' ? 'کل' : level === '4' ? 'معین' : 'تفصیلی'}`, headers: ['کد', 'عنوان حساب', 'گردش بدهکار', 'گردش بستانکار', 'مانده بدهکار', 'مانده بستانکار'], rows: trialRowsX(), foot: [{ label: 'جمع کل', value: faNum(tbTotals.bed) }], filename: 'تراز-آزمایشی' });
       else if (tab === 'journal') res = await saveTablePdf({ title: 'دفتر روزنامه', subtitle: `تاریخ گزارش: ${todayFa} — واحد: ریال — مرتب بر اساس (تاریخ ثبت، عطف)`, headers: ['تاریخ', 'سند', 'حساب', 'شرح', 'بدهکار', 'بستانکار'], rows: journalRowsX(), filename: 'دفتر-روزنامه' });
-      else if (tab === 'monthly') res = await saveTablePdf({ title: 'دفتر روزنامه تجمیعی ماهانه', subtitle: `ماه: ${monthlyLabel()} — تاریخ گزارش: ${todayFa} — واحد: ریال — مبنای تحریر دفاتر قانونی (بند ۱۲)`, headers: ['ماه', 'حساب', 'تعداد اسناد مبدأ', 'گردش بدهکار', 'گردش بستانکار'], rows: monthlyRowsX(), foot: [{ label: 'جمع کل', value: faNum(monthlyTotals.bed) }], filename: 'روزنامه-تجمیعی-ماهانه' });
-      else if (tab === 'ledger') res = await saveTablePdf({ title: 'گردش حساب', subtitle: `تاریخ گزارش: ${todayFa} — واحد: ریال`, headers: ['تاریخ', 'سند', 'شرح', 'بدهکار', 'بستانکار', 'مانده'], rows: ledgerRowsX(), filename: 'گردش-حساب' });
-      else res = await saveTablePdf({ title: 'تراز تفصیلی دوگانه', subtitle: `تاریخ گزارش: ${todayFa} — واحد: ریال`, headers: ['کد', 'عنوان', 'گروه', 'گردش بدهکار', 'گردش بستانکار', 'مانده'], rows: floatRowsX(), filename: 'تراز-تفصیلی-دوگانه' });
+      else res = await saveTablePdf({ title: 'دفتر روزنامه تجمیعی ماهانه', subtitle: `ماه: ${monthlyLabel()} — تاریخ گزارش: ${todayFa} — واحد: ریال — مبنای تحریر دفاتر قانونی (بند ۱۲)`, headers: ['ماه', 'حساب', 'تعداد اسناد مبدأ', 'گردش بدهکار', 'گردش بستانکار'], rows: monthlyRowsX(), foot: [{ label: 'جمع کل', value: faNum(monthlyTotals.bed) }], filename: 'روزنامه-تجمیعی-ماهانه' });
       if (res === 'saved') showToast('PDF ذخیره شد — محل ذخیره از شما پرسیده شد (بند ۱۳)');
       else if (res === 'printed') showToast('پنجره چاپ باز شد — در دیالوگ چاپ «ذخیره به‌صورت PDF» را انتخاب کنید (بند ۱۳)');
     } catch (err: any) {
@@ -329,7 +229,7 @@ export default function Reports({ params }: { params?: any }) {
             renderActions={r => (
               <>
                 <MetalButton size="icon" icon="tree" title="مرور حساب‌ها — درخت روی این حساب" onClick={e => { e.stopPropagation(); openModule('accreview', 'مرور حساب‌ها', { accId: r.accountId }); }} />
-                <MetalButton size="icon" icon="journal" title="گردش حساب" onClick={e => { e.stopPropagation(); setTab('ledger'); setLedgerAcc(r.accountId); }} />
+                <MetalButton size="icon" icon="journal" title="گردش حساب — صفحه مستقل" onClick={e => { e.stopPropagation(); openModule('ledger', 'گردش حساب', { accId: r.accountId }); }} />
               </>
             )}
           />
@@ -394,79 +294,6 @@ export default function Reports({ params }: { params?: any }) {
         </Panel>
       )}
 
-      {tab === 'ledger' && (
-        <Panel icon="tree" title="گردش حساب">
-          <RangeBar f={rng} setF={setRng} />
-          <div className="toolbar">
-            <div style={{ flex: 1 }}>
-              <Select value={ledgerAcc} onChange={setLedgerAcc}
-                options={data.accounts.filter(a => a.isLeaf).map(a => ({ value: a.id, label: `${a.code} — ${a.title}` }))} />
-            </div>
-            {ledgerAcc && (
-              <MetalButton size="sm" icon="tree" onClick={() => openModule('accreview', 'مرور حساب‌ها', { accId: ledgerAcc })}>مرور در درخت حساب‌ها</MetalButton>
-            )}
-          </div>
-          {ledgerAcc ? (
-            <DataList
-              rows={ledgerRows}
-              columns={ledgerCols}
-              rowKey={r => r.key}
-              selectable={false}
-              storageKey="reports-ledger"
-              emptyText="گردشی ثبت نشده است"
-              onRowClick={r => openSanad(r.sanadId, r.no)}
-              renderActions={r => (
-                <MetalButton size="icon" icon="search" title={`باز کردن سند شماره ${r.no}`} onClick={e => { e.stopPropagation(); openSanad(r.sanadId, r.no); }} />
-              )}
-            />
-          ) : (
-            <div className="hint-box">یک حساب تفصیلی انتخاب کنید. کلیک هر ردیف گردش، پنجره خود سند را باز می‌کند (بند ۳).</div>
-          )}
-        </Panel>
-      )}
-
-      {tab === 'float' && (
-        <Panel icon="layers" title="تراز تفصیلی دوگانه — تحلیل به تفکیک ابعاد شناور (حسابداری ۸ سطحی)">
-          <RangeBar f={rng} setF={setRng} />
-          <div className="toolbar muted">
-            <span>گروه‌ها: {faNum(data.floatGroups.length)} — ابعاد: {faNum(data.floats.length)}</span>
-            <span className="spacer" />
-            <span>جستجوی این پنل در کد، عنوان، گروه و همه اطلاعات ابعاد می‌گردد (بند ۱۵)</span>
-          </div>
-          <DataList
-            rows={floatRows}
-            columns={floatCols}
-            rowKey={r => r.key}
-            selectable={false}
-            storageKey="reports-float"
-            emptyText="هنوز تفصیلی دوگانه‌ای در ردیف اسناد استفاده نشده است"
-            /* بند ۳ — کلیک بعد شناور → جزئیات ردیف‌های سند همان بعد */
-            onRowClick={r => setFloatDetail({ dim: r.dim, fid: r.fid })}
-            renderActions={r => (
-              <MetalButton size="icon" icon="search" title="جزئیات ردیف‌های سند این بعد" onClick={e => { e.stopPropagation(); setFloatDetail({ dim: r.dim, fid: r.fid }); }} />
-            )}
-          />
-          {floatDetail && (
-            <Modal title={`جزئیات بعد شناور ${floatDetail.dim}: ${floatById.get(floatDetail.fid)?.title || ''}`} onClose={() => setFloatDetail(null)} wide>
-              <DataList
-                rows={floatDetailRows}
-                columns={floatDetailCols}
-                rowKey={r => r.key}
-                selectable={false}
-                storageKey="reports-float-detail"
-                emptyText="ردیفی ثبت نشده است"
-                onRowClick={r => openSanad(r.sanadId, r.no)}
-                renderActions={r => (
-                  <MetalButton size="icon" icon="search" title={`باز کردن سند شماره ${r.no}`} onClick={e => { e.stopPropagation(); openSanad(r.sanadId, r.no); }} />
-                )}
-              />
-              <div className="hint-box">
-                جستجو در همه اطلاعات ثبت‌شده این بعد کار می‌کند: کد و عنوان، حساب، شرح ردیف، تاریخ، شماره سند و عطف (بند ۱۵). کلیک هر ردیف = باز شدن پنجره خود سند (بند ۳).
-              </div>
-            </Modal>
-          )}
-        </Panel>
-      )}
     </div>
   );
 }

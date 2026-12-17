@@ -115,6 +115,13 @@ export default function Invoices({ params }: { params?: any }) {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+      {/* بند ۷ اصلاحات جدید — کلید نوع همیشه مرئی: فعال‌بودن تب فعل نشان داده می‌شود و هر لحظه قابل تغییر است؛
+          پارامتر kind از منو همیشه منبع اصلی است و این تب‌ها همان پارامتر را با باز شدن پنجره/صفحه نوع دیگر اعمال می‌کنند */}
+      <div className="tabbar">
+        <button className={`tab${kind === 'sell' ? ' active' : ''}`} onClick={() => openModule('invoice', 'فاکتور فروش', { kind: 'sell' })}>فاکتور فروش</button>
+        <button className={`tab${kind === 'buy' ? ' active' : ''}`} onClick={() => openModule('invoice', 'فاکتور خرید', { kind: 'buy' })}>فاکتور خرید</button>
+        <span className="muted" style={{ padding: '0 10px' }}>فرم فعال: <b>{KIND_LABEL[kind]}</b></span>
+      </div>
       <div className="toolbar">
         <MetalButton icon="docplus" variant="gold" onClick={() => { setOpen(true); if (!form.rows.length) addItemRow(); }}>صدور {KIND_LABEL[kind]}</MetalButton>
         <span className="muted">شماره بعدی: {faNum(kind === 'sell' ? data.counters.sell : data.counters.buy)}</span>

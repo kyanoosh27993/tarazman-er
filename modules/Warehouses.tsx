@@ -16,7 +16,7 @@ const KIND_LABEL: Record<WareMoveKind, string> = { in: 'رسید انبار', co
 const KIND_KIND: Record<WareMoveKind, 'ok' | 'warn' | 'info' | 'bad'> = { in: 'ok', consume: 'warn', transfer: 'info', waste: 'bad', carriage: 'info' };
 
 export default function Warehouses() {
-  const { data, setData, showToast, settings } = useStore();
+  const { data, setData, showToast, settings, openModule } = useStore();
   const me = currentPerms({ settings, data });
   const am = accMap(data.accounts);
   const canCreate = hasPerm(me.perms, 'create', 'items');
@@ -196,7 +196,7 @@ export default function Warehouses() {
                     <td className="num">{m.kind === 'transfer' ? '—' : faNum(m.qty * m.unitPrice)}</td>
                     <td>
                       {m.sanadId && sanadById.get(m.sanadId)
-                        ? <MetalButton size="sm" onClick={() => showToast(`سند شماره ${sanadById.get(m.sanadId!)!.no}`)}>سند {sanadById.get(m.sanadId!)!.no}</MetalButton>
+                        ? <MetalButton size="sm" title="باز کردن پنجره سند این حواله (دریل — قانون یکپارچگی)" onClick={() => openModule('sanad', `سند شماره ${sanadById.get(m.sanadId!)!.no}`, { viewSanadId: m.sanadId })}>سند {sanadById.get(m.sanadId!)!.no}</MetalButton>
                         : m.kind === 'transfer' ? 'بدون سند' : '—'}
                     </td>
                     <td><MetalButton size="icon" icon="trash" variant="danger" onClick={() => delMove(m)} /></td>

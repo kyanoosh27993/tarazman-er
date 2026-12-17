@@ -26,6 +26,8 @@ import Production from './Production';
 import Currencies from './Currencies';
 import YearEnd from './YearEnd';
 import AccountReview from './AccountReview';
+import Ledger from './Ledger';
+import FloatReport from './FloatReport';
 import Guarantees from './Guarantees';
 import Checkbooks from './Checkbooks';
 import ComingSoon from './ComingSoon';
@@ -50,6 +52,8 @@ export const MODULES: Record<string, ModuleComp> = {
   sms: () => <Sms />,
   woo: () => <Woo />,
   reports: (p) => <Reports params={p?.params} />,
+  ledger: (p) => <Ledger params={p?.params} />,
+  floatrep: (p) => <FloatReport />,
   accreview: (p) => <AccountReview params={p?.params} />,
   guarantees: () => <Guarantees />,
   checkbooks: (p) => <Checkbooks params={p?.params} />,
@@ -113,8 +117,8 @@ export const MENU: MenuGroup[] = [
   {
     label: 'گزارش‌ها', icon: 'chart',
     items: [
-      { label: 'گردش حساب', module: 'reports', title: 'گردش حساب', icon: 'tree', params: { tab: 'ledger' } },
-      { label: 'تراز تفصیلی دوگانه', module: 'reports', title: 'تراز تفصیلی دوگانه', icon: 'layers', params: { tab: 'float' } },
+      { label: 'گردش حساب', module: 'ledger', title: 'گردش حساب', icon: 'tree' },
+      { label: 'تراز تفصیلی دوگانه', module: 'floatrep', title: 'تراز تفصیلی دوگانه', icon: 'layers' },
       { label: 'گزارش کامل چک‌ها', module: 'checkbooks', title: 'گزارش کامل چک‌ها', icon: 'check', params: { tab: 'report' } },
     ],
   },

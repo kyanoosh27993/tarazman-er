@@ -23,7 +23,7 @@ const INV_LABEL = { sell: 'فاکتور فروش', buy: 'فاکتور خرید' 
 
 export default function Proforma({ params }: { params?: any }) {
   const kind: 'sell' | 'buy' = params?.kind === 'buy' ? 'buy' : 'sell';
-  const { data, setData, showToast, settings } = useStore();
+  const { data, setData, showToast, settings, openModule } = useStore();
   const am = accMap(data.accounts);
   const vatDefault = settings.vatRate;
   const me = currentPerms({ settings, data });
@@ -107,6 +107,12 @@ export default function Proforma({ params }: { params?: any }) {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+      {/* بند ۸ اصلاحات جدید — کلید نوع همیشه مرئی برای پیش‌فاکتور هم */}
+      <div className="tabbar">
+        <button className={`tab${kind === 'sell' ? ' active' : ''}`} onClick={() => openModule('proforma', 'پیش‌فاکتور فروش', { kind: 'sell' })}>پیش‌فاکتور فروش</button>
+        <button className={`tab${kind === 'buy' ? ' active' : ''}`} onClick={() => openModule('proforma', 'پیش‌فاکتور خرید', { kind: 'buy' })}>پیش‌فاکتور خرید</button>
+        <span className="muted" style={{ padding: '0 10px' }}>فرم فعال: <b>{KIND_LABEL[kind]}</b></span>
+      </div>
       <div className="toolbar">
         <MetalButton icon="docplus" variant="gold" onClick={() => { setOpen(true); if (!form.rows.length) addRow(); }}>صدور {KIND_LABEL[kind]}</MetalButton>
         <span className="muted">شماره بعدی: {faNum(data.counters.proforma)} — پیش‌فاکتور سند حسابداری ندارد و با تبدیل به {INV_LABEL[kind]} سند صادر می‌شود</span>
