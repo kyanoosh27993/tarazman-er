@@ -38,6 +38,7 @@ import TaxCenter from './TaxCenter';
 import Hr from './Hr';
 import BankRecon from './BankRecon';
 import Purchasing from './Purchasing';
+import Smart from './Smart';
 
 export type ModuleComp = (props: { params?: any }) => React.ReactNode;
 
@@ -66,6 +67,7 @@ export const MODULES: Record<string, ModuleComp> = {
   hr: () => <Hr />,
   bankrecon: () => <BankRecon />,
   purchasing: () => <Purchasing />,
+  smart: () => <Smart />,
   ledger: (p) => <Ledger params={p?.params} />,
   floatrep: (p) => <FloatReport />,
   accreview: (p) => <AccountReview params={p?.params} />,
@@ -108,6 +110,7 @@ export const MENU: MenuGroup[] = [
       { label: 'مرکز مالیات', module: 'tax', title: 'مرکز مالیات — چک‌لیست/۱۰۴/جرایم', icon: 'stamp' },
       { label: 'مغایرت‌گیری بانکی', module: 'bankrecon', title: 'مغایرت‌گیری بانکی', icon: 'bank' },
       { label: 'خرید و تدارکات', module: 'purchasing', title: 'درخواست خرید و مقایسه فروشندگان', icon: 'cart' },
+      { label: 'هوشمندسازی', module: 'smart', title: 'هوشمندسازی — ناهنجاری/پیشنهاد خرید/تکراری‌ها', icon: 'spark' },
     ],
   },
   {

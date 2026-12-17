@@ -1,10 +1,10 @@
 # وضعیت فعلی پروژه (CURRENT-STATUS)
 
-> **تاریخ:** ۱۴۰۵/۰۹/۲۶ — **نسخه کد:** 6.7.0 — **قانون:** این فایل پس از هر موج/نشست به‌روز می‌شود؛ هر ادامه‌ی کار اول آن را می‌خواند.
+> **تاریخ:** ۱۴۰۵/۰۹/۲۶ — **نسخه کد:** 6.8.0 — **قانون:** این فایل پس از هر موج/نشست به‌روز می‌شود؛ هر ادامه‌ی کار اول آن را می‌خواند.
 
 ## آخرین رویداد
 
-**موج ۷ نقشه راه ممیزی — داشبورد مدیریتی (v6.7.0) اجرا و راستی‌آزمایی شد.** خروجی‌ها: گزارش ۱۷ بندی `docs/reports/WAVE-7-REPORT.md` + KPI سود با منبع یگانه + پنل هشدار مدیریتی + سرمایه راکد + ABC + رفع بحرانی T-R41-1 (مبنای همگون) + رفع باگ ریشه‌ای cmpDate — vitest **۱۰۹/۱۰۹** · هارنس ۲۳/۲۳ · tsc/build سبز. (رویدادهای قبلی: موج ۶ مغایرت‌گیری بانکی/خرید، موج ۵ مالیات/HR، موج ۴ audit/صورت‌های مالی.) خروجی‌ها: گزارش ۱۷ بندی `docs/reports/WAVE-6-REPORT.md` + ماژول‌های BankRecon (رفع بحرانی T-R37-1)/Purchasing + تخصیص فاکتور در خزانه + bankReconcile/invoiceAllocationSummary/bestQuote — vitest **۱۰۴/۱۰۴** · هارنس ۲۳/۲۳ · tsc/build سبز. (رویدادهای قبلی: موج ۵ مالیات/HR، موج ۴ audit/صورت‌های مالی.) خروجی‌ها: گزارش ۱۷ بندی `docs/reports/WAVE-5-REPORT.md` + ماژول‌های TaxCenter/Hr + taxChecklist/art104Tax/taxPenalty/endOfServiceSettlement/insuranceListCsv + یادآور عملکرد همیشگی و کارپوشه — vitest **۱۰۱/۱۰۱** · هارنس ۲۳/۲۳ · tsc/build سبز. (رویداد قبلی: موج ۴ — audit trail/COGS برگشتی/POS/صورت‌های مالی.) خروجی‌ها در همین کامیت/تگ:
+**موج ۸ نقشه راه ممیزی — هوشمندسازی پایه (v6.8.0) اجرا و راستی‌آزمایی شد.** خروجی‌ها: گزارش ۱۷ بندی `docs/reports/WAVE-8-REPORT.md` + ماژول Smart (MAD ناهنجاری قیمت خرید، پیشنهاد خرید قانون‌مند، فازی طرف‌حساب) — vitest **۱۱۳/۱۱۳** · هارنس ۲۳/۲۳ · tsc/build سبز. (رویدادهای قبلی: موج ۷ داشبورد/KPI/ABC، موج ۶ مغایرت‌گیری بانکی/خرید، موج ۵ مالیات/HR، موج ۴ audit/صورت‌های مالی.) خروجی‌ها: گزارش ۱۷ بندی `docs/reports/WAVE-7-REPORT.md` + KPI سود با منبع یگانه + پنل هشدار مدیریتی + سرمایه راکد + ABC + رفع بحرانی T-R41-1 (مبنای همگون) + رفع باگ ریشه‌ای cmpDate — vitest **۱۰۹/۱۰۹** · هارنس ۲۳/۲۳ · tsc/build سبز. (رویدادهای قبلی: موج ۶ مغایرت‌گیری بانکی/خرید، موج ۵ مالیات/HR، موج ۴ audit/صورت‌های مالی.) خروجی‌ها: گزارش ۱۷ بندی `docs/reports/WAVE-6-REPORT.md` + ماژول‌های BankRecon (رفع بحرانی T-R37-1)/Purchasing + تخصیص فاکتور در خزانه + bankReconcile/invoiceAllocationSummary/bestQuote — vitest **۱۰۴/۱۰۴** · هارنس ۲۳/۲۳ · tsc/build سبز. (رویدادهای قبلی: موج ۵ مالیات/HR، موج ۴ audit/صورت‌های مالی.) خروجی‌ها: گزارش ۱۷ بندی `docs/reports/WAVE-5-REPORT.md` + ماژول‌های TaxCenter/Hr + taxChecklist/art104Tax/taxPenalty/endOfServiceSettlement/insuranceListCsv + یادآور عملکرد همیشگی و کارپوشه — vitest **۱۰۱/۱۰۱** · هارنس ۲۳/۲۳ · tsc/build سبز. (رویداد قبلی: موج ۴ — audit trail/COGS برگشتی/POS/صورت‌های مالی.) خروجی‌ها در همین کامیت/تگ:
 - گزارش رسمی ۱۷ بندی: `docs/reports/WAVE-4-REPORT.md`
 - Audit Trail (DEC-18): `data.auditLog` + `store.audit` + پنجره `modules/AuditLog.tsx`
 - COGS برگشتی (DEC-19): `sanadRowsCogsReturn` + POS واسط ۸۱۰۶ + تسویه با کارمزد ۵۲۰۷
@@ -25,7 +25,8 @@
 | موج ۵ — مالیات/حقوق/HR (v6.5.0) | **Implemented** | docs/reports/WAVE-5-REPORT.md |
 | موج ۶ — خزانه/بانک/خرید (v6.6.0) | **Implemented** | docs/reports/WAVE-6-REPORT.md |
 | موج ۷ — داشبورد مدیریتی (v6.7.0) | **Implemented** | docs/reports/WAVE-7-REPORT.md |
-| موج ۸..۹ | Not Started | docs/roadmap/wave-0X.md |
+| موج ۸ — هوشمندسازی پایه (v6.8.0) | **Implemented** | docs/reports/WAVE-8-REPORT.md |
+| موج ۹ — انتشار تجاری (v7.0.0) | Not Started | docs/roadmap/wave-09.md |
 
 ## شواهد پایه
 
@@ -35,4 +36,4 @@
 
 ## نقطه دقیق ادامه
 
-**شروع موج ۸ (v6.8.0)** طبق `docs/roadmap/wave-08.md` — هوشمندسازی پایه: هشدار ناهنجاری و پیشنهاد خرید قانون‌مند (DEC-28 — T-R44-1).
+**شروع موج ۹ (v7.0.0)** طبق `docs/roadmap/wave-09.md` — تست نهایی، رگرسیون کامل، checksum EXE (DEC-30) و آمادگی انتشار تجاری + بسته‌بندی ریلیز با آیکن لوگوی رسمی.

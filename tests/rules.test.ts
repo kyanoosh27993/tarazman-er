@@ -645,7 +645,7 @@ describe('تقویم و قالب فارسی', () => {
 
 describe('موج ۲ — زیرساخت dataStamp / partialize / پشتیبان (DEC-15 و DEC-10)', () => {
   it('نسخه برنامه و هم‌نسخگی package.json', () => {
-    expect(APP_VERSION).toBe('6.7.0');
+    expect(APP_VERSION).toBe('6.8.0');
     expect(packageVersionMatchesApp()).toBe(true);
   });
 
@@ -1190,6 +1190,74 @@ describe('موج ۷ — داشبورد مدیریتی: KPI/هشدار/سرمای
     expect(byItem.get('i3')!.cls).toBe('C');
     expect(byItem.get('i3')!.dormant).toBe(true); // موجودی ۵۰ و فروش صفر
     expect(byItem.get('i2')!.dormant).toBe(false);
+  });
+})
+
+describe('موج ۸ — هوشمندسازی: MAD، پیشنهاد خرید، یکتاسازی فازی (DEC-28)', () => {
+  it('median: فرد/زوج/خالی', () => {
+    expect(R.median([3, 1, 2])).toBe(2);
+    expect(R.median([4, 1, 3, 2])).toBe(3); // (2+3)/2... 4,3,2,1 → mid 2 → (s[1]+s[2])/2=(2+3)/2=2.5 → گرد 3؟ 2.5 → Math.round=3
+    expect(R.median([])).toBe(0);
+  });
+
+  it('buyPriceAnomalies: قیمت گران پرت با robust-z کشف می‌شود (رفع بحرانی T-R44-1)', () => {
+    const d = mkData();
+    // تاریخچه خرید: ۵ خرید 100 + یک خرید 1,000 (پرت)
+    for (let k = 0; k < 5; k++) d.invoices.push(inv('b' + k, 'buy', [row('i1', 10, 100)]) as any);
+    d.invoices.push(inv('bX', 'buy', [row('i1', 1, 1_000)]) as any);
+    const a = R.buyPriceAnomalies(d, '1405-01-01', '1405-12-29');
+    expect(a.length).toBe(1);
+    expect(a[0].price).toBe(1_000);
+    expect(a[0].medianPrice).toBe(100);
+    expect(Math.abs(a[0].robustZ)).toBeGreaterThan(3.5);
+    // با داده کم (کمتر از ۴) قضاوت نمی‌کند
+    const d2 = mkData();
+    d2.invoices.push(inv('b1', 'buy', [row('i1', 1, 1_000)]) as any);
+    d2.invoices.push(inv('b2', 'buy', [row('i1', 1, 2_000)]) as any);
+    expect(R.buyPriceAnomalies(d2, '1405-01-01', '1405-12-29').length).toBe(0);
+  });
+
+  it('purchaseSuggestion: پوشش ۶۰ روز − موجودی، سقف ۹۰ روز، هشدار نقدینگی (رفع T-R42-3)', () => {
+    const d = mkData();
+    /* تاریخ‌ها نسبت به «امروزِ ماشین» — پنجره مصرف ۳ ماه از todayJ */
+    const jBack = (n: number) => {
+      const t = J.todayJ();
+      const g = J.jToG(t.jy, t.jm, t.jd); g.setDate(g.getDate() - n);
+      const j = J.gToJ(g);
+      return J.fmtJ(j.jy, j.jm, j.jd);
+    };
+    d.invoices.push(inv('b1', 'buy', [row('i1', 100, 100)], { date: jBack(85) }) as any);
+    d.invoices.push(inv('s1', 'sell', [row('i1', 180, 120)], { date: jBack(5) }) as any); // avgDaily = 180/90 = 2
+    d.accounts.push({ id: 'bank1', code: '110201', title: 'بانک', level: 4, group: 'asset', kind: 'debtor', isLeaf: true } as any);
+    d.sanads.push({ id: 's9', no: 1, date: jBack(80), desc: '', status: 'locked', auto: false, ref: '', aatf: 1,
+      rows: [{ id: 'r1', accountId: 'bank1', desc: '', bed: 1_000_000, bes: 0 }] } as any);
+    const s = R.purchaseSuggestion(d, 'i1')!;
+    expect(s.avgDaily).toBe(2);
+    expect(s.stock).toBe(-80); // ۱۰۰ خرید − ۱۸۰ فروش
+    expect(s.cappedForHolding).toBe(true); // هدف ۲۰۰ > سقف ۱۸۰
+    expect(s.suggestedQty).toBe(180); // min(200, 180)
+    expect(s.estimatedCost).toBe(18_000);
+    expect(s.liquidityOk).toBe(true);
+    // کالای دوم: موجودی بالا → پیشنهاد صفر
+    d.items.push({ id: 'i2', code: 'K2', title: 'شکر', unit: 'کیلو', buyPrice: 10, sellPrice: 12, vatable: false } as any);
+    d.invoices.push(inv('b2', 'buy', [row('i2', 1000, 10)], { date: jBack(85) }) as any);
+    expect(R.purchaseSuggestion(d, 'i2')!.suggestedQty).toBe(0);
+  });
+
+  it('fuzzyPartnerDuplicates: عنوان نرمال‌شده و کد ملی یکسان (رفع T-R44-3)', () => {
+    const partners = [
+      { id: 'p1', code: 'P1', title: 'شرکت  الف', nationalId: '14005556677' } as any,
+      { id: 'p2', code: 'P2', title: 'شرکت‌الف', nationalId: '14005556677' } as any, // نیم‌فاصله — عنوان نرمال یکسان
+      { id: 'p3', code: 'P3', title: 'فروشگاه آمار', nationalId: '14009990001' } as any,
+      { id: 'p4', code: 'P4', title: 'فروشگاه آمار (شعبه ۲)', nationalId: '' } as any,
+      { id: 'p5', code: 'P5', title: 'دیگر', nationalId: '' } as any,
+    ];
+    const cl = R.fuzzyPartnerDuplicates(partners);
+    // p1/p2 هم عنوان نرمال‌شده یکسان دارند و هم کد ملی — یک خوشه با پرچم کد ملی
+    expect(cl.length).toBe(1);
+    expect(cl[0].partnerIds.sort()).toEqual(['p1', 'p2']);
+    expect(cl[0].sameNationalId).toBe(true);
+    expect(cl.some(c => c.partnerIds.includes('p5'))).toBe(false);
   });
 })
 

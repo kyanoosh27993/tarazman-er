@@ -2878,3 +2878,161 @@ export function abcAnalysis(data: { invoices: Invoice[]; wareMoves: WareMove[]; 
     return { cls, itemId: r.itemId, code: r.code, title: r.title, revenue: r.revenue, share, cumShare: cum, dormant: r.dormant };
   });
 }
+
+/* ============================================================
+   موج ۸ (v6.8.0) — DEC-28 (اصلاح‌شده: «موج ۸ فقط داده پایه و هشدار ساده»)
+   - T-R44-1: ناهنجاری قیمت خرید با MAD (میانه انحراف مطلق) — robust-z
+   - T-R42-3: پیشنهاد خرید قانون‌مند (پوشش/نقطه سفارش/نقدینگی/سقف نگهداری)
+   - T-R44-3: یکتاسازی فازی طرف‌حساب
+   همه فقط خواندنی و «هشداری» — تصمیم نهایی با کاربر.
+   ============================================================ */
+
+export function median(xs: number[]): number {
+  if (!xs.length) return 0;
+  const s = [...xs].sort((a, b) => a - b);
+  const mid = Math.floor(s.length / 2);
+  return s.length % 2 ? s[mid] : Math.round((s[mid - 1] + s[mid]) / 2);
+}
+
+export type PriceAnomaly = {
+  invoiceId: string; invoiceNo: number; date: string;
+  itemId: string; code: string; title: string;
+  price: number; medianPrice: number; mad: number; robustZ: number;
+};
+
+/** ناهنجاری قیمت خرید (رفع T-R44-1): برای هر ردیف خرید در بازه، قیمت با میانه تاریخی همان کالا
+ *  مقایسه و robust-z = 0.6745×(x−median)/MAD محاسبه می‌شود؛ |z| > 3.5 = ناهنجاری */
+export function buyPriceAnomalies(
+  data: { invoices: Invoice[]; items: Item[] },
+  fromDate: string, toDate: string, threshold = 3.5,
+): PriceAnomaly[] {
+  const byId = new Map(data.items.map(i => [i.id, i]));
+  const buys = data.invoices.filter(i => i.kind === 'buy' && !i.fromMoveId
+    && cmpDate(i.date, fromDate) >= 0 && cmpDate(i.date, toDate) <= 0);
+  const history = new Map<string, number[]>();
+  for (const inv of buys) for (const r of inv.rows) {
+    if (!r.price || r.price <= 0) continue;
+    const arr = history.get(r.itemId) || [];
+    arr.push(r.price);
+    history.set(r.itemId, arr);
+  }
+  const out: PriceAnomaly[] = [];
+  /* محاسبه بدون خودِ ردیف (leave-one-out) — با پرتِ درون تاریخچه، MAD فرو می‌ریزد */
+  const countOf = new Map<string, number>();
+  for (const inv of buys) for (const r of inv.rows) if (r.price > 0) countOf.set(r.itemId, (countOf.get(r.itemId) || 0) + 1);
+  for (const inv of buys) {
+    for (const r of inv.rows) {
+      if (!r.price || r.price <= 0) continue;
+      if ((countOf.get(r.itemId) || 0) < 4) continue; // با داده کم قضاوت معنادار نیست
+      /* تاریخچه بدون خود ردیف (leave-one-out): یک نمونه هم‌قیمت حذف می‌شود */
+      const histLO = [...(history.get(r.itemId) || [])];
+      const selfIdx = histLO.indexOf(r.price);
+      if (selfIdx >= 0) histLO.splice(selfIdx, 1);
+      const med = median(histLO);
+      const mad = median(histLO.map(p2 => Math.abs(p2 - med)));
+      const rel = med > 0 ? Math.abs(r.price - med) / med : 0;
+      /* robust-z استاندارد؛ در فروپاشی MAD (داده همگن) fallback انحراف نسبی ۵۰٪ */
+      const z = mad > 0 ? 0.6745 * (r.price - med) / mad : null;
+      const flag = (z !== null && Math.abs(z) > threshold) || rel > 0.5;
+      if (flag) {
+        const it = byId.get(r.itemId);
+        out.push({
+          invoiceId: inv.id, invoiceNo: inv.no, date: inv.date,
+          itemId: r.itemId, code: it?.code || '', title: it?.title || '',
+          price: r.price, medianPrice: med, mad, robustZ: Math.round((z ?? rel * 10) * 100) / 100,
+        });
+      }
+    }
+  }
+  return out.sort((a, b) => Math.abs(b.robustZ) - Math.abs(a.robustZ));
+}
+
+export type PurchaseSuggestion = {
+  itemId: string; code: string; title: string;
+  avgDaily: number; reorderPoint: number; stock: number;
+  suggestedQty: number; unitCost: number; estimatedCost: number;
+  liquidityOk: boolean | null; // null = حساب نقد موجود نیست
+  cappedForHolding: boolean;   // سقف ۹۰ روز پوشش — هزینه نگهداری
+};
+
+/** پیشنهاد خرید قانون‌مند (رفع T-R42-3):
+ *  پوشش هدف ۶۰ روز مصرف میانگین − موجودی دفتری؛ سقف نگهداری ۹۰ روز؛
+ *  نقدینگی = هزینه تخمینی ≤ مانده صندوق+بانک (هشداری)؛ reorderPoint از قانون موجود */
+export function purchaseSuggestion(
+  data: { invoices: Invoice[]; wareMoves: WareMove[]; items: Item[]; sanads: Sanad[]; accounts: Account[] },
+  itemId: string,
+  targetDays = 60, holdingCapDays = 90,
+): PurchaseSuggestion | null {
+  const it = data.items.find(x => x.id === itemId);
+  if (!it) return null;
+  const avgDaily = avgDailyUsage(data, itemId, 3);
+  const stock = bookStock(data, itemId);
+  const rp = reorderPoint(it, avgDaily);
+  const target = Math.max(0, Math.ceil(avgDaily * targetDays - stock));
+  const capQty = Math.ceil(avgDaily * holdingCapDays);
+  const cappedForHolding = target > capQty;
+  const suggestedQty = Math.min(target, capQty);
+  const unitCost = weightedAvgCost(data, itemId, it.buyPrice || 0);
+  const estimatedCost = Math.round(suggestedQty * unitCost);
+  const cashCodes = ['1101', '1102'];
+  const cash = data.accounts.filter(a => a.isLeaf && cashCodes.some(c => (a.code || '').startsWith(c)))
+    .reduce((s, a) => s + Math.max(0, accountBalance(data.sanads, a.id)), 0);
+  const liquidityOk = cash > 0 ? estimatedCost <= cash : null;
+  return {
+    itemId, code: it.code, title: it.title,
+    avgDaily: Math.round(avgDaily * 1000) / 1000, reorderPoint: rp, stock,
+    suggestedQty, unitCost, estimatedCost, liquidityOk, cappedForHolding,
+  };
+}
+
+/** نرمال‌سازی عنوان برای یکتاسازی فازی: حذف فاصله/علائم/یونیفای عرب→فارسی */
+function normalizeTitle(s: string): string {
+  return (s || '')
+    .replace(/[\u064A]/g, '\u06CC')   // ي → ی
+    .replace(/[\u0643]/g, '\u06A9')   // ك → ک
+    .replace(/[\u200c\s\u0640]/g, '') // نیم‌فاصله/فاصله/کشیده
+    .replace(/[«»"'().\-–_,.،؛:؟!]/g, '')
+    .trim();
+}
+
+export type PartnerCluster = { key: string; partnerIds: string[]; titles: string[]; sameNationalId: boolean };
+
+/** یکتاسازی فازی طرف‌حساب (رفع T-R44-3): خوشه‌های احتمالی تکراری —
+ *  عنوان نرمال‌شده یکسان یا کد ملی یکسان (غیرخالی) */
+export function fuzzyPartnerDuplicates(partners: Partner[]): PartnerCluster[] {
+  const groups = new Map<string, Partner[]>();
+  const byNat = new Map<string, Partner[]>();
+  for (const p of partners) {
+    const key = normalizeTitle(p.title);
+    if (key) {
+      const arr = groups.get(key) || [];
+      arr.push(p);
+      groups.set(key, arr);
+    }
+    const nid = (p as any).nationalId ? String((p as any).nationalId) : '';
+    if (nid && nid.length >= 8) {
+      const arr = byNat.get(nid) || [];
+      arr.push(p);
+      byNat.set(nid, arr);
+    }
+  }
+  const seen = new Set<string>();
+  const out: PartnerCluster[] = [];
+  for (const [key, arr] of groups) {
+    if (arr.length < 2) continue;
+    const ids = arr.map(p => p.id);
+    ids.forEach(i => seen.add(i));
+    out.push({ key, partnerIds: ids, titles: arr.map(p => p.title), sameNationalId: false });
+  }
+  /* شواهد کد ملی: اگر همه اعضای خوشهٔ عنوانی کد ملی یکسان دارند → پرچم را روشن کن؛
+     در غیر این صورت خوشهٔ جدید فقط برای جفت‌های دست‌نخورده */
+  for (const [nid, arr] of byNat) {
+    if (arr.length < 2) continue;
+    const existing = out.find(c => arr.every(p => c.partnerIds.includes(p.id)));
+    if (existing) { existing.sameNationalId = true; continue; }
+    if (arr.every(p => seen.has(p.id))) continue;
+    arr.forEach(p => seen.add(p.id));
+    out.push({ key: 'nid:' + nid, partnerIds: arr.map(p => p.id), titles: arr.map(p => p.title), sameNationalId: true });
+  }
+  return out;
+}
