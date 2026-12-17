@@ -6,14 +6,17 @@
 
 import React, { useMemo, useState } from 'react';
 import { useStore, accMap, addSanadAuto, currentPerms } from '@/lib/store';
-import { Warehouse, WareMove, WareMoveKind, uid, bookStock, warehouseStock, weightedAvgCost, hasPerm, activeItems } from '@/lib/rules';
+import { sanadRowsInvoiceBuy } from '@/lib/rules';
+import { Warehouse, WareMove, WareMoveKind, uid, bookStock, warehouseStock, weightedAvgCost, hasPerm, activeItems, itemChain, catAccResolver } from '@/lib/rules';
 import { sanadRowsWareMove } from '@/lib/rules';
 import { faNum, faNumOpt } from '@/lib/format';
 import { todayStr } from '@/lib/jalali';
 import { MetalButton, Panel, Field, TextInput, NumberInput, DateInput, Select, Badge, Modal } from '@/components/ui';
+import SearchableSelect from '@/components/SearchableSelect';
 
-const KIND_LABEL: Record<WareMoveKind, string> = { in: 'رسید انبار', consume: 'حواله مصرفی', transfer: 'انتقال انبار', waste: 'حواله ضایعات', carriage: 'حواله حمل و نقل' };
-const KIND_KIND: Record<WareMoveKind, 'ok' | 'warn' | 'info' | 'bad'> = { in: 'ok', consume: 'warn', transfer: 'info', waste: 'bad', carriage: 'info' };
+const KIND_LABEL: Record<WareMoveKind, string> = { in: 'رسید انبار', out: 'حواله خروج فروش', consume: 'حواله مصرفی', transfer: 'انتقال انبار', waste: 'حواله ضایعات', carriage: 'حواله حمل و نقل', convert: 'حواله تبدیل کالا' };
+const KIND_LABEL_FA: Record<string, string> = { sell: 'فروش', buy: 'خرید', sellReturn: 'برگشت فروش', buyReturn: 'برگشت خرید' };
+const KIND_KIND: Record<WareMoveKind, 'ok' | 'warn' | 'info' | 'bad'> = { in: 'ok', out: 'info', consume: 'warn', transfer: 'info', waste: 'bad', carriage: 'info', convert: 'warn' };
 
 export default function Warehouses() {
   const { data, setData, showToast, settings, openModule } = useStore();
@@ -28,8 +31,8 @@ export default function Warehouses() {
   const [tab, setTab] = useState<'wh' | 'moves'>('wh');
   const [whForm, setWhForm] = useState({ code: '', title: '', keeper: '' });
   const [mvOpen, setMvOpen] = useState(false);
-  const [mvForm, setMvForm] = useState<{ date: string; kind: WareMoveKind; warehouseId: string; toWarehouseId: string; itemId: string; qty: number; unitPrice: number; counterAccId: string; desc: string }>({
-    date: todayStr(), kind: 'in', warehouseId: '', toWarehouseId: '', itemId: '', qty: 1, unitPrice: 0, counterAccId: '', desc: '',
+  const [mvForm, setMvForm] = useState<{ date: string; kind: WareMoveKind; warehouseId: string; toWarehouseId: string; itemId: string; qty: number; unitPrice: number; counterAccId: string; desc: string; toItemId: string; toQty: number; toUnitPrice: number; makeInvoice: boolean; invoicePartnerId: string }>({
+    date: todayStr(), kind: 'in', warehouseId: '', toWarehouseId: '', itemId: '', qty: 1, unitPrice: 0, counterAccId: '', desc: '', toItemId: '', toQty: 0, toUnitPrice: 0, makeInvoice: false, invoicePartnerId: '',
   });
   const [stockWh, setStockWh] = useState('');
 
@@ -52,7 +55,7 @@ export default function Warehouses() {
   const openMove = (kind: WareMoveKind) => {
     if (!canCreate) { showToast('پرمیشن ایجاد حواله را ندارید', 'bad'); return; }
     if (!data.warehouses.length) { showToast('ابتدا انبار تعریف کنید', 'bad'); return; }
-    setMvForm(f => ({ ...f, kind, warehouseId: f.warehouseId || data.warehouses[0].id, toWarehouseId: data.warehouses[1]?.id || '', unitPrice: 0 }));
+    setMvForm(f => ({ ...f, kind, warehouseId: f.warehouseId || data.warehouses[0].id, toWarehouseId: data.warehouses[1]?.id || '', unitPrice: 0, toItemId: '', toQty: 0, toUnitPrice: 0, makeInvoice: kind === 'in' ? f.makeInvoice : false, invoicePartnerId: '' }));
     setMvOpen(true);
   };
 
@@ -64,32 +67,70 @@ export default function Warehouses() {
     if (mvForm.kind === 'consume' && !mvForm.counterAccId) { showToast('حساب هزینه مصرف الزامی است', 'bad'); return; }
     if (mvForm.kind === 'waste' && !am.wasteExp) { showToast('حساب ۵۲۰۴ حواله ضایعات در کدینگ یافت نشد (مهاجرت موج ۹)', 'bad'); return; }
     if (mvForm.kind === 'carriage' && !am.carriageExp) { showToast('حساب ۵۲۰۵ حمل و نقل در کدینگ یافت نشد (مهاجرت موج ۹)', 'bad'); return; }
+    /* تبدیل کالا — بند ۶ پلن ۰۲ و قانون یکپارچگی ماده ۱ */
+    if (mvForm.kind === 'convert') {
+      if (!mvForm.toItemId) { showToast('کالای مقصد تبدیل الزامی است', 'bad'); return; }
+      if (!mvForm.toQty || mvForm.toQty <= 0) { showToast('مقدار کالای مقصد باید بزرگ‌تر از صفر باشد', 'bad'); return; }
+      if (mvForm.toItemId === mvForm.itemId) { showToast('کالای مقصد نباید همان کالای مبدأ باشد', 'bad'); return; }
+    }
+    /* رسید خرید → فاکتور خرید متناظر (قانون یکپارچگی ماده ۱ — برعکسِ فاکتور→رسید) */
+    if (mvForm.kind === 'in' && mvForm.makeInvoice && !mvForm.invoicePartnerId) { showToast('تأمین‌کننده فاکتور متناظر الزامی است', 'bad'); return; }
     const no = data.counters.ware;
     const m: WareMove = {
       id: uid(), no, date: mvForm.date, kind: mvForm.kind,
       warehouseId: mvForm.warehouseId, toWarehouseId: mvForm.kind === 'transfer' ? mvForm.toWarehouseId : undefined,
       itemId: mvForm.itemId, qty: mvForm.qty, unitPrice: mvForm.unitPrice,
+      toItemId: mvForm.kind === 'convert' ? mvForm.toItemId : undefined,
+      toQty: mvForm.kind === 'convert' ? mvForm.toQty : undefined,
+      toUnitPrice: mvForm.kind === 'convert' ? (mvForm.toUnitPrice || weightedAvgCost(data, mvForm.toItemId, 0)) : undefined,
       desc: mvForm.desc, createdBy: me.userId || undefined,
     };
-    let sanads = data.sanads;
-    let sanadId: string | undefined;
-    if (mvForm.kind !== 'transfer') {
-      const drafts = sanadRowsWareMove(m, am, mvForm.counterAccId);
-      const auto = addSanadAuto(data, drafts, m.date, `${KIND_LABEL[m.kind]} شماره ${no}`, `${KIND_LABEL[m.kind]} ${no} (بند ۲۲)`,
+    /* ---- رسید خرید با فاکتور متناظر: فاکتور مبدأ سند مالی می‌سازد؛ حواله نمایشی ارجاع می‌گیرد ---- */
+    if (mvForm.kind === 'in' && mvForm.makeInvoice) {
+      const invNo = data.counters.buy;
+      const inv = {
+        id: uid(), no: invNo, date: mvForm.date, kind: 'buy' as const, partnerId: mvForm.invoicePartnerId,
+        rows: [{ id: uid(), itemId: mvForm.itemId, qty: mvForm.qty, price: mvForm.unitPrice, discount: 0, vatRate: 0, vatable: false }],
+        desc: mvForm.desc || `متناظر رسید انبار ${no}`, fromMoveId: m.id,
+      };
+      const drafts = sanadRowsInvoiceBuy(inv, am, { accOf: catAccResolver(data) });
+      if (drafts.some(d => !d.accountId)) { showToast('حساب‌های پیش‌فرض در کدینگ یافت نشد', 'bad'); return; }
+      const auto = addSanadAuto(data, drafts, mvForm.date, `فاکتور خرید شماره ${invNo} — متناظر رسید انبار ${no}`, `فاکتور خرید ${invNo}`,
         { locked: settings.lockSanads, createdBy: me.userId || undefined });
-      sanads = auto.sanads;
-      sanadId = auto.sanad.id;
-      setData({ warehouses: data.warehouses, wareMoves: [...data.wareMoves, { ...m, sanadId }], sanads, counters: { ...auto.counters, ware: no + 1 } });
-      showToast(`${KIND_LABEL[m.kind]} شماره ${no} ثبت شد — سند ${auto.sanad.no} صادر شد`);
-    } else {
-      setData({ warehouses: data.warehouses, wareMoves: [...data.wareMoves, m], counters: { ...data.counters, ware: no + 1 } });
-      showToast(`انتقال انبار شماره ${no} ثبت شد (بدون سند حسابداری)`);
+      setData({
+        invoices: [...data.invoices, { ...inv, sanadId: auto.sanad.id }],
+        sanads: auto.sanads,
+        wareMoves: [...data.wareMoves, { ...m, sanadId: auto.sanad.id, linkedInvoiceId: inv.id }],
+        counters: { ...auto.counters, buy: invNo + 1, ware: no + 1 } as any,
+      });
+      showToast(`رسید انبار ${no} + فاکتور خرید ${invNo} متناظر ثبت شد — سند ${auto.sanad.no} (قانون یکپارچگی)`);
+      setMvOpen(false);
+      return;
     }
+    /* ---- بقیه انواع: سند خودکار (انتقال هم اکنون سند انتظامی ۸۱۰۴/۸۱۰۵ دارد — قانون یکپارچگی) ---- */
+    const drafts = sanadRowsWareMove(m, am, mvForm.counterAccId);
+    const auto = addSanadAuto(data, drafts, m.date, `${KIND_LABEL[m.kind]} شماره ${no}`, `${KIND_LABEL[m.kind]} ${no}`,
+      { locked: settings.lockSanads, createdBy: me.userId || undefined });
+    setData({ warehouses: data.warehouses, wareMoves: [...data.wareMoves, { ...m, sanadId: auto.sanad.id }], sanads: auto.sanads, counters: { ...auto.counters, ware: no + 1 } });
+    showToast(`${KIND_LABEL[m.kind]} شماره ${no} ثبت شد — سند ${auto.sanad.no} صادر شد${mvForm.kind === 'transfer' ? ' (انتظامی ۸۱۰۴/۸۱۰۵)' : ''}`);
     setMvOpen(false);
   };
 
+  const invById = useMemo(() => new Map(data.invoices.map(i => [i.id, i])), [data.invoices]);
   const delMove = (m: WareMove) => {
+    /* قانون یکپارچگی ماده ۴: حواله ناشی از فاکتور فقط با حذف فاکتور مبدأ حذف می‌شود */
+    if (m.fromInvoiceId) { showToast('این حواله به‌صورت خودکار از فاکتور ساخته شده — از ماژول فاکتور مبدأ حذف کنید', 'bad'); return; }
     if (!window.confirm(`${KIND_LABEL[m.kind]} شماره ${m.no} حذف شود؟`)) return;
+    const linkedInv = m.linkedInvoiceId ? data.invoices.find(i => i.id === m.linkedInvoiceId) : undefined;
+    if (linkedInv && window.confirm(`فاکتور خرید متناظر شماره ${linkedInv.no} این رسید هم حذف شود (قانون یکپارچگی — حذف مبدأ)؟`)) {
+      setData({
+        wareMoves: data.wareMoves.filter(x => x.id !== m.id),
+        sanads: data.sanads.filter(s => s.id !== m.sanadId && s.id !== linkedInv.sanadId),
+        invoices: data.invoices.filter(i => i.id !== linkedInv.id),
+      });
+      showToast('رسید + فاکتور متناظر + سند حذف شد');
+      return;
+    }
     setData({
       wareMoves: data.wareMoves.filter(x => x.id !== m.id),
       sanads: m.sanadId ? data.sanads.filter(s => s.id !== m.sanadId) : data.sanads,
@@ -176,6 +217,7 @@ export default function Warehouses() {
               <MetalButton size="sm" icon="receive" variant="green" onClick={() => openMove('in')}>رسید انبار</MetalButton>
               <MetalButton size="sm" icon="send" variant="gold" onClick={() => openMove('consume')}>حواله مصرفی</MetalButton>
               <MetalButton size="sm" icon="exchange" onClick={() => openMove('transfer')}>انتقال انبار</MetalButton>
+              <MetalButton size="sm" icon="exchange" variant="gold" onClick={() => openMove('convert')}>تبدیل کالا به کالا</MetalButton>
               <MetalButton size="sm" icon="trash" variant="danger" onClick={() => openMove('waste')}>حواله ضایعات (۵۲۰۴)</MetalButton>
               <MetalButton size="sm" icon="exchange" onClick={() => openMove('carriage')}>حواله حمل (۵۲۰۵)</MetalButton>
             </div>
@@ -192,7 +234,17 @@ export default function Warehouses() {
                     <td><Badge kind={KIND_KIND[m.kind]}>{KIND_LABEL[m.kind]}</Badge></td>
                     <td>{itemById.get(m.itemId)?.title}</td>
                     <td className="num">{faNum(m.qty)}</td>
-                    <td className="muted">{whById.get(m.warehouseId)?.title || '—'}{m.kind === 'transfer' ? ` → ${whById.get(m.toWarehouseId || '')?.title || '—'}` : ''}</td>
+                    <td className="muted">
+                      {whById.get(m.warehouseId)?.title || '—'}
+                      {m.kind === 'transfer' ? ` → ${whById.get(m.toWarehouseId || '')?.title || '—'}` : ''}
+                      {m.kind === 'convert' && <span> — تبدیل به «{itemById.get(m.toItemId || '')?.title || '؟'}» × {faNum(m.toQty || 0)}</span>}
+                      {m.fromInvoiceId && invById.get(m.fromInvoiceId) && (
+                        <MetalButton size="sm" title="باز کردن فاکتور مبدأ (دریل دوسویه)" onClick={() => openModule('invoice', 'فاکتور مبدأ', { kind: invById.get(m.fromInvoiceId)!.kind })}>{KIND_LABEL_FA[invById.get(m.fromInvoiceId)!.kind]} {invById.get(m.fromInvoiceId)!.no}</MetalButton>
+                      )}
+                      {m.linkedInvoiceId && invById.get(m.linkedInvoiceId) && (
+                        <MetalButton size="sm" title="باز کردن فاکتور متناظر (دریل دوسویه)" onClick={() => openModule('invoice', 'فاکتور متناظر', { kind: invById.get(m.linkedInvoiceId)!.kind })}>فاکتور {invById.get(m.linkedInvoiceId)!.no}</MetalButton>
+                      )}
+                    </td>
                     <td className="num">{m.kind === 'transfer' ? '—' : faNum(m.qty * m.unitPrice)}</td>
                     <td>
                       {m.sanadId && sanadById.get(m.sanadId)
@@ -233,6 +285,41 @@ export default function Warehouses() {
                   options={data.warehouses.filter(w => w.id !== mvForm.warehouseId).map(w => ({ value: w.id, label: w.title }))} />
               </Field>
             )}
+            {/* موج ۶ — تبدیل کالا به کالا (قانون یکپارچگی ماده ۱) */}
+            {mvForm.kind === 'convert' && (
+              <>
+                <Field label="کالای مقصد (از فیلد کالای انتقالی کالا)">
+                  <SearchableSelect value={mvForm.toItemId} onChange={v => {
+                    const it = data.items.find(x => x.id === v);
+                    setMvForm({ ...mvForm, toItemId: v, toQty: mvForm.qty * ((data.items.find(x => x.id === mvForm.itemId)?.transferCoef || 1) * 1), toUnitPrice: it ? weightedAvgCost(data, v, it.buyPrice) : 0 });
+                  }}
+                    options={activeItems(data).filter(x => x.id !== mvForm.itemId).map(x => ({ value: x.id, label: `${x.code} — ${x.title}`, keywords: [x.code, x.title] }))}
+                    placeholder="جستجوی کالای مقصد…" />
+                </Field>
+                <Field label="مقدار کالای مقصد (ضریب انتقالی خودکار)">
+                  <NumberInput value={mvForm.toQty} onChange={v => setMvForm({ ...mvForm, toQty: v })} />
+                </Field>
+                <Field label="بهای واحد کالای مقصد (میانگین)">
+                  <NumberInput value={mvForm.toUnitPrice} onChange={v => setMvForm({ ...mvForm, toUnitPrice: v })} />
+                </Field>
+              </>
+            )}
+            {/* موج ۶ — رسید خرید → فاکتور خرید متناظر (برعکس فاکتور→رسید) */}
+            {mvForm.kind === 'in' && (
+              <>
+                <Field label="صدور فاکتور خرید متناظر (قانون یکپارچگی)">
+                  <Select value={mvForm.makeInvoice ? '1' : '0'} onChange={v => setMvForm({ ...mvForm, makeInvoice: v === '1' })}
+                    options={[{ value: '0', label: 'بدون فاکتور — سند رسید عادی' }, { value: '1', label: 'بله — فاکتور خرید متناظر صادر شود' }]} />
+                </Field>
+                {mvForm.makeInvoice && (
+                  <Field label="تأمین‌کننده فاکتور متناظر">
+                    <SearchableSelect value={mvForm.invoicePartnerId} onChange={v => setMvForm({ ...mvForm, invoicePartnerId: v })}
+                      options={data.partners.filter(p => p.type === 'supplier' || p.type === 'both').map(p => ({ value: p.id, label: `${p.code} — ${p.title}`, keywords: [p.code, p.title] }))}
+                      placeholder="جستجوی تأمین‌کننده…" />
+                  </Field>
+                )}
+              </>
+            )}
             {mvForm.kind !== 'transfer' && mvForm.kind !== 'waste' && mvForm.kind !== 'carriage' && (
               <Field label={mvForm.kind === 'in' ? 'طرف حساب رسید (حساب بستانکار)' : 'حساب هزینه مصرف'}>
                 <Select value={mvForm.counterAccId} onChange={v => setMvForm({ ...mvForm, counterAccId: v })}
@@ -244,10 +331,12 @@ export default function Warehouses() {
             </div>
           </div>
           <div className="hint-box">
-            {mvForm.kind === 'transfer'
-              ? 'انتقال بین انبارها سند حسابداری ندارد — فقط موجودی دو انبار جابجا می‌شود.'
+            {mvForm.kind === 'convert'
+              ? 'حواله تبدیل کالا (بند ۶ پلن ۰۲): خروج کالای مبدأ و ورود کالای مقصد با ضریب؛ سند: بدهکار موجودی مقصد / بستانکار موجودی مبدأ + اختلاف به ۵۲۰۶.'
+              : mvForm.kind === 'transfer'
+                ? 'انتقال بین انبارها: موجودی دو انبار جابجا می‌شود و سند انتظامی ۸۱۰۴/۸۱۰۵ (بدون اثر بر سود و زیان) صادر می‌شود (قانون یکپارچگی ماده ۱).'
               : mvForm.kind === 'in'
-                ? 'سند رسید: بدهکار موجودی کالا (1201) / بستانکار طرف حساب.'
+                ? mvForm.makeInvoice ? 'با فعال‌بودن «فاکتور خرید متناظر»: فاکتور مبدأ سند مالی خرید می‌سازد و این رسید به آن ارجاع می‌گیرد (بدون دوبارشماری — ماده ۴).' : 'سند رسید: بدهکار موجودی کالا (1201) / بستانکار طرف حساب.'
                 : mvForm.kind === 'waste'
                   ? 'حواله ضایعات غیرعادی (نظر کارشناسان — حساب جدا): بدهکار ۵۲۰۴ حواله ضایعات / بستانکار موجودی کالا.'
                   : mvForm.kind === 'carriage'

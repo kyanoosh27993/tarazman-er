@@ -2,16 +2,17 @@
 
 import React, { useMemo, useState } from 'react';
 import { useStore, accMap, addSanadAuto, currentPerms } from '@/lib/store';
-import { Invoice, InvoiceRow, uid, invoiceTotals, rowCalc, sanadRowsInvoiceSell, sanadRowsInvoiceBuy, sanadRowsCogs, hasPerm, weightedAvgCost, itemVatRate, unit2ToBase, activeItems, catAccResolver } from '@/lib/rules';
+import { Invoice, InvoiceRow, uid, invoiceTotals, rowCalc, sanadRowsInvoiceSell, sanadRowsInvoiceBuy, sanadRowsCogs, hasPerm, weightedAvgCost, itemVatRate, unit2ToBase, activeItems, catAccResolver, type WareMove, itemChain } from '@/lib/rules';
 import { faNum, faNumOpt } from '@/lib/format';
 import { todayStr, parseJ, toEnDigits } from '@/lib/jalali';
 import { MetalButton, Panel, Field, TextInput, NumberInput, DateInput, Select, Badge, Modal } from '@/components/ui';
 import PrintInvoice from './PrintInvoice';
 
-const KIND_LABEL = { sell: 'فاکتور فروش', buy: 'فاکتور خرید' };
+const KIND_LABEL: Record<Invoice['kind'], string> = { sell: 'فاکتور فروش', buy: 'فاکتور خرید', sellReturn: 'برگشت از فروش', buyReturn: 'برگشت از خرید' };
+const KIND_ICON: Record<Invoice['kind'], string> = { sell: 'cart', buy: 'box', sellReturn: 'exchange', buyReturn: 'exchange' };
 
 export default function Invoices({ params }: { params?: any }) {
-  const kind: 'sell' | 'buy' = params?.kind === 'buy' ? 'buy' : 'sell';
+  const kind: Invoice['kind'] = ['sell', 'buy', 'sellReturn', 'buyReturn'].includes(params?.kind) ? params.kind : 'sell';
   const { data, setData, showToast, settings, openModule } = useStore();
   const am = accMap(data.accounts);
   const me = currentPerms({ settings, data });
@@ -28,8 +29,10 @@ export default function Invoices({ params }: { params?: any }) {
     { date: todayStr(), partnerId: '', desc: '', rows: [] });
   const [open, setOpen] = useState(params?.mode === 'new');
 
+  const isSellSide = kind === 'sell' || kind === 'sellReturn';
+  const counterKey = kind === 'sell' ? 'sell' : kind === 'buy' ? 'buy' : kind === 'sellReturn' ? 'sellRet' : 'buyRet';
   const partnerOptions = data.partners
-    .filter(p => kind === 'sell' ? p.type === 'customer' || p.type === 'both' : p.type === 'supplier' || p.type === 'both')
+    .filter(p => isSellSide ? p.type === 'customer' || p.type === 'both' : p.type === 'supplier' || p.type === 'both')
     .map(p => ({ value: p.id, label: `${p.code} — ${p.title}` }));
 
   const addItemRow = () => {
@@ -75,11 +78,12 @@ export default function Invoices({ params }: { params?: any }) {
     if (!form.partnerId) { showToast('طرف حساب الزامی است', 'bad'); return; }
     const valid = form.rows.filter(r => r.itemId && r.qty > 0 && r.price > 0);
     if (!valid.length) { showToast('حداقل یک ردیف کالا با مقدار و مبلغ لازم است', 'bad'); return; }
-    const no = kind === 'sell' ? data.counters.sell : data.counters.buy;
+    const counterKey = kind === 'sell' ? 'sell' : kind === 'buy' ? 'buy' : kind === 'sellReturn' ? 'sellRet' : 'buyRet';
+    const no = (data.counters as any)[counterKey];
     const inv: Invoice = { id: uid(), no, date: form.date, kind, partnerId: form.partnerId, rows: valid, desc: form.desc, createdBy: me.userId || undefined };
     /* سرفصل درست از دسته کالا (بند ۵ پلن ۰۲) */
     const catCtx = { accOf: catAccResolver(data) };
-    let drafts = kind === 'sell' ? sanadRowsInvoiceSell(inv, am, catCtx) : sanadRowsInvoiceBuy(inv, am, catCtx);
+    let drafts = isSellSide ? sanadRowsInvoiceSell(inv, am, catCtx) : sanadRowsInvoiceBuy(inv, am, catCtx);
     /* فاز ۳-۷: حسابداری معکوس فاکتور فروش — سیستم انبار دائمی:
        بدهکار بهای تمام‌شده فروش‌رفته / بستانکار موجودی کالا (بهای خرید) */
     let cogsNote = '';
@@ -96,12 +100,37 @@ export default function Invoices({ params }: { params?: any }) {
     const auto = addSanadAuto(data, drafts, inv.date, `${KIND_LABEL[kind]} شماره ${no} — ${partnerById.get(inv.partnerId)?.title || ''}`, `${KIND_LABEL[kind]} ${no}`,
       { locked: settings.lockSanads, createdBy: me.userId || undefined });
     const sanadId = auto.sanad.id;
+    /* ---- قانون یکپارچگی ماده ۱ و ۴: حواله‌های متناظر خودکار ----
+       فاکتور خرید → رسید انبار (in)؛ فاکتور فروش → حواله خروج (out)؛ برگشت‌ها → حواله برگشت متناظر.
+       فاکتور «مبدأ» است و در موجودی شمرده می‌شود؛ حواله‌ها نمایشی و ارجاعی هستند (بدون دوبارشماری). */
+    const newMoves: WareMove[] = [];
+    let wareNo = data.counters.ware;
+    for (const r of valid) {
+      const it = itemById.get(r.itemId);
+      if (!it) continue;
+      /* انبار حواله: انبار متصل به گروه کالا (بند ۳ پلن ۰۲) و در نبود آن انبار مرکزی */
+      const chain = itemChain(data, it);
+      const whId = (chain.group?.warehouseId && data.warehouses.some(w => w.id === chain.group!.warehouseId))
+        ? chain.group!.warehouseId : data.warehouses[0]?.id;
+      if (!whId) continue;
+      wareNo++;
+      const moveKind: WareMove['kind'] = kind === 'buy' ? 'in' : kind === 'sell' ? 'out' : kind === 'buyReturn' ? 'in' : 'out';
+      /* برگشت از فروش = ورود کالا به انبار؛ برگشت از خرید = خروج از انبار */
+      const finalKind: WareMove['kind'] = kind === 'buy' ? 'in' : kind === 'sell' ? 'out' : kind === 'buyReturn' ? 'out' : 'in';
+      newMoves.push({
+        id: uid(), no: wareNo, date: form.date, kind: finalKind === moveKind ? moveKind : finalKind,
+        warehouseId: whId, itemId: r.itemId, qty: r.qty,
+        unitPrice: r.price, desc: `${KIND_LABEL[kind]} شماره ${no} — ${it.title}`,
+        sanadId, fromInvoiceId: inv.id, createdBy: me.userId || undefined,
+      });
+    }
     setData({
-      invoices: [...data.invoices, { ...inv, sanadId }],
+      invoices: [...data.invoices, { ...inv, sanadId, wareMoveIds: newMoves.map(m => m.id) }],
       sanads: auto.sanads,
-      counters: { ...auto.counters, [kind]: no + 1 } as any,
+      wareMoves: [...data.wareMoves, ...newMoves],
+      counters: { ...auto.counters, [counterKey]: no + 1, ware: wareNo + 1 } as any, // باگ شماره تکراری حواله — کشف در تست واقعی موج ۶
     });
-    showToast(`${KIND_LABEL[kind]} شماره ${no} ثبت شد — سند ${auto.sanad.no} صادر شد${settings.lockSanads ? ' (قفل‌شده)' : ''}${cogsNote}`);
+    showToast(`${KIND_LABEL[kind]} شماره ${no} ثبت شد — سند ${auto.sanad.no} صادر شد${newMoves.length ? ` + ${faNum(newMoves.length)} حواله انبار متناظر` : ''}${settings.lockSanads ? ' (قفل‌شده)' : ''}${cogsNote}`);
     setForm({ date: todayStr(), partnerId: '', desc: '', rows: [] });
     setOpen(false);
   };
@@ -111,9 +140,14 @@ export default function Invoices({ params }: { params?: any }) {
     const sanad = sanadById.get(inv.sanadId || '');
     if (sanad?.status === 'locked') { showToast('سند فاکتور قفل شده است (LOCK_SANADS) — ابتدا قفل را باز کنید', 'bad'); return; }
     if (!canDelete) { showToast('پرمیشن حذف فاکتور را ندارید', 'bad'); return; }
-    if (!window.confirm(`${KIND_LABEL[kind]} شماره ${inv.no} و سند آن حذف شود؟`)) return;
-    setData({ invoices: data.invoices.filter(x => x.id !== inv.id), sanads: data.sanads.filter(s => s.id !== inv.sanadId) });
-    showToast('حذف شد');
+    if (!window.confirm(`${KIND_LABEL[kind]} شماره ${inv.no} و سند و حواله‌های وابسته آن حذف شود؟`)) return;
+    const linkedIds = new Set(inv.wareMoveIds || []);
+    setData({
+      invoices: data.invoices.filter(x => x.id !== inv.id),
+      sanads: data.sanads.filter(s => s.id !== inv.sanadId),
+      wareMoves: data.wareMoves.filter(m => !linkedIds.has(m.id)),
+    });
+    showToast(`${KIND_LABEL[kind]} و سند و حواله‌های متناظر آن حذف شد (قانون یکپارچگی)`);
   };
 
   return (
@@ -123,11 +157,13 @@ export default function Invoices({ params }: { params?: any }) {
       <div className="tabbar">
         <button className={`tab${kind === 'sell' ? ' active' : ''}`} onClick={() => openModule('invoice', 'فاکتور فروش', { kind: 'sell' })}>فاکتور فروش</button>
         <button className={`tab${kind === 'buy' ? ' active' : ''}`} onClick={() => openModule('invoice', 'فاکتور خرید', { kind: 'buy' })}>فاکتور خرید</button>
+        <button className={`tab${kind === 'sellReturn' ? ' active' : ''}`} onClick={() => openModule('invoice', 'برگشت از فروش', { kind: 'sellReturn' })}>برگشت از فروش</button>
+        <button className={`tab${kind === 'buyReturn' ? ' active' : ''}`} onClick={() => openModule('invoice', 'برگشت از خرید', { kind: 'buyReturn' })}>برگشت از خرید</button>
         <span className="muted" style={{ padding: '0 10px' }}>فرم فعال: <b>{KIND_LABEL[kind]}</b></span>
       </div>
       <div className="toolbar">
         <MetalButton icon="docplus" variant="gold" onClick={() => { setOpen(true); if (!form.rows.length) addItemRow(); }}>صدور {KIND_LABEL[kind]}</MetalButton>
-        <span className="muted">شماره بعدی: {faNum(kind === 'sell' ? data.counters.sell : data.counters.buy)}</span>
+        <span className="muted">شماره بعدی: {faNum((data.counters as any)[counterKey ?? 'sell'])}</span>
         {settings.perpetual && kind === 'sell' && <Badge kind="info">انبار دائمی — حسابداری معکوس فعال</Badge>}
       </div>
 

@@ -16,6 +16,8 @@ import { saveTablePdf } from '@/lib/pdf';
 import { MetalButton, Badge } from '@/components/ui';
 import DataList, { DataCol } from '@/components/DataList';
 
+const INV_LABELS: Record<string, string> = { sell: 'فاکتور فروش', buy: 'فاکتور خرید', sellReturn: 'برگشت از فروش', buyReturn: 'برگشت از خرید' };
+
 type Mov = {
   key: string; date: string; side: 'in' | 'out'; type: string;
   refLabel: string; sanadId?: string; sanadNo?: number;
@@ -40,17 +42,34 @@ export default function Kardex({ itemId, onClose }: { itemId: string; onClose: (
     if (!item) return [];
     const raw: Omit<Mov, 'bal' | 'balRial'>[] = [];
     for (const inv of data.invoices) {
+      /* قانون یکپارچگی ماده ۴: فاکتور ساخته‌شده از رسید، نمایشی است — حرکت از حواله می‌آید */
+      if (inv.fromMoveId) continue;
       for (const r of inv.rows) {
         if (r.itemId !== item.id) continue;
         const partner = partnerById.get(inv.partnerId)?.title || '؟';
+        const label = INV_LABELS[inv.kind];
         if (inv.kind === 'buy') {
-          raw.push({ key: 'bi-' + r.id, date: inv.date, side: 'in', type: 'رسید خرید (فاکتور)', refLabel: `فاکتور خرید ${inv.no} — ${partner}`, sanadId: inv.sanadId, qty: r.qty, price: r.price, partnerTitle: partner });
-        } else {
-          raw.push({ key: 'si-' + r.id, date: inv.date, side: 'out', type: 'حواله فروش (فاکتور)', refLabel: `فاکتور فروش ${inv.no} — ${partner}`, sanadId: inv.sanadId, qty: r.qty, price: r.price, partnerTitle: partner });
+          raw.push({ key: 'bi-' + r.id, date: inv.date, side: 'in', type: 'رسید خرید (فاکتور)', refLabel: `${label} ${inv.no} — ${partner}`, sanadId: inv.sanadId, qty: r.qty, price: r.price, partnerTitle: partner });
+        } else if (inv.kind === 'sell') {
+          raw.push({ key: 'si-' + r.id, date: inv.date, side: 'out', type: 'حواله فروش (فاکتور)', refLabel: `${label} ${inv.no} — ${partner}`, sanadId: inv.sanadId, qty: r.qty, price: r.price, partnerTitle: partner });
+        } else if (inv.kind === 'sellReturn') {
+          raw.push({ key: 'sr-' + r.id, date: inv.date, side: 'in', type: 'برگشت از فروش', refLabel: `${label} ${inv.no} — ${partner}`, sanadId: inv.sanadId, qty: r.qty, price: r.price, partnerTitle: partner });
+        } else if (inv.kind === 'buyReturn') {
+          raw.push({ key: 'br-' + r.id, date: inv.date, side: 'out', type: 'برگشت به فروشنده', refLabel: `${label} ${inv.no} — ${partner}`, sanadId: inv.sanadId, qty: r.qty, price: r.price, partnerTitle: partner });
         }
       }
     }
     for (const m of data.wareMoves) {
+      /* حواله ساخته‌شده از فاکتور، نمایشی است — حرکت از فاکتور مبدأ می‌آید */
+      if (m.fromInvoiceId && (m.kind === 'in' || m.kind === 'out')) continue;
+      /* فاکتور ساخته‌شده از رسید: فاکتور نمایشی است (skip می‌شود بالا) و حواله شمرده می‌شود */
+      if (m.itemId !== item.id && m.toItemId !== item.id) continue;
+      if (m.kind === 'convert' && m.toItemId === item.id) {
+        /* ورود کالای مقصد در تبدیل */
+        const wh = whById.get(m.warehouseId)?.title || '؟';
+        raw.push({ key: 'mcv-i-' + m.id, date: m.date, side: 'in', type: 'ورود از تبدیل کالا', refLabel: `حواله تبدیل ${m.no} — ${wh}`, sanadId: m.sanadId, qty: m.toQty || 0, price: m.toUnitPrice || 0, whTitle: wh });
+        if (m.itemId !== item.id) continue;
+      }
       if (m.itemId !== item.id) continue;
       const wh = whById.get(m.warehouseId)?.title || '؟';
       if (m.kind === 'in') {
@@ -61,6 +80,10 @@ export default function Kardex({ itemId, onClose }: { itemId: string; onClose: (
         raw.push({ key: 'mw-' + m.id, date: m.date, side: 'out', type: 'حواله ضایعات', refLabel: `حواله ضایعات ${m.no} — ${wh}`, sanadId: m.sanadId, qty: m.qty, price: m.unitPrice, whTitle: wh });
       } else if (m.kind === 'carriage') {
         raw.push({ key: 'mcr-' + m.id, date: m.date, side: 'out', type: 'حواله حمل‌ونقل', refLabel: `حواله حمل ${m.no} — ${wh}`, sanadId: m.sanadId, qty: m.qty, price: m.unitPrice, whTitle: wh });
+      } else if (m.kind === 'out') {
+        raw.push({ key: 'mo-' + m.id, date: m.date, side: 'out', type: 'حواله خروج', refLabel: `حواله خروج ${m.no} — ${wh}`, sanadId: m.sanadId, qty: m.qty, price: m.unitPrice, whTitle: wh });
+      } else if (m.kind === 'convert') {
+        raw.push({ key: 'mcv-o-' + m.id, date: m.date, side: 'out', type: 'خروج به تبدیل', refLabel: `حواله تبدیل ${m.no} — ${wh}`, sanadId: m.sanadId, qty: m.qty, price: m.unitPrice, whTitle: wh });
       } else if (m.kind === 'transfer') {
         const to = whById.get(m.toWarehouseId || '')?.title || '؟';
         raw.push({ key: 'mt-o-' + m.id, date: m.date, side: 'out', type: 'انتقال به انبار', refLabel: `انتقال انبار ${m.no}: ${wh} ← ${to}`, sanadId: m.sanadId, qty: m.qty, price: m.unitPrice, whTitle: wh });

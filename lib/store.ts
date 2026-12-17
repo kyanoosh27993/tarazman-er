@@ -80,7 +80,7 @@ export type Data = {
   itemGroups: ItemGroup[];      // گروه‌های کالا و خدمات (مثل حساب کل)
   itemSubs: ItemSub[];          // زیرگروه‌ها (مثل کل)
   itemCats: ItemCat[];          // دسته‌ها با سرفصل‌های مالی (مثل معین)
-  counters: { sanad: number; sell: number; buy: number; treasury: number; petty: number; proforma: number; invCount: number; moadian: number; sms: number; ware: number; guar: number; checkbook: number; production: number };
+  counters: { sanad: number; sell: number; buy: number; sellRet: number; buyRet: number; treasury: number; petty: number; proforma: number; invCount: number; moadian: number; sms: number; ware: number; guar: number; checkbook: number; production: number };
 };
 
 export type Toast = { msg: string; kind: 'ok' | 'bad' | 'info' } | null;
@@ -157,6 +157,10 @@ export function seedAccounts(): Account[] {
   const m8101 = m('m8101', '8101', 'اسناد تضمینی دریافتی (دیگران نزد ما)', 'k81', 'memo', 'debtor');
   const m8102 = m('m8102', '8102', 'اسناد تضمینی پرداختی (ما نزد دیگران)', 'k81', 'memo', 'creditor');
   const m8103 = m('m8103', '8103', 'طرف حساب انتظامی تضمین‌ها', 'k81', 'memo', 'both');
+  /* موج ۶ پلن ۰۲ — انتقال بین انبارها (انتظامی) + اختلاف بهای تبدیل کالا */
+  const m8104 = m('m8104', '8104', 'انتقال بین انبارها — مبدأ (بستانکار)', 'k81', 'memo', 'creditor');
+  const m8105 = m('m8105', '8105', 'انتقال بین انبارها — مقصد (بدهکار)', 'k81', 'memo', 'debtor');
+  const m5206 = m('m5206', '5206', 'اختلاف بهای تبدیل کالا', 'k51', 'expense', 'debtor');
   const leaf = (id: string, code: string, title: string, pid: string, group: Account['group'], kind: Account['kind']) =>
     ({ id, code, title, level: 4, parentId: pid, group, kind, isLeaf: true } as Account);
   const L: Account[] = [
@@ -182,11 +186,14 @@ export function seedAccounts(): Account[] {
     leaf('l5202', '520201', 'بیمه تامین اجتماعی', 'm5202', 'expense', 'debtor'),
     leaf('l5203', '520301', 'هزینه‌های اداری', 'm5203', 'expense', 'debtor'),
     leaf('l8101', '810101', 'اسناد تضمینی دریافتی', 'm8101', 'memo', 'debtor'),
+    leaf('l8104', '810401', 'انتقال بین انبارها — مبدأ', 'm8104', 'memo', 'creditor'),
+    leaf('l8105', '810501', 'انتقال بین انبارها — مقصد', 'm8105', 'memo', 'debtor'),
+    leaf('l5206', '520601', 'اختلاف بهای تبدیل کالا', 'm5206', 'expense', 'debtor'),
     leaf('l8102', '810201', 'اسناد تضمینی پرداختی', 'm8102', 'memo', 'creditor'),
     leaf('l8103', '810301', 'طرف حساب انتظامی تضمین‌ها', 'm8103', 'memo', 'both'),
   ];
   return [g1, g2, g3, g4, g5, k11, k12, k21, k31, k41, k51, g8, k81,
-    m1101, m1102, m1103, m1104, m1105, m1201, m2101, m2102, m2103, m2104, m2105, m2106, m3101, m3102, m4101, m5101, m5102, m5201, m5202, m5203, m8101, m8102, m8103, ...L];
+    m1101, m1102, m1103, m1104, m1105, m1201, m2101, m2102, m2103, m2104, m2105, m2106, m3101, m3102, m4101, m5101, m5102, m5201, m5202, m5203, m8101, m8102, m8103, m8104, m8105, m5206, ...L];
 }
 
 export function seedData(): Data {
@@ -294,7 +301,7 @@ export function seedData(): Data {
     warehouses, wareMoves: [], currencies, smsCfg: { provider: 'sim', apiKey: '', sender: '', origin: '' },
     itemGroups, itemSubs, itemCats,
     guarantees: [], checkbooks: [], productions: [],
-    counters: { sanad: 2, sell: 1, buy: 1, treasury: 1, petty: 1, proforma: 1, invCount: 1, moadian: 1, sms: 1, ware: 1, guar: 1, checkbook: 1, production: 1 } };
+    counters: { sanad: 2, sell: 1, buy: 1, sellRet: 1, buyRet: 1, treasury: 1, petty: 1, proforma: 1, invCount: 1, moadian: 1, sms: 1, ware: 1, guar: 1, checkbook: 1, production: 1 } };
 }
 
 const defaultSettings: Settings = {
@@ -311,7 +318,7 @@ const emptyData: Data = { accounts: [], sanads: [], treasuries: [], items: [], p
   warehouses: [], wareMoves: [], currencies: [], smsCfg: { provider: 'sim', apiKey: '', sender: '', origin: '' },
   guarantees: [], checkbooks: [], productions: [],
   itemGroups: [], itemSubs: [], itemCats: [],
-  counters: { sanad: 1, sell: 1, buy: 1, treasury: 1, petty: 1, proforma: 1, invCount: 1, moadian: 1, sms: 1, ware: 1, guar: 1, checkbook: 1, production: 1 } };
+  counters: { sanad: 1, sell: 1, buy: 1, sellRet: 1, buyRet: 1, treasury: 1, petty: 1, proforma: 1, invCount: 1, moadian: 1, sms: 1, ware: 1, guar: 1, checkbook: 1, production: 1 } };
 
 /** پرکردن فیلدهای جدید داده برای نسخه‌های ذخیره‌شده قبلی */
 function fillMissing(d: Partial<Data> | undefined): Data {
@@ -319,7 +326,7 @@ function fillMissing(d: Partial<Data> | undefined): Data {
   if (!d) return base;
   const out = {
     ...base, ...d,
-    counters: { ...base.counters, ware: 1, guar: 1, checkbook: 1, production: 1, ...(d.counters || {}) },
+    counters: { ...base.counters, ware: 1, guar: 1, checkbook: 1, production: 1, sellRet: 1, buyRet: 1, ...(d.counters || {}) },
     wooCfg: { ...base.wooCfg, ...(d.wooCfg || {}) },
     company: { ...base.company, ...(d.company || {}) },
     floatGroups: d.floatGroups || [],
@@ -411,6 +418,34 @@ function ensureDefaultAccounts(accounts: Account[]): Account[] {
       out.push(
         { id: 'm5205', code: '5205', title: 'حمل و نقل', level: 3, parentId: k51.id, group: 'expense', kind: 'debtor', isLeaf: false },
         { id: 'l5205', code: '520501', title: 'حمل و نقل', level: 4, parentId: 'm5205', group: 'expense', kind: 'debtor', isLeaf: true },
+      );
+    }
+  }
+  /* موج ۶ پلن ۰۲ — قانون یکپارچگی: 5206 اختلاف بهای تبدیل کالا + 8104/8105 انتقال بین انبارها (انتظامی) */
+  if (!has('5206')) {
+    const k51 = out.find(a => a.code === '51');
+    if (k51) {
+      out.push(
+        { id: 'm5206', code: '5206', title: 'اختلاف بهای تبدیل کالا', level: 3, parentId: k51.id, group: 'expense', kind: 'debtor', isLeaf: false },
+        { id: 'l5206', code: '520601', title: 'اختلاف بهای تبدیل کالا', level: 4, parentId: 'm5206', group: 'expense', kind: 'debtor', isLeaf: true },
+      );
+    }
+  }
+  if (!has('8104')) {
+    const k81 = out.find(a => a.code === '81');
+    if (k81) {
+      out.push(
+        { id: 'm8104', code: '8104', title: 'انتقال بین انبارها — مبدأ (بستانکار)', level: 3, parentId: k81.id, group: 'memo', kind: 'creditor', isLeaf: false },
+        { id: 'l8104', code: '810401', title: 'انتقال بین انبارها — مبدأ', level: 4, parentId: 'm8104', group: 'memo', kind: 'creditor', isLeaf: true },
+      );
+    }
+  }
+  if (!has('8105')) {
+    const k81 = out.find(a => a.code === '81');
+    if (k81) {
+      out.push(
+        { id: 'm8105', code: '8105', title: 'انتقال بین انبارها — مقصد (بدهکار)', level: 3, parentId: k81.id, group: 'memo', kind: 'debtor', isLeaf: false },
+        { id: 'l8105', code: '810501', title: 'انتقال بین انبارها — مقصد', level: 4, parentId: 'm8105', group: 'memo', kind: 'debtor', isLeaf: true },
       );
     }
   }
@@ -562,6 +597,9 @@ export function accMap(accounts: Account[]): AccMap {
     guarCounter: findAccByCode(accounts, DEFAULT_CODES.guarCounter),
     wasteExp: findAccByCode(accounts, DEFAULT_CODES.wasteExp),
     carriageExp: findAccByCode(accounts, DEFAULT_CODES.carriageExp),
+    transIn: findAccByCode(accounts, DEFAULT_CODES.transIn),
+    transOut: findAccByCode(accounts, DEFAULT_CODES.transOut),
+    convertDiff: findAccByCode(accounts, DEFAULT_CODES.convertDiff),
     ovhAbsorbed: findAccByCode(accounts, DEFAULT_CODES.ovhAbsorbed),
   };
 }

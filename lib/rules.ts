@@ -371,10 +371,19 @@ export type InvoiceRow = {
 };
 
 export type Invoice = {
-  id: string; no: number; date: string; kind: 'sell' | 'buy';
+  id: string; no: number; date: string;
+  /** موج ۶ پلن ۰۲ — برگشت از فروش/خرید (قانون یکپارچگی ماده ۱) */
+  kind: 'sell' | 'buy' | 'sellReturn' | 'buyReturn';
   partnerId: string; rows: InvoiceRow[]; desc: string; sanadId?: string;
   taxNo?: string;     // شماره مالیاتی صدورشده روی خروجی رسمی
   createdBy?: string;
+  /* ---- قانون یکپارچگی — ماده ۴ (قاعده مبدأ) ---- */
+  /** حواله متناظر (از فاکتور ساخته شده) — موجودی این فاکتور شمرده می‌شود و حواله نمایشی است */
+  wareMoveIds?: string[];
+  /** رسید انبار مبدأ (از رسید ساخته شده) — این فاکتور نمایشی است و موجودی از حواله شمرده می‌شود */
+  fromMoveId?: string;
+  /** فاکتور مبدأ برای برگشت‌ها (اختیاری) */
+  refInvoiceId?: string;
 };
 
 export type CheckStatus = 'flow' | 'collected' | 'bounced' | 'spent' | 'canceled';
@@ -711,6 +720,15 @@ export function sanadRowsInvoiceSell(inv: Invoice, acc: AccMap, ctx?: CatAccCtx)
     const key = h?.salesAccId || acc.sales;
     netBy.set(key, (netBy.get(key) || 0) + (r.qty * r.price - r.discount));
   }
+  /* موج ۶ — برگشت از فروش: معکوس فاکتور فروش (قانون یکپارچگی ماده ۱) */
+  if (inv.kind === 'sellReturn') {
+    const rows: RowDraft[] = [
+      ...[...netBy.entries()].map(([accountId, sum]) => ({ accountId, desc: `برگشت از فروش — فاکتور برگشت شماره ${inv.no}`, bed: sum })),
+      ...(t.vat ? [{ accountId: acc.vatOut, desc: `مالیات برگشت از فروش ${inv.no}`, bed: t.vat }] : []),
+      { accountId: acc.ar, desc: `برگشت از فروش شماره ${inv.no}`, bes: t.total },
+    ] as RowDraft[];
+    return rows;
+  }
   const rows: RowDraft[] = [
     { accountId: acc.ar, desc: `فاکتور فروش شماره ${inv.no}`, bed: t.total },
     ...[...netBy.entries()].map(([accountId, sum]) => ({ accountId, desc: `فروش فاکتور شماره ${inv.no}`, bes: sum })),
@@ -860,6 +878,15 @@ export function sanadRowsInvoiceBuy(inv: Invoice, acc: AccMap, ctx?: CatAccCtx):
     const h = ctx?.accOf?.(r.itemId);
     const key = h?.purchAccId || acc.purchases;
     netBy.set(key, (netBy.get(key) || 0) + (r.qty * r.price - r.discount));
+  }
+  /* موج ۶ — برگشت از خرید: معکوس فاکتور خرید (قانون یکپارچگی ماده ۱) */
+  if (inv.kind === 'buyReturn') {
+    const rows: RowDraft[] = [
+      { accountId: acc.ap, desc: `برگشت از خرید شماره ${inv.no}`, bed: t.total },
+      ...[...netBy.entries()].map(([accountId, sum]) => ({ accountId, desc: `برگشت خرید — فاکتور برگشت شماره ${inv.no}`, bes: sum })),
+      ...(t.vat ? [{ accountId: acc.vatIn, desc: `مالیات برگشت از خرید ${inv.no}`, bes: t.vat }] : []),
+    ] as RowDraft[];
+    return rows;
   }
   const rows: RowDraft[] = [...netBy.entries()].map(([accountId, sum]) => ({ accountId, desc: `خرید فاکتور شماره ${inv.no}`, bed: sum }));
   if (t.vat) rows.push({ accountId: acc.vatIn, desc: `مالیات ارزش افزوده خرید فاکتور ${inv.no}`, bed: t.vat });
@@ -1141,6 +1168,7 @@ export type AccMap = {
   salaryTaxPay: string; insPayable: string; cogs: string;
   guarRecv: string; guarIssued: string; guarCounter: string; // انتظامی تضمینی (بند ۱۸)
   wasteExp: string; carriageExp: string; ovhAbsorbed: string; // موج ۹ — بند ۲۲: ضایعات/حمل/سربار جذب‌شده
+  transIn: string; transOut: string; convertDiff: string; // موج ۶ — انتقال انتظامی + اختلاف تبدیل
 };
 
 /** پیدا کردن حساب پیش‌فرض بر اساس کد معین (ساختار کدینگ استاندارد)
@@ -1160,6 +1188,7 @@ export const DEFAULT_CODES = {
   inventory: '1201', salaryExp: '5201', insEmpExp: '5202', adminExp: '5203',
   salaryTaxPay: '2105', insPayable: '2106', cogs: '5102',
   wasteExp: '5204', carriageExp: '5205', ovhAbsorbed: '5103', // موج ۹ — بند ۲۲: ضایعات/حمل/سربار جذب‌شده
+  transIn: '8105', transOut: '8104', convertDiff: '5206', // موج ۶ — انتقال انتظامی + اختلاف بهای تبدیل
   guarRecv: '8101', guarIssued: '8102', guarCounter: '8103', // انتظامی تضمینی (بند ۱۸)
 } as const;
 
@@ -1557,7 +1586,7 @@ export function invoiceTaxNo(company: CompanyInfo, inv: Invoice): string {
 /* ---------------- انبارها ---------------- */
 
 export type Warehouse = { id: string; code: string; title: string; keeper: string };
-export type WareMoveKind = 'in' | 'consume' | 'transfer' | 'waste' | 'carriage';
+export type WareMoveKind = 'in' | 'out' | 'consume' | 'transfer' | 'waste' | 'carriage' | 'convert';
 export type WareMove = {
   id: string; no: number; date: string; kind: WareMoveKind;
   warehouseId: string; toWarehouseId?: string;
@@ -1565,6 +1594,15 @@ export type WareMove = {
   desc: string; sanadId?: string; createdBy?: string;
   /** ارجاع دستور تولید مبدأ (موج ۹) */
   productionId?: string;
+  /* ---- قانون یکپارچگی — ماده ۴ (قاعده مبدأ) ---- */
+  /** فاکتور مبدأ (حواله از فاکتور ساخته شده) — موجودی از فاکتور شمرده می‌شود */
+  fromInvoiceId?: string;
+  /** فاکتور متناظر ساخته‌شده از این رسید (رسید مبدأ است) — موجودی از حواله شمرده می‌شود */
+  linkedInvoiceId?: string;
+  /** تبدیل کالا به کالا (بند قانون یکپارچگی — ماده ۱): خروج itemId و ورود toItemId با toQty */
+  toItemId?: string;
+  toQty?: number;
+  toUnitPrice?: number; // بهای واحد کالای مقصد در تبدیل
 };
 
 /** دستور تولید (موج ۹ — بند ۲۲): حواله مواد + رسید محصول با بهای محاسبه‌شده از ریسیپی + سند خودکار پیش‌نویس */
@@ -1583,14 +1621,24 @@ export type ProductionDoc = {
 export function bookStock(data: { invoices: Invoice[]; wareMoves: WareMove[] }, itemId: string): number {
   let q = 0;
   for (const inv of data.invoices) {
+    /* قانون یکپارچگی ماده ۴: فاکتور مبدأ شمرده می‌شود؛ فاکتور ساخته‌شده از رسید، نمایشی است (حواله شمرده می‌شود) */
+    if (inv.fromMoveId) continue;
     if (inv.kind === 'buy') for (const r of inv.rows) if (r.itemId === itemId) q += r.qty;
     if (inv.kind === 'sell') for (const r of inv.rows) if (r.itemId === itemId) q -= r.qty;
+    if (inv.kind === 'buyReturn') for (const r of inv.rows) if (r.itemId === itemId) q -= r.qty;   // برگشت به فروشنده
+    if (inv.kind === 'sellReturn') for (const r of inv.rows) if (r.itemId === itemId) q += r.qty;  // برگشت از مشتری
   }
   for (const m of data.wareMoves) {
-    if (m.itemId !== itemId) continue;
-    if (m.kind === 'in') q += m.qty;
-    if (m.kind === 'consume') q -= m.qty;
-    if (m.kind === 'transfer') { q += 0; } // انتقال، موجودی کل را عوض نمی‌کند
+    /* حواله ساخته‌شده از فاکتور، نمایشی است (فاکتور مبدأ شمرده می‌شود) */
+    if (m.fromInvoiceId && (m.kind === 'in' || m.kind === 'out')) continue;
+    if (m.itemId === itemId) {
+      if (m.kind === 'in') q += m.qty;
+      if (m.kind === 'out' || m.kind === 'consume' || m.kind === 'waste' || m.kind === 'carriage') q -= m.qty;
+      if (m.kind === 'transfer') { q += 0; } // انتقال، موجودی کل را عوض نمی‌کند
+      if (m.kind === 'convert') q -= m.qty;  // تبدیل: خروج کالای مبدأ
+    }
+    /* تبدیل کالا: ورود کالای مقصد با ضریب */
+    if (m.kind === 'convert' && m.toItemId === itemId) q += (m.toQty || 0);
   }
   return q;
 }
@@ -1601,18 +1649,27 @@ export function warehouseStock(data: { warehouses: Warehouse[]; invoices: Invoic
   let q = 0;
   const isMain = whId === mainWh?.id;
   for (const inv of data.invoices) {
-    if (inv.kind === 'buy' && isMain) for (const r of inv.rows) if (r.itemId === itemId) q += r.qty;
-    if (inv.kind === 'sell' && isMain) for (const r of inv.rows) if (r.itemId === itemId) q -= r.qty;
+    if (inv.fromMoveId) continue; // قانون یکپارچگی ماده ۴
+    if (isMain) {
+      if (inv.kind === 'buy') for (const r of inv.rows) if (r.itemId === itemId) q += r.qty;
+      if (inv.kind === 'sell') for (const r of inv.rows) if (r.itemId === itemId) q -= r.qty;
+      if (inv.kind === 'buyReturn') for (const r of inv.rows) if (r.itemId === itemId) q -= r.qty;
+      if (inv.kind === 'sellReturn') for (const r of inv.rows) if (r.itemId === itemId) q += r.qty;
+    }
   }
   for (const m of data.wareMoves) {
-    if (m.itemId !== itemId) continue;
-    if (m.kind === 'in' && m.warehouseId === whId) q += m.qty;
-    if (m.kind === 'consume' && m.warehouseId === whId) q -= m.qty;
-    if (m.kind === 'transfer') {
-      if (m.warehouseId === whId) q -= m.qty;
-      if (m.toWarehouseId === whId) q += m.qty;
-      if (isMain && m.warehouseId === mainWh?.id && m.toWarehouseId !== mainWh?.id) q -= m.qty; // خروج از مرکزی
+    if (m.fromInvoiceId && (m.kind === 'in' || m.kind === 'out')) continue;
+    if (m.itemId === itemId) {
+      if (m.kind === 'in' && m.warehouseId === whId) q += m.qty;
+      if ((m.kind === 'out' || m.kind === 'consume' || m.kind === 'waste' || m.kind === 'carriage') && m.warehouseId === whId) q -= m.qty;
+      if (m.kind === 'transfer') {
+        if (m.warehouseId === whId) q -= m.qty;
+        if (m.toWarehouseId === whId) q += m.qty;
+        if (isMain && m.warehouseId === mainWh?.id && m.toWarehouseId !== mainWh?.id) q -= m.qty; // خروج از مرکزی
+      }
+      if (m.kind === 'convert' && m.warehouseId === whId) q -= m.qty;
     }
+    if (m.kind === 'convert' && m.toItemId === itemId && m.warehouseId === whId) q += (m.toQty || 0);
   }
   return q;
 }
@@ -1629,6 +1686,7 @@ export function weightedAvgCost(data: { invoices: Invoice[]; wareMoves: WareMove
   }
   for (const m of data.wareMoves) {
     if (m.itemId !== itemId || m.kind !== 'in') continue;
+    if (m.fromInvoiceId) continue; // رسید نمایشی فاکتور — بهای خرید از فاکتور مبدأ شمرده می‌شود
     qty += m.qty; val += m.qty * m.unitPrice;
   }
   return qty > 0 ? Math.round(val / qty) : fallback;
@@ -1636,6 +1694,27 @@ export function weightedAvgCost(data: { invoices: Invoice[]; wareMoves: WareMove
 
 /** سند خودکار حواله انبار */
 export function sanadRowsWareMove(m: WareMove, acc: AccMap, counterAccId: string): RowDraft[] {
+  /* موج ۶ — انتقال بین انبارها: سند انتظامی ۸۱۰۴/۸۱۰۵ (بدون اثر بر سود و زیان — قانون یکپارچگی ماده ۱) */
+  if (m.kind === 'transfer') {
+    return [
+      { accountId: acc.transIn, desc: `انتقال به انبار مقصد — حواله ${m.no}`, bed: m.qty * m.unitPrice },
+      { accountId: acc.transOut, desc: `انتقال از انبار مبدأ — حواله ${m.no}`, bes: m.qty * m.unitPrice },
+    ];
+  }
+  /* موج ۶ — تبدیل کالا به کالا: بدهکار موجودی مقصد / بستانکار موجودی مبدأ + اختلاف به ۵۲۰۶ */
+  if (m.kind === 'convert') {
+    const outVal = m.qty * m.unitPrice;
+    const inVal = (m.toQty || 0) * (m.toUnitPrice || 0);
+    const diff = inVal - outVal; // مثبت = بهای ورود بیشتر → بستانکار اختلاف؛ منفی = هزینه اختلاف
+    const rows: RowDraft[] = [
+      { accountId: acc.inventory, desc: `ورود کالای تبدیل‌شده — حواله تبدیل ${m.no}`, bed: inVal },
+      { accountId: acc.inventory, desc: `خروج کالای مبدأ — حواله تبدیل ${m.no}`, bes: outVal },
+    ];
+    /* باگ کشف‌شده در تست واقعی موج ۶: جهت اختلاف معکوس بود و سند متوازن نمی‌شد */
+    if (diff > 0) rows.push({ accountId: acc.convertDiff, desc: `اختلاف بهای تبدیل کالا — حواله ${m.no}`, bes: diff });
+    if (diff < 0) rows.push({ accountId: acc.convertDiff, desc: `اختلاف بهای تبدیل کالا — حواله ${m.no}`, bed: -diff });
+    return rows;
+  }
   if (m.kind === 'in') {
     return [
       { accountId: acc.inventory, desc: `رسید انبار شماره ${m.no}`, bed: m.qty * m.unitPrice },
