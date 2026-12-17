@@ -30,6 +30,7 @@ import Ledger from './Ledger';
 import FloatReport from './FloatReport';
 import Guarantees from './Guarantees';
 import Checkbooks from './Checkbooks';
+import DailyConsolidated from './DailyConsolidated';
 import ComingSoon from './ComingSoon';
 
 export type ModuleComp = (props: { params?: any }) => React.ReactNode;
@@ -38,6 +39,7 @@ export const MODULES: Record<string, ModuleComp> = {
   dashboard: () => <Dashboard />,
   accounts: () => <ChartOfAccounts />,
   sanad: (p) => <SanadModule params={p?.params} />,
+  dailyconsol: () => <DailyConsolidated />,
   treasury: (p) => <Treasury params={p?.params} />,
   checks: (p) => <Checks params={p?.params} />,
   petty: (p) => <PettyCash params={p?.params} />,
@@ -84,6 +86,7 @@ export const MENU: MenuGroup[] = [
       { label: 'کدینگ حساب‌ها', module: 'accounts', title: 'کدینگ حساب‌ها', icon: 'tree' },
       { label: 'مرور حساب‌ها', module: 'accreview', title: 'مرور حساب‌ها', icon: 'search' },
       { label: 'سند دستی', module: 'sanad', title: 'سند دستی', icon: 'doc' },
+      { label: 'سند تجمیعی روزانه', module: 'dailyconsol', title: 'سند تجمیعی روزانه (موج ۸)', icon: 'journal' },
       { label: 'دفتر روزنامه', module: 'reports', title: 'دفتر روزنامه', icon: 'journal', params: { tab: 'journal' } },
       { label: 'تراز آزمایشی', module: 'reports', title: 'تراز آزمایشی', icon: 'scale', params: { tab: 'trial' } },
       { label: 'بستن سال مالی', module: 'yearend', title: 'بستن سال مالی', icon: 'exchange' },

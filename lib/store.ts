@@ -80,6 +80,8 @@ export type Data = {
   itemGroups: ItemGroup[];      // گروه‌های کالا و خدمات (مثل حساب کل)
   itemSubs: ItemSub[];          // زیرگروه‌ها (مثل کل)
   itemCats: ItemCat[];          // دسته‌ها با سرفصل‌های مالی (مثل معین)
+  /* موج ۸ پلن ۰۲ — تائید روز اسناد تجمیعی */
+  dayConfirms: { id: string; date: string; kind: string; sig: string; at: string; by: string }[];
   counters: { sanad: number; sell: number; buy: number; sellRet: number; buyRet: number; treasury: number; petty: number; proforma: number; invCount: number; moadian: number; sms: number; ware: number; guar: number; checkbook: number; production: number };
 };
 
@@ -300,7 +302,7 @@ export function seedData(): Data {
     floatGroups, floats, verifiers, roles, users, company,
     warehouses, wareMoves: [], currencies, smsCfg: { provider: 'sim', apiKey: '', sender: '', origin: '' },
     itemGroups, itemSubs, itemCats,
-    guarantees: [], checkbooks: [], productions: [],
+    guarantees: [], checkbooks: [], productions: [], dayConfirms: [],
     counters: { sanad: 2, sell: 1, buy: 1, sellRet: 1, buyRet: 1, treasury: 1, petty: 1, proforma: 1, invCount: 1, moadian: 1, sms: 1, ware: 1, guar: 1, checkbook: 1, production: 1 } };
 }
 
@@ -316,7 +318,7 @@ const emptyData: Data = { accounts: [], sanads: [], treasuries: [], items: [], p
   floatGroups: [], floats: [], verifiers: [], roles: [], users: [],
   company: { title: '', nationalId: '', economicCode: '', address: '', phone: '', moadianSellerId: '' },
   warehouses: [], wareMoves: [], currencies: [], smsCfg: { provider: 'sim', apiKey: '', sender: '', origin: '' },
-  guarantees: [], checkbooks: [], productions: [],
+  guarantees: [], checkbooks: [], productions: [], dayConfirms: [],
   itemGroups: [], itemSubs: [], itemCats: [],
   counters: { sanad: 1, sell: 1, buy: 1, sellRet: 1, buyRet: 1, treasury: 1, petty: 1, proforma: 1, invCount: 1, moadian: 1, sms: 1, ware: 1, guar: 1, checkbook: 1, production: 1 } };
 
@@ -341,6 +343,7 @@ function fillMissing(d: Partial<Data> | undefined): Data {
     guarantees: d.guarantees || [],       // بند ۱۸ (موج ۵)
     checkbooks: d.checkbooks || [],       // بند ۱۹ (موج ۵)
     productions: d.productions || [],     // بند ۲۲ (موج ۹)
+    dayConfirms: d.dayConfirms || [],     // موج ۸ پلن ۰۲ — تائید روز اسناد تجمیعی
     itemGroups: d.itemGroups || [],       // موج ۲ پلن ۰۲ — کدینگ سه‌سطحی کالا
     itemSubs: d.itemSubs || [],
     itemCats: d.itemCats || [],

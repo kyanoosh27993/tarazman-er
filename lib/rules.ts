@@ -1860,6 +1860,129 @@ export function integrationAudit(data: {
   return issues;
 }
 
+/* ---------------- موج ۸ پلن ۰۲ — سند تجمیعی روزانه لحظه‌ای ----------------
+   خواسته کارفرما: در پایان هر روز فقط یک سند تجمیعی برای هر نوع (خرید/فروش/برگشتی‌ها/
+   انبار/خزانه/چک/تنخواه/تولید)؛ ثبت لحظه‌ای (محاسبه زنده از مبدأها)، شرح هر سطر با
+   شماره اسناد مبدأ، دریل دومرحله‌ای (سطر ← لیست مبدأها ← پنجره خود مبدأ) و تائید روز.
+   مبنای تجمیع = تاریخ «سند مالی» هر مبدأ (طبق ماده ۵ قانون — بازتاب لحظه‌ای، بدون همگام‌سازی) */
+export type ConsolKind = 'buy' | 'sell' | 'sellReturn' | 'buyReturn' | 'warehouse' | 'treasury' | 'checks' | 'petty' | 'production';
+
+export const CONSOL_KIND_LABEL: Record<ConsolKind, string> = {
+  buy: 'خرید', sell: 'فروش', sellReturn: 'برگشت از فروش', buyReturn: 'برگشت از خرید',
+  warehouse: 'انبار (رسید/حواله مستقل)', treasury: 'خزانه‌داری', checks: 'چک‌ها', petty: 'تنخواه', production: 'تولید',
+};
+
+export type ConsolOrigin = {
+  module: string;     // ماژول باز کردن (دریل مرحله ۲)
+  docId: string;
+  no: number;         // شماره سند مبدأ (فاکتور/حواله/...)
+  label: string;      // شرح کامل برای نمایش
+  sanadId?: string;   // سند مالی خود مبدأ
+  amount: number;     // جمع بدهکار سند مبدأ (مبنای نمایش)
+};
+
+export type ConsolRow = {
+  accountId: string;
+  code: string; title: string;
+  bed: number; bes: number;
+  origins: ConsolOrigin[];  // مبدأهای این سطر (دریل مرحله ۱)
+};
+
+export type ConsolGroup = {
+  kind: ConsolKind;
+  label: string;
+  origins: ConsolOrigin[];
+  rows: ConsolRow[];
+  bedTotal: number; besTotal: number;
+  balanced: boolean;
+};
+
+/** امضای گروه تجمیعی برای تشخیص تغییر مبدأها پس از تائید روز */
+export function consolOriginSig(origins: ConsolOrigin[]): string {
+  return origins.map(o => `${o.docId}:${o.amount}`).sort().join('|');
+}
+
+export function dailyConsolidation(data: {
+  invoices: Invoice[]; wareMoves: WareMove[]; treasuries: TreasuryDoc[]; checks: CheckDoc[];
+  petty: PettyDoc[]; productions: ProductionDoc[]; sanads: Sanad[]; accounts: Account[];
+}, date: string): ConsolGroup[] {
+  const sanadById = new Map(data.sanads.map(s => [s.id, s]));
+  const accById = new Map(data.accounts.map(a => [a.id, a]));
+  const invKindLabel: Record<Invoice['kind'], string> = { sell: 'فاکتور فروش', buy: 'فاکتور خرید', sellReturn: 'برگشت از فروش', buyReturn: 'برگشت از خرید' };
+  const wmLabel: Record<WareMoveKind, string> = { in: 'رسید انبار', out: 'حواله خروج', consume: 'حواله مصرفی', transfer: 'انتقال انبار', waste: 'حواله ضایعات', carriage: 'حواله حمل', convert: 'تبدیل کالا' };
+
+  /* جمع‌بندی سطرهای سندهای یک گروه به تفکیک حساب با نگه‌داشتن مبدأها */
+  const build = (kind: ConsolKind, origins: ConsolOrigin[]): ConsolGroup => {
+    const byAcc = new Map<string, ConsolRow>();
+    for (const o of origins) {
+      const s = o.sanadId ? sanadById.get(o.sanadId) : undefined;
+      if (!s) continue;
+      for (const r of s.rows) {
+        const acc = accById.get(r.accountId);
+        const row = byAcc.get(r.accountId) || {
+          accountId: r.accountId, code: acc?.code || '—', title: acc?.title || '—',
+          bed: 0, bes: 0, origins: [],
+        };
+        row.bed += r.bed; row.bes += r.bes;
+        if (!row.origins.some(x => x.docId === o.docId)) row.origins.push(o);
+        byAcc.set(r.accountId, row);
+      }
+    }
+    const rows = [...byAcc.values()].sort((a, b) => a.code.localeCompare(b.code, 'en'));
+    const bedTotal = rows.reduce((t, r) => t + r.bed, 0);
+    const besTotal = rows.reduce((t, r) => t + r.bes, 0);
+    return { kind, label: CONSOL_KIND_LABEL[kind], origins, rows, bedTotal, besTotal, balanced: bedTotal === besTotal };
+  };
+
+  /* مبدأهای هر نوع: رکوردهایی که سند مالی خودکارشان در این تاریخ است (ثبت لحظه‌ای — ماده ۵) */
+  const invOrigins = (kinds: Invoice['kind'][]): ConsolOrigin[] =>
+    data.invoices.filter(i => kinds.includes(i.kind) && i.sanadId && sanadById.get(i.sanadId)?.date === date)
+      .map(i => ({ module: 'invoice', docId: i.id, no: i.no, label: `${invKindLabel[i.kind]} شماره ${i.no}`, sanadId: i.sanadId, amount: sanadById.get(i.sanadId!)!.rows.reduce((t, r) => t + r.bed, 0) }));
+
+  const groups: ConsolGroup[] = [];
+  const gBuy = build('buy', invOrigins(['buy']));
+  if (gBuy.origins.length) groups.push(gBuy);
+  const gSell = build('sell', invOrigins(['sell']));
+  if (gSell.origins.length) groups.push(gSell);
+  const gSR = build('sellReturn', invOrigins(['sellReturn']));
+  if (gSR.origins.length) groups.push(gSR);
+  const gBR = build('buyReturn', invOrigins(['buyReturn']));
+  if (gBR.origins.length) groups.push(gBR);
+
+  /* انبار: فقط حواله‌های مستقل (حواله نمایشی فاکتور و حواله‌های تولید سند مشترک دارند و در گروه خودشان تجمیع می‌شوند — ضد دوبارشماری ماده ۴) */
+  const wmOrigins: ConsolOrigin[] = data.wareMoves
+    .filter(m => !m.fromInvoiceId && !m.linkedInvoiceId && !m.productionId && m.sanadId && sanadById.get(m.sanadId)?.date === date)
+    .map(m => ({ module: 'warehouses', docId: m.id, no: m.no, label: `${wmLabel[m.kind]} شماره ${m.no}`, sanadId: m.sanadId, amount: sanadById.get(m.sanadId!)!.rows.reduce((t, r) => t + r.bed, 0) }));
+  const gWh = build('warehouse', wmOrigins);
+  if (gWh.origins.length) groups.push(gWh);
+
+  const trOrigins: ConsolOrigin[] = data.treasuries
+    .filter(t => t.sanadId && sanadById.get(t.sanadId)?.date === date)
+    .map(t => ({ module: 'treasury', docId: t.id, no: t.no, label: `${t.type === 'receive' ? 'دریافت' : 'پرداخت'} شماره ${t.no}`, sanadId: t.sanadId, amount: t.amount }));
+  const gTr = build('treasury', trOrigins);
+  if (gTr.origins.length) groups.push(gTr);
+
+  const chOrigins: ConsolOrigin[] = data.checks
+    .filter(c => c.sanadId && sanadById.get(c.sanadId)?.date === date)
+    .map(c => ({ module: 'checks', docId: c.id, no: c.no, label: `چک ${c.kind === 'incoming' ? 'دریافتی' : 'پرداختی'} شماره ${c.checkNo}`, sanadId: c.sanadId, amount: c.amount }));
+  const gCh = build('checks', chOrigins);
+  if (gCh.origins.length) groups.push(gCh);
+
+  const ptOrigins: ConsolOrigin[] = data.petty
+    .filter(p => p.sanadId && sanadById.get(p.sanadId)?.date === date)
+    .map(p => ({ module: 'petty', docId: p.id, no: p.no, label: `تنخواه شماره ${p.no}`, sanadId: p.sanadId, amount: p.amount }));
+  const gPt = build('petty', ptOrigins);
+  if (gPt.origins.length) groups.push(gPt);
+
+  const prOrigins: ConsolOrigin[] = data.productions
+    .filter(p => p.sanadId && sanadById.get(p.sanadId)?.date === date)
+    .map(p => ({ module: 'production', docId: p.id, no: p.no, label: `دستور تولید شماره ${p.no}`, sanadId: p.sanadId, amount: sanadById.get(p.sanadId!)!.rows.reduce((t, r) => t + r.bed, 0) }));
+  const gPr = build('production', prOrigins);
+  if (gPr.origins.length) groups.push(gPr);
+
+  return groups;
+}
+
 /* ---------------- تولید و ریسیپی (موج ۹ — بند ۲۲ بخش دوم) ----------------
    سند دستور تولید: بدهکار موجودی محصول (بهای محاسبه‌شده) / بستانکار موجودی هر ماده
    (به بهای میانگین × (۱+ضایعات)) + بستانکار سربار تولید جذب‌شده (۵۱۰۳).

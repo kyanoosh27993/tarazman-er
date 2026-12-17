@@ -31,8 +31,8 @@ export default function Warehouses({ params }: { params?: any }) {
   const prodById = useMemo(() => new Map(data.productions.map(p => [p.id, p])), [data.productions]);
 
   /* موج ۷ — باز شدن با پارامتر دریل (تب حواله‌ها + هایلایت ردیف مبدأ) */
-  const [tab, setTab] = useState<'wh' | 'moves' | 'audit'>(params?.focusMoveId || params?.focusProdId ? 'moves' : params?.tab === 'audit' ? 'audit' : 'wh');
-  const [focusMoveId] = useState<string>(params?.focusMoveId || '');
+  const [tab, setTab] = useState<'wh' | 'moves' | 'audit'>(params?.focusMoveId || params?.focusProdId || params?.editDocId ? 'moves' : params?.tab === 'audit' ? 'audit' : 'wh');
+  const [focusMoveId] = useState<string>(params?.focusMoveId || params?.editDocId || '');
   const [focusProdId] = useState<string>(params?.focusProdId || '');
   const [whForm, setWhForm] = useState({ code: '', title: '', keeper: '' });
   const [mvOpen, setMvOpen] = useState(false);
@@ -144,8 +144,9 @@ export default function Warehouses({ params }: { params?: any }) {
     }
     /* ---- بقیه انواع: سند خودکار (انتقال هم اکنون سند انتظامی ۸۱۰۴/۸۱۰۵ دارد — قانون یکپارچگی) ---- */
     const drafts = sanadRowsWareMove(m, am, mvForm.counterAccId);
+    /* موج ۸ — ارجاع مستقیم سند حواله مستقل به خود حواله (ماده ۳ قانون) */
     const auto = addSanadAuto(data, drafts, m.date, `${KIND_LABEL[m.kind]} شماره ${no}`, `${KIND_LABEL[m.kind]} ${no}`,
-      { locked: settings.lockSanads, createdBy: me.userId || undefined });
+      { locked: settings.lockSanads, createdBy: me.userId || undefined, sourceRef: { module: 'warehouses', docId: m.id, label: `${KIND_LABEL[m.kind]} شماره ${no}` } });
     setData({ warehouses: data.warehouses, wareMoves: [...data.wareMoves, { ...m, sanadId: auto.sanad.id }], sanads: auto.sanads, counters: { ...auto.counters, ware: no + 1 } });
     showToast(`${KIND_LABEL[m.kind]} شماره ${no} ثبت شد — سند ${auto.sanad.no} صادر شد${mvForm.kind === 'transfer' ? ' (انتظامی ۸۱۰۴/۸۱۰۵)' : ''}`);
     setMvOpen(false);

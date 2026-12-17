@@ -21,6 +21,8 @@ export default function Checks({ params }: { params?: any }) {
   const am = accMap(data.accounts);
   const me = currentPerms({ settings, data });
   const [form, setForm] = useState({ checkNo: '', bank: '', date: todayStr(), dueDate: todayStr(), partnerId: '', amount: 0, desc: '', sayadId: '' });
+  /* موج ۸ — دریل مرحله ۲ از سند تجمیعی روزانه: هایلایت چک مبدأ */
+  const [focusDocId] = useState<string>(params?.focusDocId || params?.editDocId || '');
   const [sayadFor, setSayadFor] = useState<CheckDoc | null>(null);   // چکِ در حال تغییر وضعیت صیاد
   const [histFor, setHistFor] = useState<CheckDoc | null>(null);     // چکِ در حال نمایش تاریخچه
 
@@ -46,7 +48,9 @@ export default function Checks({ params }: { params?: any }) {
       doc.sayadStatus = 'registered';
       doc.sayadHistory = [{ id: uid(), date: form.date, status: 'registered', note: 'ثبت در سامانه صیاد همراه ثبت چک', byUser: me.fullName }];
     }
-    const auto = addSanadAuto(data, sanadRowsCheck(doc, 'issue', am), doc.date, `چک ${kind === 'incoming' ? 'دریافتی' : 'پرداختی'} شماره ${doc.checkNo}`, `چک ${no} — مبدأ: ثبت چک (بند ۱۹)`);
+    /* موج ۸ — ارجاع مستقیم سند چک به خود چک (ماده ۳ قانون) */
+    const auto = addSanadAuto(data, sanadRowsCheck(doc, 'issue', am), doc.date, `چک ${kind === 'incoming' ? 'دریافتی' : 'پرداختی'} شماره ${doc.checkNo}`, `چک ${no} — مبدأ: ثبت چک (بند ۱۹)`,
+      { sourceRef: { module: 'checks', docId: doc.id, label: `چک ${kind === 'incoming' ? 'دریافتی' : 'پرداختی'} شماره ${doc.checkNo}` } });
     const sanadId = auto.sanad.id;
     /* همگامی برگ دسته‌چک: برگ متناظر «استفاده‌شده» می‌شود (بند ۱۹) */
     const checkbooks = markLeafUsed(data.checkbooks, doc.checkNo);
@@ -158,7 +162,7 @@ export default function Checks({ params }: { params?: any }) {
             {list.map(c => {
               const p = partnerById.get(c.partnerId);
               return (
-                <tr key={c.id} style={isOverdue(c) ? { boxShadow: 'inset 3px 0 0 var(--danger)' } : undefined}>
+                <tr key={c.id} style={{ ...(isOverdue(c) ? { boxShadow: 'inset 3px 0 0 var(--danger)' } : {}), ...(c.id === focusDocId ? { outline: '2px solid var(--accent, #d4a017)' } : {}) }}>
                   <td className="mono">{c.checkNo}</td>
                   <td>{c.bank}</td>
                   <td>{p?.title}</td>

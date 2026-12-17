@@ -25,6 +25,8 @@ export default function Invoices({ params }: { params?: any }) {
 
   const [printInv, setPrintInv] = useState<string | null>(null);
   const [barcodeInput, setBarcodeInput] = useState('');
+  /* موج ۸ — دریل مرحله ۲ از سند تجمیعی روزانه: هایلایت فاکتور مبدأ */
+  const [focusInvId] = useState<string>(params?.focusInvoiceId || params?.editDocId || '');
   const [form, setForm] = useState<{ date: string; partnerId: string; desc: string; rows: InvoiceRow[] }>(
     { date: todayStr(), partnerId: '', desc: '', rows: [] });
   const [open, setOpen] = useState(params?.mode === 'new');
@@ -96,8 +98,9 @@ export default function Invoices({ params }: { params?: any }) {
       }
     }
     if (drafts.some(d => !d.accountId)) { showToast('حساب‌های پیش‌فرض در کدینگ یافت نشد — کدینگ را بررسی کنید', 'bad'); return; }
+    /* موج ۸ — ارجاع مستقیم سند فاکتور به خود فاکتور (ماده ۳ قانون — از پنجره سند به مبدأ) */
     const auto = addSanadAuto(data, drafts, inv.date, `${KIND_LABEL[kind]} شماره ${no} — ${partnerById.get(inv.partnerId)?.title || ''}`, `${KIND_LABEL[kind]} ${no}`,
-      { locked: settings.lockSanads, createdBy: me.userId || undefined });
+      { locked: settings.lockSanads, createdBy: me.userId || undefined, sourceRef: { module: 'invoice', docId: inv.id, label: `${KIND_LABEL[kind]} شماره ${no}` } });
     const sanadId = auto.sanad.id;
     /* ---- قانون یکپارچگی ماده ۱ و ۴: حواله‌های متناظر خودکار ----
        فاکتور خرید → رسید انبار (in)؛ فاکتور فروش → حواله خروج (out)؛ برگشت‌ها → حواله برگشت متناظر.
@@ -112,11 +115,10 @@ export default function Invoices({ params }: { params?: any }) {
       const whId = (chain.group?.warehouseId && data.warehouses.some(w => w.id === chain.group!.warehouseId))
         ? chain.group!.warehouseId : data.warehouses[0]?.id;
       if (!whId) continue;
-      wareNo++;
-      /* ماده ۱: خرید و برگشت از فروش = ورود به انبار؛ فروش و برگشت از خرید = خروج از انبار */
+      /* موج ۸ — شماره‌گذاری بی‌فاصله: مصرف شماره جاری و سپس رشد شمارنده (هماهنگ با ماژول انبار/تولید) */
       const finalKind: WareMove['kind'] = kind === 'buy' || kind === 'sellReturn' ? 'in' : 'out';
       newMoves.push({
-        id: uid(), no: wareNo, date: form.date, kind: finalKind,
+        id: uid(), no: wareNo++, date: form.date, kind: finalKind,
         warehouseId: whId, itemId: r.itemId, qty: r.qty,
         unitPrice: r.price, desc: `${KIND_LABEL[kind]} شماره ${no} — ${it.title}`,
         sanadId, fromInvoiceId: inv.id, createdBy: me.userId || undefined,
@@ -126,7 +128,7 @@ export default function Invoices({ params }: { params?: any }) {
       invoices: [...data.invoices, { ...inv, sanadId, wareMoveIds: newMoves.map(m => m.id) }],
       sanads: auto.sanads,
       wareMoves: [...data.wareMoves, ...newMoves],
-      counters: { ...auto.counters, [counterKey]: no + 1, ware: wareNo + 1 } as any, // باگ شماره تکراری حواله — کشف در تست واقعی موج ۶
+      counters: { ...auto.counters, [counterKey]: no + 1, ware: wareNo } as any,
     });
     showToast(`${KIND_LABEL[kind]} شماره ${no} ثبت شد — سند ${auto.sanad.no} صادر شد${newMoves.length ? ` + ${faNum(newMoves.length)} حواله انبار متناظر` : ''}${settings.lockSanads ? ' (قفل‌شده)' : ''}${cogsNote}`);
     setForm({ date: todayStr(), partnerId: '', desc: '', rows: [] });
@@ -292,7 +294,7 @@ export default function Invoices({ params }: { params?: any }) {
             {list.map(inv => {
               const t2 = invoiceTotals(inv);
               return (
-                <tr key={inv.id}>
+                <tr key={inv.id} style={inv.id === focusInvId ? { outline: '2px solid var(--accent, #d4a017)' } : undefined}>
                   <td className="mono">{inv.no}</td>
                   <td className="mono">{inv.date}</td>
                   <td>{partnerById.get(inv.partnerId)?.title}</td>

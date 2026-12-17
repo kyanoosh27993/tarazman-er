@@ -14,6 +14,8 @@ export default function Treasury({ params }: { params?: any }) {
   const { data, setData, showToast } = useStore();
   const am = accMap(data.accounts);
   const [mode, setMode] = useState<'new' | 'list'>(params?.mode === 'new' ? 'new' : 'list');
+  /* موج ۸ — دریل مرحله ۲ از سند تجمیعی روزانه: هایلایت سند خزانه مبدأ */
+  const [focusDocId] = useState<string>(params?.focusDocId || params?.editDocId || '');
   const [form, setForm] = useState({
     date: todayStr(),
     method: 'cash',
@@ -46,7 +48,9 @@ export default function Treasury({ params }: { params?: any }) {
       amount: rialAmount, desc: form.desc,
       currencyCode: cur?.code, rate: cur && cur.rate > 0 ? cur.rate : undefined,
     };
-    const auto = addSanadAuto(data, sanadRowsTreasury(doc), doc.date, `${kind === 'receive' ? 'دریافت' : 'پرداخت'} شماره ${no} — ${form.desc || ''}`, `${kind === 'receive' ? 'دریافت' : 'پرداخت'} ${no}`);
+    /* موج ۸ — ارجاع مستقیم سند خزانه به خود سند خزانه (ماده ۳ قانون) */
+    const auto = addSanadAuto(data, sanadRowsTreasury(doc), doc.date, `${kind === 'receive' ? 'دریافت' : 'پرداخت'} شماره ${no} — ${form.desc || ''}`, `${kind === 'receive' ? 'دریافت' : 'پرداخت'} ${no}`,
+      { sourceRef: { module: 'treasury', docId: doc.id, label: `${kind === 'receive' ? 'دریافت' : 'پرداخت'} شماره ${no}` } });
     const sanadId = auto.sanad.id;
     setData({ treasuries: [...data.treasuries, { ...doc, sanadId }], sanads: auto.sanads, counters: { ...auto.counters, treasury: no + 1 } });
     showToast(`${kind === 'receive' ? 'دریافت' : 'پرداخت'} شماره ${no} ثبت و سند شماره ${auto.sanad.no} صادر شد`);
@@ -136,7 +140,7 @@ export default function Treasury({ params }: { params?: any }) {
                 const cA = data.accounts.find(a => a.id === d.counterAccId);
                 const s = d.sanadId ? sanadById.get(d.sanadId) : null;
                 return (
-                  <tr key={d.id}>
+                  <tr key={d.id} style={d.id === focusDocId ? { outline: '2px solid var(--accent, #d4a017)' } : undefined}>
                     <td className="mono">{d.no}</td>
                     <td className="mono">{d.date}</td>
                     <td>{METHOD_LABEL[d.method]}</td>
