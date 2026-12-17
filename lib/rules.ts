@@ -105,7 +105,25 @@ export type TreasuryDoc = {
 export type Item = {
   id: string; code: string; title: string; unit: string;
   buyPrice: number; sellPrice: number; vatable: boolean;
+  /** موج ۷ — بند ۲۲ (نظر کارشناسان): بارکد برای اسکن ورود/خروج */
+  barcode?: string;
+  /** واحد شمارش دوم + ضریب تبدیل به واحد پایه (مثلاً کارتن=۱۲ عدد) */
+  unit2?: string;
+  unit2Coef?: number;
+  /** نرخ مالیات ارزش افزوده این کالا — پیش‌فرض ۰ و دستی (الزام مالیاتی — نظر کارشناسان بند ۲۲) */
+  vatRate?: number;
 };
+
+/** نرخ VAT پیش‌فرض ردیف فاکتور از کالا (پیش‌فرض ۰) — موج ۷ بند ۲۲ */
+export function itemVatRate(item?: Item): number {
+  return item?.vatRate ?? 0;
+}
+
+/** تبدیل مقدار واحد دوم به واحد پایه با ضریب تبدیل (موج ۷ — بند ۲۲) */
+export function unit2ToBase(qty2: number, coef?: number): number {
+  if (!coef || coef <= 0) return qty2;
+  return Math.round(qty2 * coef * 1000) / 1000;
+}
 
 export type Partner = {
   id: string; code: string; title: string;

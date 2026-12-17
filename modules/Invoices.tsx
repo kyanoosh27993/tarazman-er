@@ -2,9 +2,9 @@
 
 import React, { useMemo, useState } from 'react';
 import { useStore, accMap, addSanadAuto, currentPerms } from '@/lib/store';
-import { Invoice, InvoiceRow, uid, invoiceTotals, rowCalc, sanadRowsInvoiceSell, sanadRowsInvoiceBuy, sanadRowsCogs, hasPerm, weightedAvgCost } from '@/lib/rules';
+import { Invoice, InvoiceRow, uid, invoiceTotals, rowCalc, sanadRowsInvoiceSell, sanadRowsInvoiceBuy, sanadRowsCogs, hasPerm, weightedAvgCost, itemVatRate, unit2ToBase } from '@/lib/rules';
 import { faNum, faNumOpt } from '@/lib/format';
-import { todayStr, parseJ } from '@/lib/jalali';
+import { todayStr, parseJ, toEnDigits } from '@/lib/jalali';
 import { MetalButton, Panel, Field, TextInput, NumberInput, DateInput, Select, Badge, Modal } from '@/components/ui';
 import PrintInvoice from './PrintInvoice';
 
@@ -14,7 +14,6 @@ export default function Invoices({ params }: { params?: any }) {
   const kind: 'sell' | 'buy' = params?.kind === 'buy' ? 'buy' : 'sell';
   const { data, setData, showToast, settings, openModule } = useStore();
   const am = accMap(data.accounts);
-  const vatDefault = settings.vatRate;
   const me = currentPerms({ settings, data });
   const canCreate = hasPerm(me.perms, 'create', 'invoice');
   const canDelete = hasPerm(me.perms, 'delete', 'invoice');
@@ -24,6 +23,7 @@ export default function Invoices({ params }: { params?: any }) {
   const sanadById = useMemo(() => new Map(data.sanads.map(s => [s.id, s])), [data.sanads]);
 
   const [printInv, setPrintInv] = useState<string | null>(null);
+  const [barcodeInput, setBarcodeInput] = useState('');
   const [form, setForm] = useState<{ date: string; partnerId: string; desc: string; rows: InvoiceRow[] }>(
     { date: todayStr(), partnerId: '', desc: '', rows: [] });
   const [open, setOpen] = useState(params?.mode === 'new');
@@ -33,7 +33,24 @@ export default function Invoices({ params }: { params?: any }) {
     .map(p => ({ value: p.id, label: `${p.code} — ${p.title}` }));
 
   const addItemRow = () => {
-    setForm(f => ({ ...f, rows: [...f.rows, { id: uid(), itemId: '', qty: 1, price: 0, discount: 0, vatRate: vatDefault, vatable: true }] }));
+    setForm(f => ({ ...f, rows: [...f.rows, { id: uid(), itemId: '', qty: 1, price: 0, discount: 0, vatRate: 0, vatable: false }] }));
+  };
+
+  /* اسکن/تایپ بارکد یا کد کالا → ساخت ردیف با نرخ VAT از کالا (موج ۷ — بند ۲۲) */
+  const scanAdd = () => {
+    const q = toEnDigits(barcodeInput).trim().toLowerCase();
+    if (!q) return;
+    const item = data.items.find(i => (i.barcode || '').toLowerCase() === q)
+      || data.items.find(i => i.code.toLowerCase() === q)
+      || data.items.find(i => i.title.toLowerCase().includes(q));
+    if (!item) { showToast('کالایی با این بارکد/کد/عنوان یافت نشد', 'bad'); return; }
+    setForm(f => ({ ...f, rows: [...f.rows, {
+      id: uid(), itemId: item.id, qty: 1,
+      price: kind === 'sell' ? (item.sellPrice || 0) : (item.buyPrice || 0),
+      discount: 0, vatRate: itemVatRate(item), vatable: itemVatRate(item) > 0,
+    }] }));
+    setBarcodeInput('');
+    showToast(`ردیف «${item.title}» اضافه شد — نرخ مالیات از کالا: ${faNumOpt(itemVatRate(item))}٪`);
   };
 
   const updateRow = (id: string, patch: Partial<InvoiceRow>) => {
@@ -116,51 +133,76 @@ export default function Invoices({ params }: { params?: any }) {
             </div>
           </div>
 
+          {/* اسکن بارکد / کد کالا — موج ۷ بند ۲۲ */}
+          <div className="form-row" style={{ marginTop: 12 }}>
+            <Field label="اسکن بارکد یا کد کالا (Enter = افزودن ردیف)">
+              <TextInput className="input mono" value={barcodeInput} onChange={e => setBarcodeInput(e.target.value)}
+                onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); scanAdd(); } }}
+                placeholder="بارکد ۶۲۶۰۰۰۰۱۰۱۰۰۱ یا کد K-101…" />
+            </Field>
+            <Field label="&nbsp;">
+              <MetalButton icon="plus" onClick={scanAdd}>افزودن با بارکد</MetalButton>
+            </Field>
+          </div>
+
           <table className="table" style={{ marginTop: 12 }}>
             <thead>
               <tr>
                 <th style={{ width: 40 }}>#</th>
-                <th style={{ width: 230 }}>کالا / خدمت</th>
-                <th style={{ width: 90 }}>مقدار</th>
-                <th style={{ width: 140, textAlign: 'left' }}>مبلغ واحد</th>
-                <th style={{ width: 130, textAlign: 'left' }}>تخفیف</th>
-                <th style={{ width: 80 }}>نرخ مالیات</th>
-                <th style={{ width: 120, textAlign: 'left' }}>جمع ردیف</th>
+                <th style={{ width: 210 }}>کالا / خدمت</th>
+                <th style={{ width: 110 }}>مقدار (پایه)</th>
+                <th style={{ width: 110 }}>مقدار (واحد دوم)</th>
+                <th style={{ width: 120, textAlign: 'left' }}>مبلغ واحد</th>
+                <th style={{ width: 110, textAlign: 'left' }}>تخفیف</th>
+                <th style={{ width: 95 }}>نرخ مالیات</th>
+                <th style={{ width: 110, textAlign: 'left' }}>جمع ردیف</th>
                 <th style={{ width: 36 }} />
               </tr>
             </thead>
             <tbody>
               {form.rows.map((r, i) => {
                 const c = rowCalc(r);
+                const item = itemById.get(r.itemId);
+                const hasUnit2 = !!(item?.unit2 && (item.unit2Coef || 0) > 0);
+                const qty2 = hasUnit2 ? Math.round((r.qty / (item!.unit2Coef!)) * 1000) / 1000 : 0;
                 return (
                   <tr key={r.id}>
                     <td className="muted">{i + 1}</td>
                     <td>
                       <Select value={r.itemId} onChange={v => {
-                        const item = itemById.get(v);
+                        const it = itemById.get(v);
+                        /* موج ۷ — بند ۲۲: نرخ پیش‌فرض مالیات از خود کالا (پیش‌فرض ۰، دستی در کالا) */
                         updateRow(r.id, {
                           itemId: v,
-                          price: kind === 'sell' ? (item?.sellPrice || 0) : (item?.buyPrice || 0),
-                          vatable: item ? item.vatable : true,
-                          vatRate: item?.vatable ? vatDefault : 0,
+                          price: kind === 'sell' ? (it?.sellPrice || 0) : (it?.buyPrice || 0),
+                          vatable: itemVatRate(it) > 0,
+                          vatRate: itemVatRate(it),
                         });
-                      }} options={data.items.map(i => ({ value: i.id, label: `${i.code} — ${i.title}` }))} />
+                      }} options={data.items.map(x => ({ value: x.id, label: `${x.code} — ${x.title}` }))} />
+                      {item?.unit2 && <div className="muted" style={{ fontSize: 11, marginTop: 3 }}>واحد دوم: {item.unit2} = {faNum(item.unit2Coef || 0)} {item.unit}</div>}
                     </td>
                     <td><NumberInput value={r.qty} onChange={v => updateRow(r.id, { qty: v })} /></td>
+                    <td>
+                      {hasUnit2 ? (
+                        <NumberInput value={qty2} onChange={v => updateRow(r.id, { qty: unit2ToBase(v, item!.unit2Coef) })} />
+                      ) : <span className="muted">—</span>}
+                    </td>
                     <td><NumberInput value={r.price} onChange={v => updateRow(r.id, { price: v })} /></td>
                     <td><NumberInput value={r.discount} onChange={v => updateRow(r.id, { discount: v })} /></td>
                     <td>
                       {r.vatable ? (
                         <Select value={String(r.vatRate)} onChange={v => updateRow(r.id, { vatRate: parseFloat(v) })}
-                          options={[{ value: String(vatDefault), label: `${faNumOpt(vatDefault)}٪` }, { value: '7', label: '۷٪' }, { value: '9', label: '۹٪' }, { value: '18', label: '۱۸٪' }, { value: '25', label: '۲۵٪' }]} />
-                      ) : <Badge kind="dim">معاف</Badge>}
+                          options={Array.from(new Set([String(itemVatRate(item)), '0', '7', '9', '10', '18', '25']))
+                            .filter(v => v !== 'undefined')
+                            .map(v => ({ value: v, label: `${faNumOpt(parseFloat(v))}٪${v === String(itemVatRate(item)) ? ' (کالا)' : ''}` }))} />
+                      ) : <Badge kind="dim">معاف (۰)</Badge>}
                     </td>
                     <td className="num">{faNum(c.total)}</td>
                     <td><MetalButton size="icon" icon="x" variant="danger" onClick={() => removeRow(r.id)} /></td>
                   </tr>
                 );
               })}
-              {!form.rows.length && <tr><td colSpan={8} className="muted">با دکمه زیر ردیف کالا اضافه کنید</td></tr>}
+              {!form.rows.length && <tr><td colSpan={9} className="muted">با اسکن بارکد یا دکمه زیر ردیف کالا اضافه کنید</td></tr>}
             </tbody>
           </table>
           <div className="toolbar">
@@ -170,6 +212,8 @@ export default function Invoices({ params }: { params?: any }) {
           <div className="grid-2" style={{ marginTop: 12 }}>
             <div className="hint-box">
               محاسبات طبق قانون ۱۴۰۵: مالیات = (مبلغ ردیف − تخفیف) × نرخ٪؛ جمع کل = خالص + مالیات.
+              <br />نرخ پیش‌فرض مالیات هر ردیف از خود کالا خوانده می‌شود (بند ۲۲: نرخ هر کالا، پیش‌فرض ۰، دستی) و در فاکتور قابل ویرایش است.
+              <br />مقدار واحد دوم با ضریب تبدیل به واحد پایه محاسبه می‌شود (مثلاً ۲ کارتن = ۲۴ عدد) — همه محاسبات به واحد پایه.
               <br />سند خودکار: {kind === 'sell' ? 'بدهکار دریافتنی (مبلغ کل) / بستانکار فروش (خالص) + مالیات فروش'
                 : 'بدهکار خرید (خالص) + مالیات خرید / بستانکار پرداختنی (مبلغ کل)'}
               {kind === 'sell' && settings.perpetual && <><br />+ حسابداری معکوس: بدهکار بهای تمام‌شده فروش‌رفته / بستانکار موجودی کالا (بهای خرید)</>}

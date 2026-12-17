@@ -1,32 +1,51 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { useStore } from '@/lib/store';
 import { Item, uid, bookStock, weightedAvgCost } from '@/lib/rules';
 import { faNum } from '@/lib/format';
 import { MetalButton, Panel, Field, TextInput, NumberInput, Select, Badge, Modal } from '@/components/ui';
+import DataList, { DataCol } from '@/components/DataList';
+
+const VAT_HINT = 'نرخ مالیات ارزش افزوده هر کالا جداگانه و دستی است — پیش‌فرض ۰ (الزام مالیاتی بند ۲۲؛ نظر کارشناسان).';
 
 export default function Items() {
   const { data, setData, showToast } = useStore();
   const [editing, setEditing] = useState<Item | null>(null);
-  const [form, setForm] = useState({ code: '', title: '', unit: 'عدد', buyPrice: 0, sellPrice: 0, vatable: true });
+  const [form, setForm] = useState({ code: '', title: '', unit: 'عدد', buyPrice: 0, sellPrice: 0, vatable: true, barcode: '', unit2: '', unit2Coef: 0, vatRate: 0 });
 
   const startNew = () => {
     const code = `K-${String(data.items.length + 101).padStart(3, '0')}`;
-    setForm({ code, title: '', unit: 'عدد', buyPrice: 0, sellPrice: 0, vatable: true });
+    setForm({ code, title: '', unit: 'عدد', buyPrice: 0, sellPrice: 0, vatable: true, barcode: '', unit2: '', unit2Coef: 0, vatRate: 0 });
     setEditing({ id: '', code, title: '', unit: '', buyPrice: 0, sellPrice: 0, vatable: true });
   };
   const startEdit = (i: Item) => {
-    setForm({ code: i.code, title: i.title, unit: i.unit, buyPrice: i.buyPrice, sellPrice: i.sellPrice, vatable: i.vatable });
+    setForm({ code: i.code, title: i.title, unit: i.unit, buyPrice: i.buyPrice, sellPrice: i.sellPrice, vatable: i.vatable, barcode: i.barcode || '', unit2: i.unit2 || '', unit2Coef: i.unit2Coef || 0, vatRate: i.vatRate ?? 0 });
     setEditing(i);
   };
   const save = () => {
     if (!form.title.trim()) { showToast('عنوان کالا الزامی است', 'bad'); return; }
+    if (form.unit2 && (!form.unit2Coef || form.unit2Coef <= 0)) { showToast('ضریب تبدیل واحد دوم باید بزرگ‌تر از صفر باشد (بند ۲۲)', 'bad'); return; }
+    if (form.vatRate < 0 || form.vatRate > 100) { showToast('نرخ ارزش افزوده باید بین ۰ تا ۱۰۰ باشد', 'bad'); return; }
+    /* بارکد یونیک — برای اسکن قابل اتکا باشد */
+    const bc = form.barcode.trim();
+    if (bc && data.items.some(x => x.barcode === bc && x.id !== editing?.id)) {
+      showToast(`بارکد «${bc}» قبلاً برای کالای «${data.items.find(x => x.barcode === bc)?.title}» ثبت شده است`, 'bad');
+      return;
+    }
+    const payload = {
+      ...form,
+      barcode: bc || undefined,
+      unit2: form.unit2.trim() || undefined,
+      unit2Coef: form.unit2 ? (form.unit2Coef || 0) : undefined,
+      vatRate: form.vatRate,
+      vatable: form.vatRate > 0 ? true : form.vatable,
+    };
     if (editing?.id) {
-      setData({ items: data.items.map(x => x.id === editing.id ? { ...x, ...form } : x) });
+      setData({ items: data.items.map(x => x.id === editing.id ? { ...x, ...payload } : x) });
       showToast('کالا ویرایش شد');
     } else {
-      setData({ items: [...data.items, { id: uid(), ...form }] });
+      setData({ items: [...data.items, { id: uid(), ...payload }] });
       showToast('کالا ثبت شد');
     }
     setEditing(null);
@@ -38,58 +57,82 @@ export default function Items() {
     showToast('کالا حذف شد');
   };
 
+  /* لیست کالا قانون‌مند (بند ۱۰/۲۲) — با ستون‌های جدید موج ۷ */
+  const COLS: DataCol<Item>[] = useMemo(() => [
+    { key: 'code', label: 'کد', width: 90, render: i => <span className="mono">{i.code}</span>, val: i => i.code },
+    { key: 'title', label: 'عنوان کالا', render: i => i.title, val: i => i.title },
+    { key: 'barcode', label: 'بارکد', width: 140, render: i => (i.barcode ? <span className="mono">{faNum(i.barcode)}</span> : <span className="muted">—</span>), val: i => i.barcode || '' },
+    { key: 'unit', label: 'واحد پایه', width: 90, render: i => i.unit, val: i => i.unit },
+    { key: 'unit2', label: 'واحد دوم (ضریب)', width: 130, render: i => (i.unit2 ? `${i.unit2} = ${faNum(i.unit2Coef || 0)} ${i.unit}` : <span className="muted">—</span>), val: i => i.unit2 || '' },
+    { key: 'buyPrice', label: 'قیمت خرید', kind: 'money', width: 120, render: i => faNum(i.buyPrice), val: i => i.buyPrice },
+    { key: 'avg', label: 'میانگین موزون', kind: 'money', width: 120, render: i => faNum(weightedAvgCost(data, i.id, i.buyPrice)), val: i => weightedAvgCost(data, i.id, i.buyPrice) },
+    { key: 'sellPrice', label: 'قیمت فروش', kind: 'money', width: 120, render: i => faNum(i.sellPrice), val: i => i.sellPrice },
+    { key: 'stock', label: 'موجودی (پایه)', kind: 'num', width: 110, render: i => <span className={bookStock(data, i.id) < 0 ? 'diff-bad' : ''}>{faNum(bookStock(data, i.id))}</span>, val: i => bookStock(data, i.id) },
+    {
+      key: 'vat', label: 'نرخ ارزش افزوده', width: 120,
+      render: i => (i.vatRate ? <Badge kind="ok">{faNum(i.vatRate)}٪</Badge> : <Badge kind="dim">معاف (۰)</Badge>),
+      val: i => i.vatRate ?? 0,
+    },
+  ], [data]);
+
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
       <Panel
         icon="box"
-        title="کالا و خدمات (انبار)"
+        title="کالا و خدمات (انبار) — لیست قانون‌مند بند ۱۰ و ۲۲"
         actions={<MetalButton icon="plus" variant="gold" onClick={startNew}>کالای جدید</MetalButton>}
       >
-        <table className="table">
-          <thead>
-            <tr><th>کد</th><th>عنوان</th><th>واحد</th><th style={{ width: 120, textAlign: 'left' }}>قیمت خرید</th><th style={{ width: 120, textAlign: 'left' }}>میانگین موزون</th><th style={{ width: 120, textAlign: 'left' }}>قیمت فروش</th><th style={{ width: 90, textAlign: 'left' }}>موجودی</th><th>ارزش افزوده</th><th style={{ width: 100 }}>عملیات</th></tr>
-          </thead>
-          <tbody>
-            {data.items.map(i => (
-              <tr key={i.id}>
-                <td className="mono">{i.code}</td>
-                <td>{i.title}</td>
-                <td>{i.unit}</td>
-                <td className="num">{faNum(i.buyPrice)}</td>
-                <td className="num">{faNum(weightedAvgCost(data, i.id, i.buyPrice))}</td>
-                <td className="num">{faNum(i.sellPrice)}</td>
-                <td className={`num ${(bookStock(data, i.id)) < 0 ? 'diff-bad' : ''}`}>{faNum(bookStock(data, i.id))}</td>
-                <td>{i.vatable ? <Badge kind="ok">مشمول ۱۰٪</Badge> : <Badge kind="dim">معاف</Badge>}</td>
-                <td>
-                  <div className="toolbar" style={{ gap: 5 }}>
-                    <MetalButton size="icon" icon="edit" onClick={() => startEdit(i)} />
-                    <MetalButton size="icon" icon="trash" variant="danger" onClick={() => del(i)} />
-                  </div>
-                </td>
-              </tr>
-            ))}
-            {!data.items.length && <tr><td colSpan={9} className="muted">کالایی ثبت نشده است</td></tr>}
-          </tbody>
-        </table>
-        <div className="hint-box">نرخ مالیات ارزش افزوده پیش‌فرض هر ردیف فاکتور از تنظیمات (۱۰٪ — قانون ۱۴۰۵) خوانده می‌شود. میانگین موزون بهاء = Σ(مقدار×بهای خرید)÷Σمقدار از فاکتورهای خرید و رسیدها — مبنای COGS سیستم انبار دائمی.</div>
+        <DataList
+          rows={data.items}
+          rowKey={i => i.id}
+          columns={COLS}
+          storageKey="items"
+          ranges={[{ key: 'code', label: 'بازه کد کالا', kind: 'num', get: i => parseInt(i.code.replace(/\D/g, ''), 10) || 0 }]}
+          emptyText="کالایی ثبت نشده است"
+          renderActions={i => (
+            <div className="toolbar" style={{ gap: 5 }}>
+              <MetalButton size="icon" icon="edit" onClick={() => startEdit(i)} title="ویرایش" />
+              <MetalButton size="icon" icon="trash" variant="danger" onClick={() => del(i)} title="حذف" />
+            </div>
+          )}
+        />
+        <div className="hint-box">
+          {VAT_HINT} نرخ پیش‌فرض ردیف فاکتور خرید/فروش از همین نرخ کالا خوانده می‌شود و در فاکتور دستی قابل ویرایش است.
+          بارکد یونیک است و در فاکتور با اسکن/تایپ بارکد یا کد، ردیف ساخته می‌شود.
+          واحد شمارش دوم با ضریب تبدیل (مثلاً کارتن = ۱۲ عدد) — همه محاسبات به واحد پایه، نمایش دوگانه در فاکتور.
+          میانگین موزون بهاء = Σ(مقدار×بهای خرید)÷Σمقدار از فاکتورهای خرید و رسیدها — مبنای COGS سیستم انبار دائمی.
+        </div>
       </Panel>
 
       {editing && (
-        <Modal title={editing.id ? 'ویرایش کالا' : 'کالای جدید'} onClose={() => setEditing(null)}>
+        <Modal title={editing.id ? 'ویرایش کالا' : 'کالای جدید'} onClose={() => setEditing(null)} wide>
           <div className="grid-2">
             <Field label="کد کالا"><TextInput className="input mono" value={form.code} onChange={e => setForm({ ...form, code: e.target.value })} /></Field>
             <Field label="عنوان"><TextInput value={form.title} onChange={e => setForm({ ...form, title: e.target.value })} /></Field>
-            <Field label="واحد شمارش">
+            <Field label="بارکد (برای اسکن ورود/خروج)">
+              <TextInput className="input mono" value={form.barcode} onChange={e => setForm({ ...form, barcode: e.target.value })} placeholder="مثال: 6260000101001" />
+            </Field>
+            <Field label="واحد شمارش پایه">
               <Select value={form.unit} onChange={v => setForm({ ...form, unit: v })}
                 options={['عدد', 'کیلوگرم', 'متر', 'لیتر', 'بسته', 'خدمت'].map(u => ({ value: u, label: u }))} />
             </Field>
-            <Field label="مشمول مالیات ارزش افزوده">
-              <Select value={form.vatable ? '1' : '0'} onChange={v => setForm({ ...form, vatable: v === '1' })}
-                options={[{ value: '1', label: 'بله (۱۰٪ پیش‌فرض ۱۴۰۵)' }, { value: '0', label: 'خیر — معاف (ماده ۹)' }]} />
+            <Field label="واحد شمارش دوم (اختیاری)">
+              <TextInput value={form.unit2} onChange={e => setForm({ ...form, unit2: e.target.value })} placeholder="مثال: کارتن" />
+            </Field>
+            <Field label="ضریب تبدیل واحد دوم به پایه">
+              <NumberInput value={form.unit2Coef} onChange={v => setForm({ ...form, unit2Coef: v })} placeholder="مثال: ۱۲ (کارتن = ۱۲ عدد)" />
+            </Field>
+            <Field label="نرخ مالیات ارزش افزوده (٪) — پیش‌فرض ۰">
+              <NumberInput value={form.vatRate} onChange={v => setForm({ ...form, vatRate: v })} />
+            </Field>
+            <Field label="مشمول مالیات (خودکار از نرخ)">
+              <Select value={form.vatRate > 0 ? '1' : '0'} onChange={() => {}} disabled
+                options={[{ value: '1', label: 'مشمول (نرخ بالای صفر)' }, { value: '0', label: 'معاف (نرخ صفر — ماده ۹)' }]} />
             </Field>
             <Field label="قیمت خرید (ریال)"><NumberInput value={form.buyPrice} onChange={v => setForm({ ...form, buyPrice: v })} /></Field>
             <Field label="قیمت فروش (ریال)"><NumberInput value={form.sellPrice} onChange={v => setForm({ ...form, sellPrice: v })} /></Field>
           </div>
+          <div className="hint-box" style={{ marginTop: 8 }}>{VAT_HINT}</div>
           <div className="toolbar" style={{ marginTop: 14 }}>
             <MetalButton icon="save" variant="gold" onClick={save}>ذخیره</MetalButton>
             <MetalButton icon="x" variant="dark" onClick={() => setEditing(null)}>انصراف</MetalButton>

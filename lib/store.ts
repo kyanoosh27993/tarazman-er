@@ -189,9 +189,9 @@ export function seedData(): Data {
   const d2 = fmtJ(jy, jm, Math.max(1, jd - 2));
   const today = fmtJ(jy, jm, jd);
   const items: Item[] = [
-    { id: uid(), code: 'K-101', title: 'روغن موتور ۴ لیتری', unit: 'عدد', buyPrice: 1_800_000, sellPrice: 2_100_000, vatable: true },
-    { id: uid(), code: 'K-102', title: 'فیلتر هوا', unit: 'عدد', buyPrice: 350_000, sellPrice: 450_000, vatable: true },
-    { id: uid(), code: 'K-103', title: 'خدمات سرویس دوره‌ای', unit: 'خدمت', buyPrice: 0, sellPrice: 3_500_000, vatable: true },
+    { id: uid(), code: 'K-101', title: 'روغن موتور ۴ لیتری', unit: 'عدد', buyPrice: 1_800_000, sellPrice: 2_100_000, vatable: true, barcode: '6260000101001', unit2: 'کارتن', unit2Coef: 12, vatRate: 10 },
+    { id: uid(), code: 'K-102', title: 'فیلتر هوا', unit: 'عدد', buyPrice: 350_000, sellPrice: 450_000, vatable: true, barcode: '6260000102008', vatRate: 10 },
+    { id: uid(), code: 'K-103', title: 'خدمات سرویس دوره‌ای', unit: 'خدمت', buyPrice: 0, sellPrice: 3_500_000, vatable: false, vatRate: 0 },
   ];
   const partners: Partner[] = [
     { id: uid(), code: 'P-01', title: 'شرکت پخش البرز', type: 'supplier', phone: '02133445566', nationalId: '10101234567' },
