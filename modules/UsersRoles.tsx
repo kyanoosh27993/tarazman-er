@@ -40,7 +40,7 @@ const PERM_ACTIONS = [
 ];
 
 export default function UsersRoles() {
-  const { data, setData, showToast, settings, setSetting } = useStore();
+  const { data, setData, showToast, settings, setSetting, audit } = useStore();
   const me = currentPerms({ settings, data });
   const isAdmin = me.perms.includes('*.*') || hasPerm(me.perms, 'update', 'users');
   const [roleModal, setRoleModal] = useState<Role | null>(null);
@@ -56,9 +56,11 @@ export default function UsersRoles() {
     if (!roleModal.title.trim()) { showToast('عنوان نقش الزامی است', 'bad'); return; }
     if (data.roles.some(r => r.id === roleModal.id)) {
       setData({ roles: data.roles.map(r => (r.id === roleModal.id ? roleModal : r)) });
+      audit('edit', 'role', roleModal.id, `ویرایش نقش «${roleModal.title}» — ${roleModal.perms.length} پرمیشن`);
       showToast('نقش ویرایش شد');
     } else {
       setData({ roles: [...data.roles, roleModal] });
+      audit('create', 'role', roleModal.id, `ایجاد نقش «${roleModal.title}» — ${roleModal.perms.length} پرمیشن`);
       showToast('نقش جدید ثبت شد');
     }
     setRoleModal(null);
@@ -76,11 +78,21 @@ export default function UsersRoles() {
       if (userPass.length < 6) { showToast('رمز باید حداقل ۶ نویسه باشد', 'bad'); return; }
       passwordHash = await hashPassword(userPass);
     }
+    /* ممیزی v7.1.0 (A-09): گارد آخرین مدیر فعال — غیرفعال‌سازی/حذف آخرین مدیرِ فعال ممنوع */
+    const isAdminRole = (rid: string) => (data.roles.find(r => r.id === rid)?.perms || []).includes('*.*');
+    const activeAdmins = () => data.users.filter(u => u.active && isAdminRole(u.roleId));
     if (data.users.some(u => u.id === userModal.id)) {
+      const editing = data.users.find(x => x.id === userModal.id);
+      const wasSelfAdmin = !!editing && isAdminRole(editing.roleId) && editing.active;
+      if (wasSelfAdmin && (!userModal.active || !isAdminRole(userModal.roleId)) && activeAdmins().length <= 1) {
+        showToast('آخرین مدیر فعال نمی‌تواند غیرفعال یا از نقش مدیر خارج شود', 'bad'); return;
+      }
       setData({ users: data.users.map(u => (u.id === userModal.id ? { ...userModal, passwordHash } : u)) });
+      audit('edit', 'user', userModal.id, `ویرایش کاربر «${userModal.username}»` + (userPassModal ? ' + تغییر رمز' : '') + (userModal.active ? '' : ' — غیرفعال شد'));
       showToast('کاربر ویرایش شد' + (userPassModal ? ' — رمز جدید ثبت شد' : ''));
     } else {
       setData({ users: [...data.users, { ...userModal, passwordHash: passwordHash || '' } as User] });
+      audit('create', 'user', userModal.id, `ایجاد کاربر «${userModal.username}» با نقش ${roleById(userModal.roleId)?.title || '?'}`);
       showToast('کاربر جدید ثبت شد — رمز اولیه: ' + (userPassModal ? 'ثبت شد' : 'در ورود اولیه تعیین می‌شود'));
     }
     setUserModal(null); setUserPassModal(false); setUserPass('');
@@ -108,16 +120,25 @@ export default function UsersRoles() {
   };
 
   const delRole = (r: Role) => {
+    if (!isAdmin) { showToast('پرمیشن حذف نقش را ندارید', 'bad'); return; } // v7.1.0 — همان گارِ ذخیره
+    if (r.perms.includes('*.*') && data.users.some(u => u.roleId === r.id && u.active)) { showToast('نقش مدیر دارای کاربر فعال است — ابتدا کاربران را تغییر دهید', 'bad'); return; }
     if (data.users.some(u => u.roleId === r.id)) { showToast('ابتدا کاربران این نقش را تغییر دهید', 'bad'); return; }
     if (!window.confirm(`نقش «${r.title}» حذف شود؟`)) return;
     setData({ roles: data.roles.filter(x => x.id !== r.id) });
+    audit('delete', 'role', r.id, `حذف نقش «${r.title}»`);
     showToast('نقش حذف شد');
   };
 
   const delUser = (u: User) => {
     if (u.id === settings.currentUserId) { showToast('نمی‌توانید کاربر فعال را حذف کنید', 'bad'); return; }
+    /* v7.1.0 (A-09): حذف آخرین مدیر فعال ممنوع — سیستم بدون مدیرِ قابل‌ورود نمی‌ماند */
+    const isAdminRole = (rid: string) => (data.roles.find(r => r.id === rid)?.perms || []).includes('*.*');
+    if (u.active && isAdminRole(u.roleId) && data.users.filter(x => x.active && isAdminRole(x.roleId) && x.id !== u.id).length === 0) {
+      showToast('آخرین مدیر فعال قابل حذف نیست — ابتدا مدیر دیگری بسازید', 'bad'); return;
+    }
     if (!window.confirm(`کاربر «${u.fullName}» حذف شود؟`)) return;
     setData({ users: data.users.filter(x => x.id !== u.id) });
+    audit('delete', 'user', u.id, `حذف کاربر «${u.username}»`);
     showToast('کاربر حذف شد');
   };
 

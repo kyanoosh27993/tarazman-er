@@ -2,6 +2,14 @@
  * ترازمان_ERP — نسخه دسکتاپ ویندوز (Electron)
  * اجرای کاملاً مستقل و آفلاین: محتوای export ایستا (پوشه out/) از طریق
  * پروتکل داخلی app:// سرو می‌شود تا localStorage و مسیرهای مطلق Next کار کنند.
+ *
+ * ممیزی v7.1.0 (P0):
+ *  - A-01 سرو app:// با resolve+relative+realpath در برابر path traversal
+ *  - A-02 openExternal فقط https + بدون username/password + پیام خطا
+ *  - A-03 will-navigate/setWindowOpenHandler/did-navigate قفل origin داخلی
+ *  - A-05 validateSender برای تمام IPC (senderFrame + origin app://local + سقف payload)
+ *  - A-06 پشتیبان خودکار رمزنگاری‌شده (DPAPI) + نوشتن اتمیک + ثبت خطا + شمارش معتبر
+ *  - A-10 pdf:save با سقف طول HTML + قفل navigation پنجره چاپ
  */
 const { app, BrowserWindow, protocol, net, shell, Menu, ipcMain, dialog, safeStorage } = require('electron');
 const path = require('path');
@@ -9,6 +17,7 @@ const fs = require('fs');
 const { pathToFileURL } = require('url');
 
 const DIST = path.join(__dirname, '..', 'out');
+const ALLOWED_ORIGIN = 'app://local';
 
 // scheme استاندارد تا origin پایدار باشد و localStorage/persist کار کند
 protocol.registerSchemesAsPrivileged([
@@ -22,6 +31,62 @@ let win = null;
    AppUserModelId باید با appId در package.json یکی باشد تا آیکن تسک‌بار
    و نوتیفیکیشن‌ها به EXE واقعی گره بخورد. */
 const APP_ICON = path.join(__dirname, 'icons', 'icon.png');
+
+/* ============================================================
+   A-05 — اعتبارسنجی فرستنده IPC: همه handlerها فقط از پنجره معتبر برنامه
+   و فریم ریشهٔ origin داخلی app://local می‌پذیرند؛ فریم‌های ناشناس/غیرمجاز رد می‌شوند. */
+function validateSender(event) {
+  try {
+    if (!win || win.isDestroyed()) return false;
+    if (event.sender !== win.webContents) return false;
+    const frame = event.senderFrame;
+    if (!frame) return false;
+    const u = new URL(frame.url || '');
+    return u.protocol === 'app:' && u.hostname === 'local' && u.pathname === '/index.html' || (u.protocol === 'app:' && u.hostname === 'local');
+  } catch {
+    return false;
+  }
+}
+
+/** سقف حجم payloadهای IPC — داده مالی بزرگ اما محدود (۱۲۸MB خیال‌آسوده برای JSON persisted) */
+const IPC_MAX_BYTES = 128 * 1024 * 1024;
+function validatePayloadSize(value) {
+  try {
+    const size = typeof value === 'string' ? Buffer.byteLength(value, 'utf8') : Buffer.byteLength(JSON.stringify(value || ''), 'utf8');
+    return size <= IPC_MAX_BYTES;
+  } catch {
+    return false;
+  }
+}
+
+/* ============================================================
+   A-02 — فقط HTTPS بدون اطلاعات کاربری به مرورگر خارجی می‌رود؛
+   javascript:/file:/data:/app: و URL نامعتبر رد می‌شوند (رفع بحرانی T-R09-02). */
+function validateExternalUrl(rawUrl) {
+  try {
+    const u = new URL(String(rawUrl || ''));
+    if (u.protocol !== 'https:') return false;
+    if (u.username || u.password) return false; // جلوگیری از فریب نمایشی https://evil@x
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** قفل ناوبری: هر پنجره فقط داخل origin داخلی می‌ماند (A-03) */
+function lockNavigation(wc, label) {
+  const isInternal = (url) => {
+    if (!url) return true; // about:blank در لحظه ساخت
+    try { const u = new URL(url); return u.protocol === 'app:' && u.hostname === 'local'; } catch { return false; }
+  };
+  wc.on('will-navigate', (e, url) => { if (!isInternal(url)) { console.error(`[nav-block:${label}]`, url); e.preventDefault(); } });
+  wc.on('will-attach-webview', (e) => { e.preventDefault(); }); // هیچ webview/محتوای خارجی
+  wc.setWindowOpenHandler(({ url }) => {
+    if (validateExternalUrl(url)) { shell.openExternal(url).catch((err) => console.error('[openExternal]', err)); }
+    else console.error('[openExternal denied]', url);
+    return { action: 'deny' };
+  });
+}
 
 function createWindow() {
   win = new BrowserWindow({
@@ -45,11 +110,8 @@ function createWindow() {
   Menu.setApplicationMenu(null);
   win.loadURL('app://local/index.html');
 
-  // لینک‌های بیرونی در مرورگر پیش‌فرض باز شوند، نه داخل اپ
-  win.webContents.setWindowOpenHandler(({ url }) => {
-    shell.openExternal(url);
-    return { action: 'deny' };
-  });
+  // لینک‌های بیرونی (فقط https معتبر) در مرورگر پیش‌فرض باز شوند، نه داخل اپ (A-02/A-03)
+  lockNavigation(win.webContents, 'main');
 }
 
 /**
@@ -66,7 +128,15 @@ function createWindow() {
    بازیابی قدیمی: اگر vault خالی است، مقدار legacy از localStorage خوانده و مهاجرت می‌شود. */
 const VAULT_FILE = () => path.join(app.getPath('userData'), 'vault-store.txt');
 
-ipcMain.handle('vault:read', async () => {
+/** نوشتن اتمیک: اول temp، بعد rename — قطع برنامه وسط نوشتن فایل ناقص نمی‌گذارد (A-06) */
+function atomicWriteFileSync(filePath, data) {
+  const tmp = `${filePath}.tmp-${process.pid}-${Date.now()}`;
+  fs.writeFileSync(tmp, data);
+  fs.renameSync(tmp, filePath);
+}
+
+ipcMain.handle('vault:read', async (e) => {
+  if (!validateSender(e)) return { ok: false, error: 'sender رد شد' };
   try {
     const f = VAULT_FILE();
     if (!fs.existsSync(f)) return { ok: true, data: null, encrypted: false, migrated: false };
@@ -77,12 +147,14 @@ ipcMain.handle('vault:read', async () => {
       return { ok: true, data: plain, encrypted: true, migrated: false };
     }
     return { ok: true, data: raw, encrypted: false, migrated: false }; // fallback بدون DPAPI
-  } catch (e) {
-    return { ok: false, error: String(e && e.message || e) };
+  } catch (e2) {
+    return { ok: false, error: String(e2 && e2.message || e2) };
   }
 });
 
-ipcMain.handle('vault:write', async (_e, value) => {
+ipcMain.handle('vault:write', async (e, value) => {
+  if (!validateSender(e)) return { ok: false, error: 'sender رد شد' };
+  if (!validatePayloadSize(value)) return { ok: false, error: 'payload بزرگ‌تر از سقف مجاز' };
   try {
     const f = VAULT_FILE();
     if (!value) { try { fs.unlinkSync(f); } catch {} return { ok: true, encrypted: false }; }
@@ -94,10 +166,10 @@ ipcMain.handle('vault:write', async (_e, value) => {
     } else {
       raw = String(value); // صادقانه: بدون DPAPI رمزنگاری نمی‌شود
     }
-    fs.writeFileSync(f, raw, 'utf8');
+    atomicWriteFileSync(f, raw);
     return { ok: true, encrypted };
-  } catch (e) {
-    return { ok: false, error: String(e && e.message || e) };
+  } catch (e2) {
+    return { ok: false, error: String(e2 && e2.message || e2) };
   }
 });
 
@@ -106,15 +178,30 @@ ipcMain.handle('vault:write', async (_e, value) => {
    renderer هر ۲۴ ساعت payload پشتیبانِ «بدون راز + مهر نسخه» (همان قالب خروجی دستی
    بازیابی‌پذیر از تنظیمات) را با IPC به اینجا می‌فرستد؛ اینجا در
    userData/auto-backups ذخیره و تا ۳۰ نسخه اخیر نگه‌داری می‌شود (چرخش).
-   نسخه‌های قبلی با «بازگردانی از فایل» تنظیمات قابل بازیابی‌اند. */
+   نسخه‌های قبلی با «بازگردانی از فایل» تنظیمات قابل بازیابی‌اند.
+   ممیزی v7.1.0 (A-06): نسخه‌های پشتیبان با safeStorage رمزنگاری می‌شوند تا داده مالی
+   plaintext روی دیسک نماند (header enc: → سازگاری خواندن قدیمی حفظ می‌شود)؛ نوشتن اتمیک؛
+   زمان آخرین موفقیت/خطا در backup-status.json ثبت می‌شود تا UI گزارش کاذب ندهد. */
 const BACKUP_DIR = () => path.join(app.getPath('userData'), 'auto-backups');
+const BACKUP_STATUS = () => path.join(BACKUP_DIR(), 'backup-status.json');
 const BACKUP_KEEP = 30;
+
+function readBackupStatus() {
+  try { return JSON.parse(fs.readFileSync(BACKUP_STATUS(), 'utf8')); } catch { return { lastOkAt: null, lastErrorAt: null, lastError: null, validCount: 0 }; }
+}
+function writeBackupStatus(patch) {
+  try {
+    fs.mkdirSync(BACKUP_DIR(), { recursive: true });
+    const cur = readBackupStatus();
+    atomicWriteFileSync(BACKUP_STATUS(), JSON.stringify({ ...cur, ...patch }));
+  } catch (e) { console.error('[backup-status write]', e && e.message); }
+}
 
 function rotateBackups() {
   try {
     const dir = BACKUP_DIR();
     const files = fs.readdirSync(dir)
-      .filter(f => f.endsWith('.json'))
+      .filter(f => f.endsWith('.json') && f.startsWith('tarazman-auto-'))
       .map(f => ({ f, m: fs.statSync(path.join(dir, f)).mtimeMs }))
       .sort((a, b) => b.m - a.m);
     for (const { f } of files.slice(BACKUP_KEEP)) {
@@ -124,47 +211,71 @@ function rotateBackups() {
   } catch { return 0; }
 }
 
-ipcMain.handle('backup:autoSave', async (_e, json) => {
+ipcMain.handle('backup:autoSave', async (e, json) => {
+  if (!validateSender(e)) return { ok: false, error: 'sender رد شد' };
   try {
     const text = String(json || '');
-    if (!text || text.length < 2) return { ok: false, error: 'payload خالی است' };
+    if (!text || text.length < 2) { writeBackupStatus({ lastErrorAt: new Date().toISOString(), lastError: 'payload خالی' }); return { ok: false, error: 'payload خالی است' }; }
+    if (!validatePayloadSize(text)) { writeBackupStatus({ lastErrorAt: new Date().toISOString(), lastError: 'payload بزرگ‌تر از سقف' }); return { ok: false, error: 'payload بزرگ‌تر از سقف مجاز' }; }
+    /* اعتبار JSON پیش از نوشتن — پشتیبان ناقص/مخرب ذخیره نمی‌شود */
+    try { JSON.parse(text); } catch { writeBackupStatus({ lastErrorAt: new Date().toISOString(), lastError: 'JSON نامعتبر' }); return { ok: false, error: 'JSON پشتیبان معتبر نیست' }; }
     const dir = BACKUP_DIR();
     fs.mkdirSync(dir, { recursive: true });
     const stamp = new Date().toISOString().replace(/[:.]/g, '-');
     const f = path.join(dir, `tarazman-auto-${stamp}.json`);
-    fs.writeFileSync(f, text, 'utf8');
+    let raw = text;
+    let encrypted = false;
+    if (safeStorage.isEncryptionAvailable()) {
+      raw = 'enc:v1:' + safeStorage.encryptString(text).toString('base64');
+      encrypted = true;
+    } // بدون DPAPI: صادقانه plaintext با همان هشدار UI موجود
+    atomicWriteFileSync(f, raw);
     const count = rotateBackups();
-    return { ok: true, path: f, count };
-  } catch (e) {
-    return { ok: false, error: String(e && e.message || e) };
+    writeBackupStatus({ lastOkAt: new Date().toISOString(), lastErrorAt: null, lastError: null, validCount: count, encrypted });
+    return { ok: true, path: f, count, encrypted };
+  } catch (e2) {
+    writeBackupStatus({ lastErrorAt: new Date().toISOString(), lastError: String(e2 && e2.message || e2) });
+    return { ok: false, error: String(e2 && e2.message || e2) };
   }
 });
 
-ipcMain.handle('backup:list', async () => {
+ipcMain.handle('backup:list', async (e) => {
+  if (!validateSender(e)) return { ok: false, error: 'sender رد شد' };
   try {
     const dir = BACKUP_DIR();
+    const status = readBackupStatus();
     const files = fs.readdirSync(dir)
-      .filter(f => f.endsWith('.json'))
+      .filter(f => f.endsWith('.json') && f.startsWith('tarazman-auto-'))
       .map(f => {
         const st = fs.statSync(path.join(dir, f));
-        return { name: f, bytes: st.size, at: st.mtime.toISOString() };
+        const head = fs.readFileSync(path.join(dir, f), 'utf8').slice(0, 7);
+        return { name: f, bytes: st.size, at: st.mtime.toISOString(), encrypted: head === 'enc:v1:' };
       })
       .sort((a, b) => (a.at < b.at ? 1 : -1));
-    return { ok: true, dir, files };
+    return { ok: true, dir, files, status };
   } catch {
-    return { ok: true, dir: '', files: [] };
+    return { ok: true, dir: '', files: [], status: readBackupStatus() };
   }
 });
 
-ipcMain.handle('pdf:save', async (_e, payload) => {  let pw = null;
+/* ============================================================
+   A-10 — pdf:save: سقف طول HTML (۳۲MB) + قفل ناوبری پنجره چاپ + sender مجاز فقط.
+   پنجره مخفی به هیچ URL خارجی نمی‌رود (lockNavigation) و بعد از رندر بسته می‌شود. */
+const PDF_MAX_HTML_BYTES = 32 * 1024 * 1024;
+
+ipcMain.handle('pdf:save', async (e, payload) => {
+  if (!validateSender(e)) return { ok: false, error: 'sender رد شد' };
+  let pw = null;
   let tmpFile = null;
   try {
     const html = String(payload?.html || '');
-    const filename = String(payload?.filename || 'گزارش');
+    const filename = String(payload?.filename || 'گزارش').replace(/[\\/:*?"<>|]/g, '-').slice(0, 120);
     if (!html) return { ok: false, error: 'محتوای چاپ خالی است' };
+    if (Buffer.byteLength(html, 'utf8') > PDF_MAX_HTML_BYTES) return { ok: false, error: 'محتوای چاپ بزرگ‌تر از سقف مجاز است' };
     tmpFile = path.join(app.getPath('temp'), `tarazman-print-${Date.now()}.html`);
     fs.writeFileSync(tmpFile, html, 'utf8');
-    pw = new BrowserWindow({ show: false, webPreferences: { sandbox: true, contextIsolation: true } });
+    pw = new BrowserWindow({ show: false, webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false } });
+    lockNavigation(pw.webContents, 'pdf');
     await pw.loadFile(tmpFile);
     const pdf = await pw.webContents.printToPDF({ printBackground: true, pageSize: 'A4', margins: { marginType: 'default' } });
     const parent = BrowserWindow.getFocusedWindow() || win;
@@ -174,7 +285,7 @@ ipcMain.handle('pdf:save', async (_e, payload) => {  let pw = null;
       filters: [{ name: 'PDF', extensions: ['pdf'] }],
     });
     if (res.canceled || !res.filePath) return { ok: false, canceled: true };
-    fs.writeFileSync(res.filePath, pdf);
+    atomicWriteFileSync(res.filePath, pdf);
     return { ok: true, path: res.filePath };
   } catch (err) {
     return { ok: false, error: String(err && err.message || err) };
@@ -184,22 +295,48 @@ ipcMain.handle('pdf:save', async (_e, payload) => {  let pw = null;
   }
 });
 
+/* ============================================================
+   A-01 — سرو فایل‌های static با گارد کامل path traversal:
+   decode → parse مسیر → normalize → resolve → relative → (realpath إن وجد)؛
+   مسیر خارج از out (با ..، backslash، encoding، symlink) → 403 بدون fallback. */
+function isInsideDirectory(root, target) {
+  const rel = path.relative(root, target);
+  return rel === '' || (rel !== '..' && !rel.startsWith('..' + path.sep) && !path.isAbsolute(rel));
+}
+
 app.whenReady().then(() => {
   /* موج ۲ — هویت تسک‌بار ویندوز: هم‌ارز appId در package.json */
   if (process.platform === 'win32') app.setAppUserModelId('ir.tarazman.er');
 
+  const realDist = fs.existsSync(DIST) ? fs.realpathSync(DIST) : DIST;
+
   // سرو فایل‌های export ایستا از پوشه out/
   protocol.handle('app', (request) => {
-    const u = new URL(request.url);
-    let p = decodeURIComponent(u.pathname);
-    if (p === '/' || p === '') p = '/index.html';
-    const fp = path.join(DIST, p);
-    if (!fp.startsWith(DIST)) return new Response('Forbidden', { status: 403 });
-    if (fs.existsSync(fp) && fs.statSync(fp).isFile()) {
-      return net.fetch(pathToFileURL(fp).href);
+    try {
+      const u = new URL(request.url);
+      let p;
+      try { p = decodeURIComponent(u.pathname); } catch { return new Response('Bad encoding', { status: 400 }); }
+      if (p === '/' || p === '') p = '/index.html';
+      if (p.includes('\\') || p.includes('\0')) return new Response('Forbidden', { status: 403 });
+      /* هر «..» در هر جای مسیر رد می‌شود (حتی normalize-safe) — ادامه با resolve+relative */
+      if (p.split('/').includes('..')) return new Response('Forbidden', { status: 403 });
+      const fp = path.resolve(realDist, '.' + path.posix.normalize('/' + p));
+      if (!isInsideDirectory(realDist, fp)) return new Response('Forbidden', { status: 403 });
+      let real = fp;
+      try { real = fs.realpathSync(fp); } catch { /* مسیر ناموجود → fallback SPA در پایین */ }
+      if (real !== fp && !isInsideDirectory(realDist, real)) return new Response('Forbidden', { status: 403 });
+      if (real !== fp && fs.existsSync(real) && fs.statSync(real).isFile()) {
+        return net.fetch(pathToFileURL(real).href);
+      }
+      if (fs.existsSync(fp) && fs.statSync(fp).isFile()) {
+        return net.fetch(pathToFileURL(fp).href);
+      }
+      // fallback: SPA → index.html
+      return net.fetch(pathToFileURL(path.join(realDist, 'index.html')).href);
+    } catch (err) {
+      console.error('[app protocol]', err && err.message);
+      return new Response('Internal error', { status: 500 });
     }
-    // fallback: SPA → index.html
-    return net.fetch(pathToFileURL(path.join(DIST, 'index.html')).href);
   });
 
   createWindow();

@@ -7,13 +7,14 @@
   "main": "electron/main.cjs",
   "scripts": {
     "dev": "next dev -p 3000",
-    "build": "next build",
+    "build": "next build && node scripts/csp-inline-hash.mjs",
     "start": "next start -p 3000",
     "test": "vitest run",
     "test:watch": "vitest",
     "regression:wave1": "node scripts/regression-wave1.mjs",
     "dist:win": "next build && electron-builder --win nsis portable",
-    "release:checksum": "node scripts/release-checksum.mjs"
+    "release:checksum": "node scripts/release-checksum.mjs",
+    "csp:hash": "node scripts/csp-inline-hash.mjs"
   },
   "build": {
     "appId": "ir.tarazman.er",
