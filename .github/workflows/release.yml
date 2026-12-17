@@ -52,37 +52,12 @@ jobs:
       - name: Smoke-test Electron main process (boot + IPC guards) — v7.1.0
         shell: pwsh
         run: |
-          # بوت واقعی main.cjs در Electron روی ویندوز: ایجاد پنجره، سرو app://، IPC ping
-          # خروجی به smoke-main.log برای شواهد TEST-EVIDENCE
-          node -e "const fs=require('fs');fs.writeFileSync('scripts/smoke-main.cjs',`+"`"+`
-            const { app } = require('electron');
-            const { spawn } = require('child_process');
-            const path = require('path');
-            const fs = require('fs');
-            const log = [];
-            const done = (code) => { fs.writeFileSync('smoke-main.log', log.join('\n')); app.exit(code); };
-            app.whenReady().then(() => {
-              try {
-                // بوت با همان main.cjs واقعی برنامه (الان require می‌شود تا فرآیند سرو شود)
-                require('./electron/main.cjs');
-                setTimeout(() => {
-                  // بدون crash تا اینجا یعنی بوت موفق؛ اسکرین‌شات لازم نیست (headless CI)
-                  log.push('BOOT_OK window-created=' + (require('electron').BrowserWindow.getAllWindows().length > 0));
-                  // IPC ping از renderer واقعی: vault read
-                  const wc = require('electron').BrowserWindow.getAllWindows()[0];
-                  if (!wc) { log.push('FAIL no-window'); done(1); return; }
-                  wc.webContents.executeJavaScript('window.tarazmanVault ? 1 : 0').then(has => {
-                    log.push('PRELOAD_BRIDGE=' + has);
-                    done(has === 1 ? 0 : 1);
-                  }).catch(e => { log.push('EXEC_FAIL ' + e.message); done(1); });
-                }, 6000);
-              } catch (e) { log.push('BOOT_FAIL ' + e.message); done(1); }
-            });
-            process.on('uncaughtException', e => { log.push('UNCAUGHT ' + e.message); done(1); });
-          `+"`"+`)"
           npx electron scripts/smoke-main.cjs
           Get-Content smoke-main.log
-          if (-not (Select-String -Path smoke-main.log -Pattern 'BOOT_OK' -Quiet) -or -not (Select-String -Path smoke-main.log -Pattern 'PRELOAD_BRIDGE=1' -Quiet)) { throw 'smoke-test fail' }
+          if (-not (Select-String -Path smoke-main.log -Pattern 'PASS BOOT' -Quiet)) { throw 'smoke-test: boot failed' }
+          if (-not (Select-String -Path smoke-main.log -Pattern 'PASS PRELOAD_BRIDGE' -Quiet)) { throw 'smoke-test: preload bridge missing' }
+          if (-not (Select-String -Path smoke-main.log -Pattern 'PASS IPC_VAULT_READ' -Quiet)) { throw 'smoke-test: IPC vault failed' }
+          if (-not (Select-String -Path smoke-main.log -Pattern 'PASS TRAVERSAL_BLOCKED' -Quiet)) { throw 'smoke-test: path traversal guard failed' }
 
       - name: Package Windows installers (NSIS + Portable)
         shell: pwsh
