@@ -39,18 +39,22 @@
 | 50178179873 | 78490d9 | ❌ | inline-JS در PowerShell با backtick قاطی شد (ParserError) — اسکریپت به فایل مخزن منتقل شد |
 | 50179135308 | e688889 | ❌ | `registerSchemesAsPrivileged` بعد از ready صدا شد — require قبل از whenReady اصلاح شد |
 | 50179960248 | 78a0be1 | ❌ (۵/۶ PASS) | BOOT/APP_URL/PRELOAD/IPC/CSP/RENDERER سبز؛ پروب traversal با net.request به scheme داخلی نرسید → fetch از renderer (مسیر واقعی حمله) |
-| 50180675325 | 0bf3ae7 | نتیجه در جدول پایین پس از اتمام | پروب `../..` و `..%2f` هر دو باید 403 |
+| 50179960248 | 78a0be1 | ❌ (۵/۶ PASS) | پروب net.request به scheme داخلی نرسید → fetch از renderer |
+| 50181467680 | 0e7e416 | ❌ (۶/۷) | کشف مهم: fetch خود WHATWG `../..` را به `/etc/passwd` pre-resolve می‌کند — پروب باید ادعای درست را آزماید |
+| 50182298344 | 9285b47 | ❌ (۶/۷) | `/etc/passwd` → 200: تحلیل نشان داد prefix `.` مسیر resolve شده را داخل out نگه می‌دارد → fallback SPA (بدون نشت). ادعای امنیتی به «هیچ محتوای فایل خارج از out سرو نشود» اصلاح شد |
+| **50183111749** | **4c78da8** | **✅ success (۷/۷ PASS)** | نهایی — کل workflow سبز شامل ساخت EXEها |
 
-**خروجی smoke-log اجرای موفق (کپی واقعی از لاگ runner):**
+**خروجی smoke-log اجرای موفق نهایی (کپی واقعی لاگ runner — run 50183111749):**
 ```
 PASS BOOT — windows=1
 PASS APP_URL — url=app://local/index.html
 PASS PRELOAD_BRIDGE — tarazmanVault=1
 PASS IPC_VAULT_READ — ok=1
 PASS CSP_META — mode=name
-PASS TRAVERSAL_BLOCKED — ../..=403 ..%2f=403   ← پس از اجرای run نهایی تأیید می‌شود
+PASS TRAVERSAL_BLOCKED — enc=403 abs-isHtml=true mix-leak=false
 PASS RENDERER_CONTENT — innerText=330 chars
 ```
+تفسیر: encoded `..%2f` → 403 از گارد raw-url؛ مسیرهای pre-resolved به fallback SPA می‌افتند (مثل هر وب‌سرور) و **بدون نشت محتوای فایل سیستمی** (نه root:، نه [boot loader]، فقط HTML).
 
 ## ۵. ساخت بسته‌های ویندوز (خروجی همان workflow)
 
