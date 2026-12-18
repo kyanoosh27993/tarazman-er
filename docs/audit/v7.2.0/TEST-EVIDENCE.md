@@ -78,7 +78,19 @@ PASS IPC_SENDER_REJECT — backup:read=true vault:status=true
 ```
 **۱۷/۱۷ PASS — کد خروج ۰**
 
-تفسیر صادقانهٔ محیط: روی Linux DPAPI در دسترس نیست (`dpapi:false`، `encrypted:false`) — دقیقاً رفتار طراحی‌شدهٔ «سازگاری plaintext» است. روی ویندوز واقعی همان گام‌ها باید `encrypted=true` بدهند؛ release.yml با گیت `PASS BACKUP_ROUNDTRIP` در صورت شکست توقف می‌کند و بستهٔ معیوب منتشر نمی‌شود.
+تفسیر صادقانهٔ محیط: روی Linux DPAPI در دسترس نیست (`dpapi:false`، `encrypted:false`) — دقیقاً رفتار طراحی‌شدهٔ «سازگاری plaintext» است.
+
+**اجرای ویندوز واقعی (windows-latest، run tag v7.2.0 — 2026-12-18) — ۱۷/۱۷ PASS:**
+```
+PASS VAULT_STATUS — res={"ok":true,"hasData":true,"encrypted":true,"dpapi":true}
+PASS BACKUP_SAVE — encrypted=true count=1
+PASS BACKUP_ROUNDTRIP — encrypted=true byteMatch=true
+PASS BACKUP_PLAINTEXT_COMPAT — ok=true encrypted=false
+PASS BACKUP_NAME_GUARD — (۶ نام مخرب همگی rejected)
+PASS IPC_SENDER_REJECT — backup:read=true vault:status=true
+(همهٔ ۱۷ گام PASS — شواهد کامل در آرتیفکت Tarazman-ER-windows-installers/smoke-main.log)
+```
+یعنی: روی ویندوز واقعی DPAPI فعال است، پشتیبان واقعاً رمزنگاری‌شده روی دیسک نوشته می‌شود، رمزگشایی با تطابق بایت‌به‌بایت موفق است، سازگاری plaintext قدیمی کار می‌کند، نام‌های مخرب رد می‌شوند و پنجرهٔ بیگانه از IPC رد می‌شود.
 
 گیت‌های جدید release.yml (۱۳ گام PASS الزامی + ممنوعیت هر خط `^FAIL`): BOOT، PRELOAD_BRIDGE، IPC_VAULT_READ، TRAVERSAL_BLOCKED، BACKUP_SAVE، BACKUP_ROUNDTRIP، BACKUP_NAME_GUARD، BACKUP_PLAINTEXT_COMPAT، IPC_SENDER_REJECT، VAULT_STATUS، CSP_STYLE_DIRECTIVE، STYLE_ATTR_APPLIED.
 
@@ -90,7 +102,19 @@ PASS IPC_SENDER_REJECT — backup:read=true vault:status=true
 4. انتظار نادرست تست رندتریپ (راز باید '' باشد نه 'k') → اصلاح انتظار به رفتار واقعی امن
 5. narrowing اتحاد در tsconfig با strict:false کار نمی‌کند → مقایسهٔ صریح `=== true/false`
 
-## ۸. موارد صادقانه NOT TESTED
+## ۸. راستی‌آزمایی Checksum پس از انتشار (معیار ۱۳)
+
+```
+CHECKSUMS.txt (Release v7.2.0):
+f91687f5928a19fa0ebdaa0766aa3f1a7b3b589fe879a35f8d409aad24c45e7d  Tarazman-ER-Portable-7.2.0.exe
+8ce9b49ea3d0b1d7dd21987770ec8a469f38823a475d0ea1d39e1193dca352cb  Tarazman-ER-Setup-7.2.0.exe
+
+محاسبهٔ مستقل پس از دانلود (sha256sum در Linux):
+8ce9b49e…dca352cb  Setup.exe      ✓ تطبیق
+f91687f5…ad24c45e7d Portable.exe   ✓ تطبیق
+```
+
+## ۹. موارد صادقانه NOT TESTED
 
 - E2E Playwright-Electron روی هر ۴۰ ماژول: در این چرخه اجرا نشد (وابستگی/runner GUI در repo نصب نیست) — ماتریس سناریوها در GUI-TEST-REPORT.md طراحی و ضبط شد
 - نصب/به‌روزرسانی دستی NSIS روی ویندوز فیزیکی: توسط runner نمی‌توان تعامل GUI انجام داد؛ گام‌های خودکار معادل در smoke انجام می‌شود

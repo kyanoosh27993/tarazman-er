@@ -13,12 +13,12 @@
 | ۵ | تست CSP | ✅ | probe runtime + دستورالعمل صحیح در خروجی build واقعی |
 | ۶ | تست TypeScript | ✅ | tsc --noEmit = ۰ خطا |
 | ۷ | Build موفق | ✅ | next build + تزریق ۱۵ هش CSP — بدون unsafe-inline اسکریپت |
-| ۸ | CI موفق | ⏳ پس از push برنچ تأیید می‌شود (ci.yml همین حالا ترمیم شده و روی audit/** فعال است) | actions زنده |
-| ۹ | Smoke ویندوز موفق | ⏳ در release.yml روی windows-latest با ۱۳ گیت الزامی اجرا می‌شود؛ محلی ۱۷/۱۷ PASS | TEST-EVIDENCE §۶ |
-| ۱۰ | بازیابی واقعی Backup موفق | ✅ (محلی کامل: save→list→read→byteMatch + plaintext compat) — ویندوز DPAPI با گیت ROUNDTRIP تضمین | BACKUP-RESTORE-REPORT |
+| ۸ | CI موفق | ✅ CI ترمیم‌شده روی برنچ audit/fix-v7.2.0 سبز شد (اولین CI سبز پس از v7.1.0) و روی main نیز سبز | actions run |
+| ۹ | Smoke ویندوز موفق | ✅ ۱۷/۱۷ PASS روی windows-latest واقعی — DPAPI فعال، BACKUP_ROUNDTRIP encrypted=true byteMatch=true | TEST-EVIDENCE §۶ |
+| ۱۰ | بازیابی واقعی Backup موفق | ✅ روی ویندوز واقعی: ذخیرهٔ رمزنگاری‌شده → رمزگشایی → تطابق بایت‌به‌بایت + سازگاری plaintext | TEST-EVIDENCE §۶ |
 | ۱۱ | تست نصب/به‌روزرسانی تا حد امکان | 🔵 نصب تعاملی NSIS روی دستگاه فیزیکی ممکن نیست (runner بدون GUI تعاملی)؛ معادل خودکار: ساخت بسته + بوت واقعی از out/ — صادقانه NOT TESTED برای کلیک‌های نصب دستی | GUI-TEST-REPORT |
 | ۱۲ | مستندات به‌روز | ✅ | ۶ گزارش v7.2.0 + CHANGELOG + CURRENT-STATUS + KNOWN-ISSUES + README-INSTALL |
-| ۱۳ | Checksum صحیح | ⏳ CHECKSUMS.txt در build تولید و SHA-256 فایل‌های دانلودشده با آن تطبیق داده می‌شود | گام بعد از release |
+| ۱۳ | Checksum صحیح | ✅ هر دو EXE دانلود و SHA-256 مستقل با CHECKSUMS.txt تطبیق داده شد | TEST-EVIDENCE §۸ |
 
 ## سیاست انتشار
 
