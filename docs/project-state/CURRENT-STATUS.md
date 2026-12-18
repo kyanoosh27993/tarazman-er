@@ -1,8 +1,12 @@
 # وضعیت فعلی پروژه (CURRENT-STATUS)
 
-> **تاریخ:** ۱۴۰۵/۰۹/۲۷ — **نسخه کد:** 7.1.0 — ممیزی امنیتی جامع v7.1.0 روی شاخه audit/fix-v7.1.0 — **قانون:** این فایل پس از هر موج/نشست به‌روز می‌شود؛ هر ادامه‌ی کار اول آن را می‌خواند.
+> **تاریخ:** ۱۴۰۵/۰۹/۲۷ — **نسخه کد:** 7.2.0 — ممیزی نهایی v7.2.0 روی شاخه audit/fix-v7.2.0 — **قانون:** این فایل پس از هر موج/نشست به‌روز می‌شود؛ هر ادامه‌ی کار اول آن را می‌خواند.
 
 ## آخرین رویداد
+
+## آخرین رویداد
+
+**ممیزی نهایی v7.2.0 — شاخه audit/fix-v7.2.0 (۱۴۰۵/۰۹/۲۷):** شش ایراد واقعی یافت و با تست بسته شد: R-01 بازیابی پشتیبان DPAPI ناممکن بود → IPC امن `backup:read` + UI بازیابی مستقیم با پشتیبان ایمنی و آمار پیش از جایگزینی؛ R-02 گزارش موفقیت کاذب پشتیبان خودکار → await نتیجه + retry ۱۵دقیقه + خواندن status واقعی Main؛ R-03 ادعای نادرست v7.1.0 درباره CSP/style attribute (SSR بدون استایل می‌شد) → style-src 'unsafe-inline' با توجیه + probe دائمی؛ R-04 validateSender فریم درختی را رد نمی‌کرد → senderDecision خالص تست‌شده؛ R-05 ci.yml از v7.1.0 خراب بود (YAML نامعتبر — CI خاموش) → ترمیم؛ R-06 بازیابی بدون بررسی ارتباط‌ها/ID تکراری/نقش غیرمجاز و غیراتمیک → validateRestorePayload + restoreAll اتمیک. vitest **۱۷۷/۱۷۷** (۳۷ جدید) · هارنس ۲۳/۲۳ · tsc ۰ · build سبز · smoke Electron واقعی **۱۷/۱۷ PASS** · npm audit ۱۸→۱۵ (critical صفر با ارتقای آزمایش‌شده vitest 3→5). مستندات: `docs/audit/v7.2.0/` (FINAL-AUDIT/BUG-REGISTER/TEST-EVIDENCE/BACKUP-RESTORE/GUI-TEST/RELEASE-READINESS).
 
 **ممیزی جامع v7.1.0 (فرمان ۲۲ مرحله‌ای) — شاخه audit/fix-v7.1.0:** مرور سورس‌محور ۱۰ شکاف P0 امنیتی + ۵ P1 یافت و همه با تست بازتولید بسته شد: path traversal پروتکل app://، openExternal بدون اعتبارسنجی، نبود CSP/will-navigate/اعتبارسنجی فرستنده IPC، پشتیبان خودکار plaintext، importJson ناامن (تسمه localStorage/merge)، تعویض کاربر بدون رمز، حذف آخرین مدیر؛ + بهینه‌سازی C-02 (توابع یک‌پاس موجودی/میانگین با اثبات هم‌ارزی)؛ + smoke-test واقعی Electron روی runner ویندوز در release.yml و attach خودکار assetها به Release تگ. شواهد: vitest **۱۴۰/۱۴۰** (۲۷ تست جدید) · هارنس ۲۳/۲۳ · tsc/build سبز · benchmark PERF-REPORT. مستندات ممیزی: `docs/audit/v7.1.0/` (BASELINE/BUG-REGISTER/FINAL-AUDIT/PERF). رویداد قبلی (موج ۹):
 

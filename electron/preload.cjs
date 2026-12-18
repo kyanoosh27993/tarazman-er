@@ -8,6 +8,8 @@ contextBridge.exposeInMainWorld('tarazmanVault', {
   /** موج ۱ — خواندن/نوشتن حالت ذخیره‌شده برنامه در vault رمزنگاری‌شده (DPAPI) */
   read: () => ipcRenderer.invoke('vault:read'),
   write: (value) => ipcRenderer.invoke('vault:write', value),
+  /** ممیزی v7.2.0 (P1-03) — وضعیت رمزنگاری vault بدون افشای محتوا (dpapi/encrypted/hasData) */
+  status: () => ipcRenderer.invoke('vault:status'),
 });
 
 contextBridge.exposeInMainWorld('tarazmanPDF', {
@@ -20,4 +22,7 @@ contextBridge.exposeInMainWorld('tarazmanBackup', {
   autoSave: (json) => ipcRenderer.invoke('backup:autoSave', json),
   /** فهرست نسخه‌های پشتیبان خودکار (نمایش وضعیت در تنظیمات) */
   list: () => ipcRenderer.invoke('backup:list'),
+  /** ممیزی v7.2.0 (P0-01) — خواندن امن یک نسخهٔ پشتیبان: ورودی فقط «نام فایل» است؛
+      main فایل را مقید به auto-backups رمزگشایی (safeStorage) و اعتبارسنجی می‌کند */
+  read: (name) => ipcRenderer.invoke('backup:read', name),
 });

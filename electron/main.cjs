@@ -10,11 +10,20 @@
  *  - A-05 validateSender برای تمام IPC (senderFrame + origin app://local + سقف payload)
  *  - A-06 پشتیبان خودکار رمزنگاری‌شده (DPAPI) + نوشتن اتمیک + ثبت خطا + شمارش معتبر
  *  - A-10 pdf:save با سقف طول HTML + قفل navigation پنجره چاپ
+ *
+ * ممیزی v7.2.0:
+ *  - P0-01 IPC جدید backup:read — بازیابی امن پشتیبان‌های رمزنگاری‌شده از Settings
+ *    (ورودی فقط نام فایل با الگوی tarazman-auto-*.json؛ مقید به پوشهٔ auto-backups؛
+ *    رمزگشایی safeStorage + سازگاری plaintext قدیمی + سقف حجم + اعتبارسنجی JSON)
+ *  - P1-03 IPC جدید vault:status — وضعیت رمزنگاری vault بدون افشای محتوا
+ *  - P1-06 validateSender تقویت‌شده: senderFrame باید همان mainFrame پنجرهٔ اصلی
+ *    باشد (فریم درختی/iframe رد می‌شود) — منطق خالص در electron/guards.cjs و تست واحد دارد
  */
 const { app, BrowserWindow, protocol, net, shell, Menu, ipcMain, dialog, safeStorage } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const { pathToFileURL } = require('url');
+const guards = require('./guards.cjs'); // پسوند صریح — require در CJS پسوند .cjs را خودکار حل نمی‌کند
 
 const DIST = path.join(__dirname, '..', 'out');
 const ALLOWED_ORIGIN = 'app://local';
@@ -33,16 +42,29 @@ let win = null;
 const APP_ICON = path.join(__dirname, 'icons', 'icon.png');
 
 /* ============================================================
-   A-05 — اعتبارسنجی فرستنده IPC: همه handlerها فقط از پنجره معتبر برنامه
-   و فریم ریشهٔ origin داخلی app://local می‌پذیرند؛ فریم‌های ناشناس/غیرمجاز رد می‌شوند. */
+   A-05 + ممیزی v7.2.0 (P1-06) — اعتبارسنجی فرستنده IPC:
+   همه handlerها فقط از پنجرهٔ معتبر برنامه و فریم «ریشه» (mainFrame) با origin
+   app://local می‌پذیرند؛ فریم درختی/iframe/پنجرهٔ ناشناس رد می‌شود.
+   منطق تصمیم خالص در electron/guards.cjs (senderDecision) است و حالت‌های آن
+   در vitest پوشش داده می‌شود؛ اینجا فقط استخراج ورودی واقعی از event است. */
 function validateSender(event) {
   try {
-    if (!win || win.isDestroyed()) return false;
-    if (event.sender !== win.webContents) return false;
-    const frame = event.senderFrame;
-    if (!frame) return false;
-    const u = new URL(frame.url || '');
-    return u.protocol === 'app:' && u.hostname === 'local' && u.pathname === '/index.html' || (u.protocol === 'app:' && u.hostname === 'local');
+    if (!event) return false;
+    let frameUrl = '';
+    let mainFrameUrl = '';
+    try {
+      frameUrl = event.senderFrame?.url || '';
+      mainFrameUrl = event.sender?.mainFrame?.url || '';
+    } catch { frameUrl = ''; mainFrameUrl = ''; }
+    const d = guards.senderDecision({
+      winAlive: !!win && !win.isDestroyed(),
+      senderIsMainWindow: !!win && !win.isDestroyed() && event.sender === win.webContents,
+      frameExists: !!event.senderFrame,
+      frameUrl,
+      mainFrameUrl,
+    });
+    if (!d.ok) { console.error('[ipc-sender-reject]', d.reason); return false; }
+    return true;
   } catch {
     return false;
   }
@@ -63,14 +85,7 @@ function validatePayloadSize(value) {
    A-02 — فقط HTTPS بدون اطلاعات کاربری به مرورگر خارجی می‌رود؛
    javascript:/file:/data:/app: و URL نامعتبر رد می‌شوند (رفع بحرانی T-R09-02). */
 function validateExternalUrl(rawUrl) {
-  try {
-    const u = new URL(String(rawUrl || ''));
-    if (u.protocol !== 'https:') return false;
-    if (u.username || u.password) return false; // جلوگیری از فریب نمایشی https://evil@x
-    return true;
-  } catch {
-    return false;
-  }
+  return guards.validateExternalUrl(rawUrl);
 }
 
 /** قفل ناوبری: هر پنجره فقط داخل origin داخلی می‌ماند (A-03) */
@@ -255,6 +270,85 @@ ipcMain.handle('backup:list', async (e) => {
     return { ok: true, dir, files, status };
   } catch {
     return { ok: true, dir: '', files: [], status: readBackupStatus() };
+  }
+});
+
+/* ============================================================
+   P0-01 (ممیزی v7.2.0) — backup:read: خواندن امن یک نسخهٔ پشتیبان خودکار
+   مشکل v7.1.0: پشتیبان‌ها با DPAPI رمزنگاری می‌شدند اما رابط بازیابی هیچ راهی
+   برای رمزگشایی نداشت (فایل enc:v1 مستقیم به JSON.parse می‌رسید و شکست می‌خورد).
+   قرارداد: type BackupReadResult = { ok: true; json: string; encrypted: boolean }
+                                      | { ok: false; error: string };
+   لایه‌های دفاعی (به‌ترتیب):
+   ۱) validateSender  ۲) نام فقط «نام فایل» با الگوی tarazman-auto-*.json (guards)
+   ۳) مسیر resolve و مقید به پوشهٔ auto-backups (isInsideDirectory)
+   ۴) سقف حجم فایل  ۵) رمزگشایی safeStorage با fallback plaintext قدیمی
+   ۶) اعتبارسنجی JSON و ساختار payload پیش از تحویل به renderer */
+ipcMain.handle('backup:read', async (e, name) => {
+  if (!validateSender(e)) return { ok: false, error: 'sender رد شد' };
+  try {
+    const g = guards.validateBackupFilename(name);
+    if (!g.ok) return { ok: false, error: g.error };
+    const dir = BACKUP_DIR();
+    const fp = path.resolve(dir, g.name);
+    if (!guards.isInsideDirectory(dir, fp)) return { ok: false, error: 'مسیر فایل خارج از پوشهٔ پشتیبان است' };
+    let st;
+    try { st = fs.statSync(fp); } catch { return { ok: false, error: 'فایل پشتیبان یافت نشد' }; }
+    if (!st.isFile()) return { ok: false, error: 'مسیر فایل پشتیبان معتبر نیست' };
+    if (st.size > guards.BACKUP_READ_MAX_BYTES) return { ok: false, error: 'فایل پشتیبان بزرگ‌تر از سقف مجاز است' };
+    const raw = fs.readFileSync(fp, 'utf8');
+    let plain;
+    let encrypted = false;
+    if (raw.startsWith('enc:v1:')) {
+      if (!safeStorage.isEncryptionAvailable()) return { ok: false, error: 'رمزگشایی ممکن نیست — DPAPI در این دستگاه در دسترس نیست' };
+      try {
+        plain = safeStorage.decryptString(Buffer.from(raw.slice(7), 'base64'));
+      } catch (decErr) {
+        return { ok: false, error: 'رمزگشایی پشتیبان ناموفق بود: ' + String(decErr && decErr.message || decErr) };
+      }
+      encrypted = true;
+    } else {
+      plain = raw; // سازگاری با نسخه‌های قدیمی plaintext (بدون DPAPI)
+    }
+    if (Buffer.byteLength(plain, 'utf8') > guards.BACKUP_READ_MAX_BYTES) return { ok: false, error: 'محتوای پشتیبان بزرگ‌تر از سقف مجاز است' };
+    /* اعتبارسنجی JSON + ساختار حداقلی پیش از تحویل — محتوای مخرب/ناقص به renderer نمی‌رسد */
+    let j;
+    try { j = JSON.parse(plain); } catch { return { ok: false, error: 'محتوای پشتیبان JSON معتبر نیست' }; }
+    if (!j || typeof j !== 'object' || Array.isArray(j) || !j.data || typeof j.data !== 'object' || Array.isArray(j.data)) {
+      return { ok: false, error: 'ساختار پشتیبان معتبر نیست' };
+    }
+    return { ok: true, json: plain, encrypted };
+  } catch (err) {
+    return { ok: false, error: String(err && err.message || err) };
+  }
+});
+
+/* P1-03 (ممیزی v7.2.0) — وضعیت رمزنگاری vault بدون افشای محتوا:
+   فقط هدر فایل خوانده می‌شود (۷ نویسهٔ اول)؛ محتوای مالی به renderer نمی‌رود.
+   UI با این پاسخ باید هشدار plaintext را صادقانه نشان دهد، نه آن را پنهان کند. */
+ipcMain.handle('vault:status', async (e) => {
+  if (!validateSender(e)) return { ok: false, error: 'sender رد شد' };
+  try {
+    const f = VAULT_FILE();
+    let exists = false;
+    let size = 0;
+    let head = '';
+    try {
+      const st = fs.statSync(f);
+      exists = st.isFile();
+      size = st.size;
+      if (exists && size > 0) {
+        const fd = fs.openSync(f, 'r');
+        try {
+          const buf = Buffer.alloc(Math.min(7, size));
+          fs.readSync(fd, buf, 0, buf.length, 0);
+          head = buf.toString('utf8');
+        } finally { fs.closeSync(fd); }
+      }
+    } catch { exists = false; }
+    return { ok: true, hasData: exists && size > 0, encrypted: head.startsWith('enc:v1:'), dpapi: safeStorage.isEncryptionAvailable() };
+  } catch (err) {
+    return { ok: false, error: String(err && err.message || err) };
   }
 });
 

@@ -1,10 +1,13 @@
 'use client';
 
 import React, { useEffect, useRef, useState } from 'react';
-import { useStore, currentPerms } from '@/lib/store';
+import { useStore, currentPerms, fillMissing, type Store } from '@/lib/store';
 import { RATES_1405, SALARY_EXEMPT_MONTHLY } from '@/lib/rules';
 import { useStore as useStoreFull } from '@/lib/store';
 import { buildBackupPayload } from '@/lib/dataStamp';
+import {
+  validateRestorePayload, sanitizeRestoredSettings, restoreStatsMessage,
+} from '@/lib/restoreValidate';
 import { faNum } from '@/lib/format';
 import { MetalButton, Panel, Field, TextInput, NumberInput, Select } from '@/components/ui';
 import Icon from '@/components/Icon';
@@ -29,9 +32,49 @@ const ACCENTS = [
   { value: '#f472b6', label: 'صورتی' },
 ];
 
-/* ممیزی v7.1.0 (A-07) — کمکی‌های بازیابی: پشتیبان ایمنی با نام تمیز و await کمکی */
-function jsonOfSafety(json: string) { return json; }
-async function awaitBridge<T = any>(p: PromiseLike<T>): Promise<T | null> { try { return await p; } catch { return null; } }
+/* ممیزی v7.2.0 (P0-01/P1-04) — جریان بازیابی مشترک (فایل دستی یا پشتیبان خودکار):
+   ۱) اعتبارسنجی کامل (validateRestorePayload — ساختار/آرایه‌ها/ID تکراری/ارتباط‌ها/نقش‌ها/schema)
+   ۲) دیالوگ دومرحله‌ای با آمار کامل + وضعیت رمزنگاری منبع
+   ۳) پشتیبان ایمنی از دادهٔ فعلی (await واقعی — فقط ok ادامه می‌دهد)
+   ۴) پاک‌سازی رازها + whitelist تنظیمات + مهاجرت فوری fillMissing
+   ۵) جایگزینی اتمیک با restoreAll (یک نوشتن persist — P1-04)
+   هر شکست در هر مرحله = هیچ داده‌ای تغییر نمی‌کند. */
+type RestoreCtx = { showToast: (m: string, k?: 'ok' | 'bad' | 'info') => void; audit: Store['audit'] };
+async function performRestoreFlow(parsed: unknown, sourceLabel: string, encrypted: boolean, ctx: RestoreCtx): Promise<boolean> {
+  const v = validateRestorePayload(parsed);
+  if (v.ok === false) {
+    ctx.showToast(`بازیابی متوقف شد — هیچ داده‌ای تغییر نکرد: ${v.errors.join(' — ')}`, 'bad');
+    return false;
+  }
+  const confirmMsg = `بازگردانی جایگزین همهٔ داده‌های فعلی می‌شود.\n${restoreStatsMessage(v, encrypted, sourceLabel)}\nادامه می‌دهید؟`;
+  if (!window.confirm(confirmMsg)) { ctx.showToast('بازگردانی لغو شد — هیچ داده‌ای تغییر نکرد', 'info'); return false; }
+  if (!window.confirm('تأیید دومرحله‌ای: این عمل بازگشت ندارد. پیش از جایگزینی، یک نسخه پشتیبان ایمن از داده فعلی در مسیر پشتیبان خودکار ذخیره می‌شود. مطمئنید؟')) { ctx.showToast('بازگردانی لغو شد', 'info'); return false; }
+  const st = useStoreFull.getState();
+  const { json: safetyJson } = buildBackupPayload(st.settings, st.data as unknown as Record<string, any>);
+  const bridge = (globalThis as any).window?.tarazmanBackup;
+  let safetyOk = false;
+  if (bridge?.autoSave) {
+    try { const res = await bridge.autoSave(safetyJson); safetyOk = !!(res && res.ok); } catch { safetyOk = false; }
+  } else {
+    try { localStorage.setItem('tarazman-pre-restore', safetyJson); safetyOk = true; } catch { safetyOk = false; }
+  }
+  if (!safetyOk) { ctx.showToast('پشتیبان ایمنی از داده فعلی ممکن نشد — بازگردانی متوقف شد (هیچ داده‌ای تغییر نکرد)', 'bad'); return false; }
+  /* رازها هرگز از فایل وارد نمی‌شوند — کلید اتصال پس از بازیابی باید مجدداً ثبت شود (حفاظت DEC-09) */
+  const restored: Record<string, any> = { ...(v.data as Record<string, any>) };
+  if (restored.wooCfg) restored.wooCfg = { ...restored.wooCfg, key: '', secret: '' };
+  if (restored.smsCfg) restored.smsCfg = { ...restored.smsCfg, apiKey: '' };
+  /* تنظیمات با whitelist پاک می‌شود (کلید ناشناس/حساس/هویت فعال حذف — P1-04) */
+  const { settings: safeSettings, dropped } = sanitizeRestoredSettings(v.rawSettings);
+  if (dropped.length) ctx.showToast(`${faNum(dropped.length)} کلید تنظیمات نامعتبر/ناشناس از فایل حذف شد`, 'info');
+  /* مهاجرت فوری داده قدیمی + اطمینان از هش رمز کاربران (هم‌راستا با migrate persist) */
+  const migrated = fillMissing(restored as any);
+  migrated.users = (migrated.users || []).map(u => ({ ...u, passwordHash: (u as any).passwordHash || '' }));
+  /* جایگزینی اتمیک — تنظیمات و داده در یک نوشتن persist (P1-04) */
+  useStoreFull.getState().restoreAll(safeSettings as any, migrated);
+  ctx.audit('create', 'restore', sourceLabel, `بازگردانی — اسناد ${faNum(v.stats.sanads)}، نسخه ${(parsed as any)?.appVersion || 'نامشخص'}`);
+  ctx.showToast('داده‌ها با اعتبارسنجی کامل و مهاجرت بازگردانی شد — پشتیبان ایمنی پیش از جایگزینی ذخیره شد');
+  return true;
+}
 
 export default function Settings() {
   const { settings, setSetting, data, setData, resetData, showToast, audit } = useStore();
@@ -88,50 +131,11 @@ export default function Settings() {
     const r = new FileReader();
     r.onerror = () => showToast('خواندن فایل ناموفق بود', 'bad');
     r.onload = async () => {
-      try {
-        const j = JSON.parse(String(r.result)) as { app?: string; appVersion?: string; schemaVersion?: number; exportedAt?: string; settings?: any; data?: any };
-        if (!j || typeof j !== 'object' || !j.data || typeof j.data !== 'object' || Array.isArray(j.data)) throw new Error('فایل پشتیبان ساختار معتبر ندارد');
-        if (j.app && j.app !== 'tarazman-er') throw new Error('این فایل پشتیبان ترازمان نیست');
-        if (!j.data.accounts || !Array.isArray(j.data.accounts) || !j.data.accounts.length) throw new Error('حساب‌ها در فایل موجود نیستند');
-        if (!Array.isArray(j.data.sanads)) throw new Error('اسناد معتبر نیستند');
-        if (Array.isArray(j.data.settings) || typeof j.data.settings === 'function') throw new Error('تنظیمات فایل معتبر نیست');
-        /* تأیید دومرحله‌ای با شمارش کامل همه حوزه‌ها (فرمان مرحله ۷ بند بازیابی) */
-        const countOf = (x: unknown) => (Array.isArray(x) ? x.length : 0);
-        const recCount = countOf(j.data.sanads);
-        const stats = `اسناد: ${faNum(countOf(j.data.sanads))} — فاکتورها: ${faNum(countOf(j.data.invoices))} — حساب‌ها: ${faNum(countOf(j.data.accounts))} — کالاها: ${faNum(countOf(j.data.items))} — طرف‌حساب‌ها: ${faNum(countOf(j.data.partners))} — چک‌ها: ${faNum(countOf(j.data.checks))}`;
-        const msg = `بازگردانی جایگزین همه داده‌های فعلی می‌شود.
-نسخه فایل: ${j.appVersion || 'نامشخص'} — تاریخ: ${j.exportedAt?.slice(0, 10) || 'نامشخص'} — ${recCount} سند
-${stats}
-ادامه می‌دهید؟`;
-        if (!window.confirm(msg)) { showToast('بازگردانی لغو شد — هیچ داده‌ای تغییر نکرد', 'info'); return; }
-        if (!window.confirm(`تأیید دومرحله‌ای: این عمل بازگشت ندارد. پیش از جایگزینی، یک نسخه پشتیبان ایمن از داده فعلی در مسیر پشتیبان خودکار ذخیره می‌شود. مطمئنید؟`)) { showToast('بازگردانی لغو شد', 'info'); return; }
-        /* پشتیبان ایمنی از داده فعلی پیش از جایگزینی — در Electron به مسیر امن پشتیبان خودکار
-           (userData/auto-backups) نوشته می‌شود؛ در مرورگر فقط localStorage با هشدار صریق شکست. */
-        const st = useStoreFull.getState();
-        const { json: safetyJson } = buildBackupPayload(st.settings, st.data as unknown as Record<string, any>);
-        const bridge = (globalThis as any).window?.tarazmanBackup;
-        let safetyOk = false;
-        if (bridge?.autoSave) {
-          const res = await awaitBridge(bridge.autoSave(jsonOfSafety(safetyJson)));
-          safetyOk = !!(res && (res as any).ok);
-        } else {
-          try { localStorage.setItem('tarazman-pre-restore', safetyJson); safetyOk = true; }
-          catch { safetyOk = false; }
-        }
-        if (!safetyOk) { showToast('پشتیبان ایمنی از داده فعلی ممکن نشد — بازگردانی متوقف شد (هیچ داده‌ای تغییر نکرد)', 'bad'); return; }
-        /* رازها از فایل قدیمی پاک می‌مانند — کلید اتصال پس از بازیابی باید مجدداً ثبت شود (حفاظت DEC-09) */
-        const restored: typeof data = { ...j.data };
-        if (restored.wooCfg) restored.wooCfg = { ...restored.wooCfg, key: '', secret: '' };
-        if (restored.smsCfg) restored.smsCfg = { ...restored.smsCfg, apiKey: '' };
-        if (j.settings && typeof j.settings === 'object' && !Array.isArray(j.settings)) {
-          const { currentUserId: _dropped, ...safeSettings } = j.settings;
-          setSetting(safeSettings);
-        }
-        /* جایگزینی کامل (نه merge) — fillMissingِ persist در اولین نوشتن مهاجرت را کامل می‌کند */
-        setData(restored);
-        audit('create', 'restore', f.name, `بازگردانی از فایل — ${recCount} سند، نسخه ${j.appVersion || 'نامشخص'}`);
-        showToast('داده‌ها با اعتبارسنجی و مهاجرت بازگردانی شد — پشتیبان ایمنی پیش از جایگزینی ذخیره شد');
-      } catch (e) { showToast(e instanceof Error ? e.message : 'فایل نامعتبر است', 'bad'); }
+      let parsed: unknown;
+      try { parsed = JSON.parse(String(r.result)); }
+      catch { showToast('فایل JSON معتبر نیست — بازیابی متوقف شد (هیچ داده‌ای تغییر نکرد)', 'bad'); return; }
+      /* ممیزی v7.2.0 (P1-04) — اعتبارسنجی/تأیید/پشتیبان ایمنی/جایگزینی اتمیک همه در performRestoreFlow */
+      await performRestoreFlow(parsed, `فایل «${f.name}»`, false, { showToast, audit });
     };
     r.readAsText(f);
   };
@@ -299,21 +303,59 @@ function BadgeLike({ children }: { children: React.ReactNode }) {
   return <span className="badge info" style={{ alignSelf: 'center' }}>{children}</span>;
 }
 
-/* موج ۲ (DEC-10) — وضعیت پشتیبان خودکار دوره‌ای Electron (userData/auto-backups، چرخش ۳۰ نسخه) */
+/* ممیزی v7.2.0 (P0-01/P1-03) — پنل پشتیبان خودکار و وضعیت امنیت ذخیره‌سازی:
+   - فهرست نسخه‌های پشتیبان با نشان رمزنگاری هر فایل و دکمهٔ «بازیابی» مستقیم
+   - بازیابی با IPC امن backup:read (رمزگشایی DPAPI در Main + گارد نام/مسیر/حجم/JSON)
+   - وضعیت رمزنگاری Vault (vault:status — بدون افشای محتوا) + هشدار صریح plaintext
+   - عدم دسترسی به DPAPI هرگز پنهان نمی‌شود؛ plaintext هرگز «رمزنگاری‌شده» گزارش نمی‌شود */
 function AutoBackupStatus() {
-  const [info, setInfo] = useState<{ count: number; last: string; at: string } | null>(null);
-  useEffect(() => {
+  const { showToast, audit } = useStore();
+  type BackupFile = { name: string; bytes: number; at: string; encrypted: boolean };
+  const [list, setList] = useState<{ dir: string; files: BackupFile[]; status: any } | null>(null);
+  const [vault, setVault] = useState<{ ok: boolean; hasData?: boolean; encrypted?: boolean; dpapi?: boolean; error?: string } | null>(null);
+  const [busyName, setBusyName] = useState<string | null>(null);
+  const [restoring, setRestoring] = useState(false);
+
+  const load = React.useCallback(async () => {
     const bridge = (globalThis as any).window?.tarazmanBackup;
     if (!bridge?.list) return;
-    let alive = true;
-    bridge.list().then((r: any) => {
-      if (!alive || !r?.ok || !r.files?.length) return;
-      const f0 = r.files[0];
-      setInfo({ count: r.files.length, last: f0.name, at: f0.at });
-    }).catch(() => {});
-    return () => { alive = false; };
+    try {
+      const r = await bridge.list();
+      if (r?.ok) setList({ dir: r.dir || '', files: r.files || [], status: r.status || {} });
+      else setList({ dir: '', files: [], status: {} });
+    } catch { setList({ dir: '', files: [], status: {} }); }
+    const vb = (globalThis as any).window?.tarazmanVault;
+    if (vb?.status) {
+      try { const s = await vb.status(); setVault(s); } catch { setVault({ ok: false, error: 'خطای IPC' }); }
+    }
   }, []);
-  if (!info) {
+  useEffect(() => { void load(); }, [load]);
+
+  /* P0-01 — بازیابی مستقیم از فهرست: خواندن امن → اعتبارسنجی کامل → جریان مشترک بازیابی */
+  const restoreFromBackup = async (f: BackupFile) => {
+    if (restoring) return;
+    setRestoring(true);
+    setBusyName(f.name);
+    try {
+      const bridge = (globalThis as any).window?.tarazmanBackup;
+      const res = await bridge?.read?.(f.name);
+      if (!res || !res.ok) {
+        /* بازیابی ناموفق نباید دادهٔ فعلی را تغییر دهد — فقط پیام خطا */
+        showToast(`خواندن پشتیبان ناموفق بود — هیچ داده‌ای تغییر نکرد: ${res?.error || 'bridge در دسترس نیست'}`, 'bad');
+        return;
+      }
+      let parsed: unknown;
+      try { parsed = JSON.parse(res.json); }
+      catch { showToast('محتوای پشتیبان JSON معتبر نیست — هیچ داده‌ای تغییر نکرد', 'bad'); return; }
+      await performRestoreFlow(parsed, `پشتیبان خودکار «${f.name}»`, !!res.encrypted, { showToast, audit });
+      await load();
+    } finally {
+      setRestoring(false);
+      setBusyName(null);
+    }
+  };
+
+  if (!list) {
     return (
       <div className="hint-box" style={{ marginTop: 8 }}>
         پشتیبان خودکار دوره‌ای (هر ۲۴ ساعت، نگه‌داری ۳۰ نسخه) فقط در نسخهٔ دسکتاپ ویندوز (Electron) فعال است؛
@@ -321,10 +363,86 @@ function AutoBackupStatus() {
       </div>
     );
   }
+
+  const lastEnc = list.status?.encrypted;
+  const dpapiOff = vault ? vault.dpapi === false : null; // null = اطلاعات در دسترس نیست
+
   return (
-    <div className="hint-box" style={{ marginTop: 8 }}>
-      پشتیبان خودکار فعال — {faNum(info.count)} نسخه در دادهٔ برنامه ویندوز نگه‌داری می‌شود؛ آخرین: <b>{info.last}</b> ({faNum(info.at.slice(0, 19).replace('T', ' '))})
-      <br />نسخه‌های قبلی با «بازگردانی از فایل» و انتخاب همان فایل از مسیر دادهٔ برنامه (userData/auto-backups) بازیابی‌پذیرند.
+    <div style={{ marginTop: 10, display: 'flex', flexDirection: 'column', gap: 8 }}>
+      {/* ---------- P1-03 — وضعیت رمزنگاری، صادقانه ---------- */}
+      <div className="hint-box" style={{ borderColor: 'var(--ok)' }}>
+        <b>وضعیت رمزنگاری ذخیره‌سازی</b>
+        <div style={{ marginTop: 6, lineHeight: 2 }}>
+          {vault && vault.ok ? (
+            <>
+              Vault دادهٔ اصلی: {vault.hasData ? (vault.encrypted
+                ? <span style={{ color: 'var(--ok)' }}><b>رمزنگاری‌شده (DPAPI ویندوز) ✓</b></span>
+                : <span style={{ color: 'var(--danger)' }}><b>بدون رمزنگاری — plaintext ⚠</b> (DPAPI در این دستگاه در دسترس نیست؛ دادهٔ مالی به‌صورت خوانا ذخیره می‌شود)</span>)
+                : '— خالی (هنوز داده‌ای ذخیره نشده)'}
+              <br />
+              DPAPI ویندوز: {vault.dpapi
+                ? <span style={{ color: 'var(--ok)' }}>در دسترس ✓</span>
+                : <span style={{ color: 'var(--danger)' }}><b>در دسترس نیست — پشتیبان و vault بدون رمزنگاری ذخیره می‌شوند ⚠</b></span>}
+            </>
+          ) : vault ? (
+            <span style={{ color: 'var(--danger)' }}>خواندن وضعیت vault ناموفق بود ({vault.error}) — این خطا پنهان نمی‌شود</span>
+          ) : (
+            <>وضعیت vault فقط در نسخهٔ دسکتاپ ویندوز در دسترس است.</>
+          )}
+          {lastEnc !== undefined && (
+            <>
+              <br />
+              آخرین پشتیبان خودکار: {lastEnc
+                ? <span style={{ color: 'var(--ok)' }}>رمزنگاری‌شده ✓</span>
+                : <span style={{ color: 'var(--danger)' }}><b>بدون رمزنگاری ⚠</b></span>}
+            </>
+          )}
+          {dpapiOff === true && (
+            <>
+              <br />
+              <b style={{ color: 'var(--danger)' }}>هشدار: بدون DPAPI، هیچ‌گاه ذخیره plaintext به‌عنوان رمزنگاری‌شده گزارش نمی‌شود — وضعیت بالا صادقانه است.</b>
+            </>
+          )}
+        </div>
+      </div>
+
+      {/* ---------- P0-01 — فهرست نسخه‌ها با بازیابی مستقیم ---------- */}
+      <div className="hint-box">
+        {list.files.length
+          ? <>پشتیبان خودکار فعال — {faNum(list.files.length)} نسخه در <span className="mono">{list.dir}</span> نگه‌داری می‌شود (چرخش ۳۰ نسخه).<br />
+             بازیابی مستقیم: دکمهٔ «بازیابی» هر نسخه، فایل را از Main رمزگشایی و پس از اعتبارسنجی کامل و پشتیبان ایمنی جایگزین می‌کند.</>
+          : <>هنوز نسخهٔ پشتیبان خودکاری ساخته نشده — اولین نسخه حداکثر تا ۸ ثانیه پس از شروع برنامه (اگر بیش از ۲۴ ساعت از آخرین پشتیبان گذشته باشد) ذخیره می‌شود.</>}
+      </div>
+      {list.files.length > 0 && (
+        <div style={{ overflowX: 'auto' }}>
+          <table className="table" style={{ fontSize: 12.5 }}>
+            <thead>
+              <tr><th>نام فایل</th><th>حجم</th><th>زمان</th><th>رمزنگاری</th><th></th></tr>
+            </thead>
+            <tbody>
+              {list.files.map(f => (
+                <tr key={f.name}>
+                  <td className="mono" style={{ fontSize: 11.5 }}>{f.name}</td>
+                  <td>{faNum(Math.round(f.bytes / 1024))}KB</td>
+                  <td>{faNum(f.at.slice(0, 19).replace('T', ' '))}</td>
+                  <td>{f.encrypted
+                    ? <span className="badge ok">DPAPI ✓</span>
+                    : <span className="badge" style={{ background: 'rgba(220,38,38,.14)', color: 'var(--danger)' }}>plaintext ⚠</span>}</td>
+                  <td>
+                    <MetalButton icon="refresh" size="sm" disabled={restoring} onClick={() => void restoreFromBackup(f)}>
+                      {busyName === f.name ? 'در حال بازیابی…' : 'بازیابی'}
+                    </MetalButton>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      <div className="toolbar">
+        <MetalButton icon="refresh" size="sm" onClick={() => void load()}>بازخوانی فهرست</MetalButton>
+        {restoring && <span className="muted">بازیابی در جریان است…</span>}
+      </div>
     </div>
   );
 }

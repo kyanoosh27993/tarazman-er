@@ -49,7 +49,7 @@ jobs:
         shell: pwsh
         run: npm run build
 
-      - name: Smoke-test Electron main process (boot + IPC guards) — v7.1.0
+      - name: Smoke-test Electron main process (boot + IPC guards + backup roundtrip) — v7.2.0
         shell: pwsh
         run: |
           npx electron scripts/smoke-main.cjs
@@ -58,6 +58,15 @@ jobs:
           if (-not (Select-String -Path smoke-main.log -Pattern 'PASS PRELOAD_BRIDGE' -Quiet)) { throw 'smoke-test: preload bridge missing' }
           if (-not (Select-String -Path smoke-main.log -Pattern 'PASS IPC_VAULT_READ' -Quiet)) { throw 'smoke-test: IPC vault failed' }
           if (-not (Select-String -Path smoke-main.log -Pattern 'PASS TRAVERSAL_BLOCKED' -Quiet)) { throw 'smoke-test: path traversal guard failed' }
+          if (-not (Select-String -Path smoke-main.log -Pattern 'PASS BACKUP_SAVE' -Quiet)) { throw 'smoke-test: backup save failed' }
+          if (-not (Select-String -Path smoke-main.log -Pattern 'PASS BACKUP_ROUNDTRIP' -Quiet)) { throw 'smoke-test: backup encrypt/decrypt roundtrip failed' }
+          if (-not (Select-String -Path smoke-main.log -Pattern 'PASS BACKUP_NAME_GUARD' -Quiet)) { throw 'smoke-test: backup filename guard failed' }
+          if (-not (Select-String -Path smoke-main.log -Pattern 'PASS BACKUP_PLAINTEXT_COMPAT' -Quiet)) { throw 'smoke-test: plaintext backup compat failed' }
+          if (-not (Select-String -Path smoke-main.log -Pattern 'PASS IPC_SENDER_REJECT' -Quiet)) { throw 'smoke-test: IPC sender validation failed' }
+          if (-not (Select-String -Path smoke-main.log -Pattern 'PASS VAULT_STATUS' -Quiet)) { throw 'smoke-test: vault status IPC failed' }
+          if (-not (Select-String -Path smoke-main.log -Pattern 'PASS CSP_STYLE_DIRECTIVE' -Quiet)) { throw 'smoke-test: CSP style directive wrong' }
+          if (-not (Select-String -Path smoke-main.log -Pattern 'PASS STYLE_ATTR_APPLIED' -Quiet)) { throw 'smoke-test: inline style blocked by CSP (P1-05 regression)' }
+          if (Select-String -Path smoke-main.log -Pattern '^FAIL' -Quiet) { throw 'smoke-test: at least one step FAILED' }
 
       - name: Package Windows installers (NSIS + Portable)
         shell: pwsh
