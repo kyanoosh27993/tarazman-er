@@ -19,7 +19,7 @@
  *  - P1-06 validateSender تقویت‌شده: senderFrame باید همان mainFrame پنجرهٔ اصلی
  *    باشد (فریم درختی/iframe رد می‌شود) — منطق خالص در electron/guards.cjs و تست واحد دارد
  */
-const { app, BrowserWindow, protocol, net, shell, Menu, ipcMain, dialog, safeStorage } = require('electron');
+const { app, BrowserWindow, protocol, net, shell, Menu, ipcMain, dialog, safeStorage, session } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const { pathToFileURL } = require('url');
@@ -407,6 +407,31 @@ function isInsideDirectory(root, target) {
 app.whenReady().then(() => {
   /* موج ۲ — هویت تسک‌بار ویندوز: هم‌ارز appId در package.json */
   if (process.platform === 'win32') app.setAppUserModelId('ir.tarazman.er');
+
+  /* QA-01 (مأموریت QA v7.2.0 — باگ واقعی با بازتولید) — «خروجی JSON» تنظیمات هیچ
+     فایلی نمی‌داد: anchor-click با blob: پس از قفل ناوبری A-03 مسیر دانلود را از
+     دست می‌داد و هیچ will-download handler وجود نداشت. Main مالک دانلود می‌شود:
+     ذخیره بدون dialog در پوشهٔ Downloads واقعی کاربر + بدون overwrite + ثبت خطا در Main
+     (مسیر فایل ثبت می‌شود — محتوای مالی در Log نوشته نمی‌شود). */
+  session.defaultSession.on('will-download', (event, item) => {
+    try {
+      const dir = app.getPath('downloads');
+      fs.mkdirSync(dir, { recursive: true });
+      const base = item.getFilename();
+      const ext = path.extname(base);
+      const stem = path.basename(base, ext);
+      let target = path.join(dir, base);
+      let k = 1;
+      while (fs.existsSync(target)) { target = path.join(dir, `${stem} (${k++})${ext}`); }
+      item.setSavePath(target);
+      item.once('done', (_e, state) => {
+        if (state === 'completed') console.log('[download] saved:', target);
+        else console.error('[download] not-completed:', state, base);
+      });
+    } catch (e3) {
+      console.error('[download] handler error:', e3 && e3.message);
+    }
+  });
 
   const realDist = fs.existsSync(DIST) ? fs.realpathSync(DIST) : DIST;
 
