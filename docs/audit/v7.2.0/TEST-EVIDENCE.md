@@ -119,3 +119,38 @@ f91687f5…ad24c45e7d Portable.exe   ✓ تطبیق
 - E2E Playwright-Electron روی هر ۴۰ ماژول: در این چرخه اجرا نشد (وابستگی/runner GUI در repo نصب نیست) — ماتریس سناریوها در GUI-TEST-REPORT.md طراحی و ضبط شد
 - نصب/به‌روزرسانی دستی NSIS روی ویندوز فیزیکی: توسط runner نمی‌توان تعامل GUI انجام داد؛ گام‌های خودکار معادل در smoke انجام می‌شود
 - تست اتصال واقعی مودیان/ووکامرس/پیامک: نیازمند کلید واقعی صاحب برنامه (⛔)
+
+## ۱۰. S-01 — هاردنینگ پس از انتشار (مأموریت QA v7.2.0 — ۱۴۰۵/۰۹/۲۷، شاخه audit/qa-v7.2.0-heavy-load)
+
+اصلاح دوم مأموریت: خواندن پشتیبان باید در برابر Symbolic Link/Junction/Reparse Point و تغییر فایل (TOCTOU) مقاوم شود — جزئیات در POST-RELEASE-VERIFICATION.md.
+
+### الف) تست واحد روی کد واقعی (electron/guards.cjs — تک‌منبع)
+```
+npx vitest run
+Test Files  5 passed (5)
+     Tests  192 passed | 2 skipped (194)
+```
+- فایل جدید `tests/backup-path-hardening.test.ts` — ۱۷ سناریو (۱۵ سناریوی الزامی مأموریت + رگرسیون سقف + پیام‌های کنترل‌شده): عادی، symlink-داخل، symlink-بیرون، symlink-زیرپوشه، **Junction ویندوزی (win32-only)**، symlink فایل ویندوزی (win32-only)، مسیر مطلق، `../`، `..\`، نویسهٔ تهی، فایل >۱۲۸MB (sparse واقعی)، Directory، جابجایی فایل میان اعتبارسنجی و open (سخت‌لینک قطعی — محدودیت استفاده مجدد inode مستند شد)، تغییر هنگام خواندن، سازگاری plaintext قدیمی.
+- ۲ تست win32-only روی این sandbox لینوکسی skip می‌شوند و در runner واقعی ویندوز (ci.yml — شغل `unit-tests-windows`) اجرا می‌شوند.
+- tsc: ۰ خطا · regression wave1: ۲۳/۲۳ · build: سبز (۱۵ هش CSP).
+
+### ب) smoke واقعی Electron — لینوکس/Xvfb (بوت اصلی برنامه، خروجی واقعی)
+```
+EXIT_CODE=0
+PASS BACKUP_ROUNDTRIP — encrypted=false byteMatch=true
+PASS BACKUP_NAME_GUARD — ۶ نام مخرب همگی rejected
+PASS BACKUP_PLAINTEXT_COMPAT — ok=true encrypted=false
+PASS BACKUP_LINK_GUARD — symlink-in=>rejected | symlink-out=>rejected   ← گام هجدهم جدید S-01
+PASS IPC_SENDER_REJECT — backup:read=true vault:status=true
+```
+**۱۸/۱۸ PASS — کد خروج ۰** (۱۷ گام قبلی بدون هیچ رگرسیون + گام جدید لینک).
+
+### ج) ویندوز واقعی
+- **CI شاخه (push کامیت `59b5959`) — run https://github.com/kyanoosh27993/tarazman-er/actions/runs/50252086790 (2026-12-18T07:55Z):** دو شغل، هر دو ✅:
+  - `build-test` (ubuntu: tsc + vitest + build) — success
+  - `unit-tests-windows` (windows-latest: `npx vitest run`) — **success** → دو سناریوی win32-only واقعاً روی ویندوز اجرا و سبز شدند: **ردکردن Junction ویندوزی (`mklink /J`) به دایرکتوری بیرون پوشه** و ردکردن Symbolic Link فایل ویندوزی — الزام مأموریت «تست Windows برای رفتار واقعی Reparse Point» برآورده شد (گام واقعی: «Unit tests (vitest) — شامل تست Junction/Reparse Point ویندوزی S-01» → success).
+- **Smoke ویندوز واقعی (workflow_dispatch release.yml روی همین شاخه) — run https://github.com/kyanoosh27993/tarazman-er/actions/runs/50252097441 (2026-12-18T07:55:05Z → 07:59:18Z): conclusion success** — همهٔ گام‌ها سبز شامل:
+  - TypeScript compile + vitest (ویندوز) + build — success
+  - **Smoke-test Electron main process — success** → گیت الزامی جدید `PASS BACKUP_LINK_GUARD` روی ویندوز واقعی پاس شد (Junction `mklink /J` به دایرکتوری بیرون پوشه → rejected؛ اگر هر گیت FAIL می‌شد، گام throw می‌کرد و run قرمز می‌شد)
+  - بسته‌سازی NSIS + Portable + CHECKSUMS — success؛ گام انتشار به Release → **skipped** (دقیقاً مطابق طراحی — این dispatch شاخه‌ای بود و نباید منتشر می‌شد)
+  - خلاصه: هاردنینگ S-01 روی **ویندوز واقعی** با Junction/Reparse Point و smoke کامل ۱۸ گامی راستی‌آزمایی شد.

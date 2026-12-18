@@ -12,6 +12,7 @@
 | R-04 | P1 | electron/main.cjs | validateSender فریم درختی را رد نمی‌کرد؛ منطق مبهم و تست‌ناپذیر | senderDecision خالص در guards.cjs (senderFrame == mainFrame + origin) | vitest ۸ حالت + smoke IPC_SENDER_REJECT روی پنجرهٔ بیگانه واقعی | ✅ |
 | R-05 | P2 | .github/workflows/ci.yml | YAML نامعتبر (`branches: ain, ...`) — CI عملاً خاموش بود از v7.1.0 | ترمیم branches + برچسب Node 22 | اعتبارسنجی YAML (pyyaml) + اجرای CI واقعی روی این برنچ | ✅ |
 | R-06 | P1 | modules/Settings.tsx + lib/store.ts | بازیابی بدون بررسی ارتباط‌ها/ID تکراری/نقش غیرمجاز؛ جایگزینی data و settings دو نوشتن جدا (غیراتمیک) | validateRestorePayload + sanitizeRestoredSettings + restoreAll اتمیک + مهاجرت فوری fillMissing | vitest ۲۴ حالت validator | ✅ |
+| S-01 | P1 | electron/main.cjs + electron/guards.cjs | خواندن پشتیبان با statSync/readFileSync دنبال Symbolic Link/Junction می‌رفت (لینک داخل پوشه به فایل بیرون خوانده می‌شد) و فایل می‌توانست میان اعتبارسنجی و خواندن عوض شود (TOCTOU) — شکاف مأموریت QA پس از انتشار | گارد `assertSafeBackupPath`/`readSafeBackupFile` (lstat + realpath واقعی + O_NOFOLLOW + تطبیق dev/ino در سه نقطه) در handler واقعی `backup:read` + گام smoke هجدهم `BACKUP_LINK_GUARD` + شغل تست ویندوز در ci.yml | vitest ۱۷ سناریو (`tests/backup-path-hardening.test.ts`) + smoke لینوکس ۱۸/۱۸ + تست Junction در runner ویندوزی | ✅ (هاردنینگ پس از انتشار — تگ v7.2.0 دست‌نخورده؛ انتشار با RC جدید) |
 
 ## وضعیت اقلام مؤجل v7.1.0
 

@@ -5,7 +5,11 @@
  *
  * P0-01 — گارد نام فایل پشتیبان: ورودی IPC فقط «نام فایل» است، نه مسیر.
  * P1-06 — تصمیم‌گیر خالص validateSender برای پنج Handler.
+ * S-01 (مأموریت QA v7.2.0) — گارد سخت‌گیرانهٔ خواندن فایل پشتیبان:
+ *   Symbolic Link / Junction / Reparse Point، confinement واقعی realpath،
+ *   و مقاومت در برابر رقابت TOCTOU (تغییر فایل میان اعتبارسنجی و خواندن).
  */
+const fs = require('fs');
 const path = require('path');
 
 /** A-01 — آیا target داخل root است؟ (resolve+relative؛ برگرفته از main.cjs v7.1.0) */
@@ -88,6 +92,142 @@ function validateExternalUrl(rawUrl) {
   }
 }
 
+/* ============================================================
+ * S-01 (مأموریت QA v7.2.0) — خواندن امن فایل پشتیبان
+ * ------------------------------------------------------------
+ * مشکل مأموریت: در v7.2.0 گاردهای «نام» و «مسیر» تقویت شده‌اند اما:
+ *  ۱) statSync/fstatSync دنبال Symbolic Link می‌روند — لینک به فایل بیرون
+ *     پوشهٔ پشتیبان از مسیر resolve داخل پوشه می‌گذرد و خوانده می‌شود.
+ *  ۲) بین اعتبارسنجی و open و هنگام خواندن، فایل می‌تواند عوض شود (TOCTOU).
+ * راهکار: lstat (بدون دنبال‌کردن لینک) + realpathSync.native (حل واقعی مسیر)
+ * + تطبیق dev/ino در سه نقطه + O_NOFOLLOW در open (لینوکس/macOS) +
+ * خواندن با fd و بررسی نهایی.
+ *
+ * یادداشت صادقانهٔ پلتفرم:
+ *  - Windows: O_NOFOLLOW وجود ندارد (fs.constants.O_NOFOLLOW === undefined → 0)،
+ *    ولی lstat در Node روی Junction/Reparse Point هم isSymbolicLink()=true می‌دهد؛
+ *    در نتیجه Junction/لینک پیش از open رد می‌شوند و پنجرهٔ باقیمانده (تبدیل فایل
+ *    میان lstat و open) با تطبیق dev/ino پس از open بسته می‌شود.
+ *  - نبود O_NOFOLLOW به‌معنای مجاز بودن لینک تلقی نمی‌شود — لایهٔ lstat حاکم است.
+ *  - FAT32 بدون پشتیبانی dev/ino معتبر: تطبیق در آن پلتفرم محدود می‌شود؛
+ *    مسیر نصب واقعی برنامه NTFS است (محدودیت در POST-RELEASE-VERIFICATION ثبت شد).
+ */
+
+/**
+ * اعتبارسنجی سخت‌گیرانهٔ مسیر فایل پشتیبان. فایل باید:
+ * ۱. داخل پوشهٔ واقعی auto-backups باشد (realpath، نه فقط مسیر منطقی)،
+ * ۲. Symbolic Link نباشد،
+ * ۳. فایل معمولی باشد،
+ * ۴. پس از بازشدن، همان فایل اعتبارسنجی‌شده باقی مانده باشد.
+ * @returns {{ path: string, realPath: string, dev: number, ino: number, size: number }}
+ * @throws {Error} با پیام فارسی مشخص — handler پیام را بدون محتوای پشتیبان برمی‌گرداند
+ */
+function assertSafeBackupPath(backupDir, filename) {
+  const nameResult = validateBackupFilename(filename);
+  if (!nameResult.ok) {
+    throw new Error('نام فایل پشتیبان مجاز نیست — ' + nameResult.error);
+  }
+  let root;
+  try {
+    root = fs.realpathSync.native(backupDir); // پوشهٔ واقعی (خود پوشه هم نباید لینک ترفند‌آمیز باشد)
+  } catch {
+    throw new Error('پوشهٔ پشتیبان موجود نیست');
+  }
+  const candidate = path.resolve(root, nameResult.name);
+  if (!isInsideDirectory(root, candidate)) {
+    throw new Error('مسیر پشتیبان خارج از پوشهٔ مجاز است');
+  }
+  let before;
+  try {
+    before = fs.lstatSync(candidate); // عمداً lstat — لینک را دنبال نمی‌کند
+  } catch {
+    throw new Error('فایل پشتیبان یافت نشد');
+  }
+  if (before.isSymbolicLink()) {
+    throw new Error('خواندن Symbolic Link مجاز نیست');
+  }
+  if (!before.isFile()) {
+    throw new Error('مسیر انتخاب‌شده فایل معمولی نیست');
+  }
+  const realFile = fs.realpathSync.native(candidate);
+  const realParent = fs.realpathSync.native(path.dirname(realFile));
+  if (realParent !== root) {
+    throw new Error('مسیر واقعی فایل خارج از پوشهٔ پشتیبان است');
+  }
+  const after = fs.lstatSync(candidate);
+  if (
+    after.isSymbolicLink() ||
+    after.dev !== before.dev ||
+    after.ino !== before.ino
+  ) {
+    throw new Error('فایل هنگام اعتبارسنجی تغییر کرده است');
+  }
+  return {
+    path: candidate,
+    realPath: realFile,
+    dev: after.dev,
+    ino: after.ino,
+    size: after.size,
+  };
+}
+
+/**
+ * بازکردن امن فایل و جلوگیری از تغییر فایل بین اعتبارسنجی و خواندن.
+ * كل فایل با یک fd خوانده می‌شود و هویت فایل (dev/ino/size) در سه نقطه
+ * (اعتبارسنجی → open → پایان خواندن) تطبیق داده می‌شود.
+ * @returns {Buffer} محتوای خام فایل پشتیبان (ممکن است enc:v1:... باشد)
+ */
+function readSafeBackupFile(backupDir, filename) {
+  const safe = assertSafeBackupPath(backupDir, filename);
+  if (safe.size > BACKUP_READ_MAX_BYTES) {
+    throw new Error('حجم فایل پشتیبان بیش از حد مجاز است');
+  }
+  let fd;
+  try {
+    /* O_NOFOLLOW روی ویندوز تعریف نشده است → 0؛ پنجرهٔ باقیمانده همان‌جا
+     * با تطبیق dev/ino پس از open بسته می‌شود (یادداشت پلتفرم بالا). */
+    const noFollow = fs.constants.O_NOFOLLOW || 0;
+    const flags = fs.constants.O_RDONLY | noFollow;
+
+    fd = fs.openSync(safe.path, flags);
+
+    const opened = fs.fstatSync(fd); // آمارِ خودِ fd — نه مسیر
+    if (!opened.isFile()) {
+      throw new Error('فایل بازشده معتبر نیست');
+    }
+    if (opened.dev !== safe.dev || opened.ino !== safe.ino) {
+      throw new Error('فایل پس از اعتبارسنجی تغییر کرده است');
+    }
+    if (opened.size > BACKUP_READ_MAX_BYTES) {
+      throw new Error('حجم فایل از سقف مجاز بیشتر است');
+    }
+
+    const buffer = Buffer.alloc(opened.size);
+    let offset = 0;
+    while (offset < buffer.length) {
+      const count = fs.readSync(fd, buffer, offset, buffer.length - offset, offset);
+      if (count <= 0) {
+        throw new Error('خواندن کامل فایل پشتیبان ناموفق بود');
+      }
+      offset += count;
+    }
+
+    const finalStat = fs.fstatSync(fd);
+    if (
+      finalStat.dev !== opened.dev ||
+      finalStat.ino !== opened.ino ||
+      finalStat.size !== opened.size
+    ) {
+      throw new Error('فایل هنگام خواندن تغییر کرده است');
+    }
+    return buffer;
+  } finally {
+    if (fd !== undefined) {
+      try { fs.closeSync(fd); } catch {}
+    }
+  }
+}
+
 module.exports = {
   isInsideDirectory,
   validateBackupFilename,
@@ -95,4 +235,6 @@ module.exports = {
   BACKUP_READ_MAX_BYTES,
   senderDecision,
   validateExternalUrl,
+  assertSafeBackupPath,
+  readSafeBackupFile,
 };

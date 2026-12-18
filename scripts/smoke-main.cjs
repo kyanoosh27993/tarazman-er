@@ -160,6 +160,49 @@ app.whenReady().then(async () => {
       step('BACKUP_PLAINTEXT_COMPAT', !!plain && plain.ok === true && plain.encrypted === false && plain.json === PLAIN_PAYLOAD,
         `ok=${plain?.ok} encrypted=${plain?.encrypted} err=${plain?.error || plainRes.slice(0, 40)}`);
       try { fs.unlinkSync(path.join(backupDir, plainName)); } catch {}
+
+      /* S-01 (مأموریت QA v7.2.0) — گارد لینک: Symbolic Link (لینوکس) و Junction/لینک (ویندوز)
+         هیچ لینکی نباید از مسیر backup:read خوانده شود — حتی لینک به فایل داخل پوشه. */
+      try {
+        const linkResults = [];
+        const outsideDir = path.join(path.dirname(backupDir), 'smoke-outside-dir');
+        fs.mkdirSync(outsideDir, { recursive: true });
+        const outsideFile = path.join(outsideDir, 'secret.json');
+        fs.writeFileSync(outsideFile, '{"data":{"evil":true}}', 'utf8');
+        const innerFile = path.join(backupDir, 'tarazman-auto-20020101T000000Z.json');
+        fs.writeFileSync(innerFile, JSON.stringify({ app: 'tarazman-er', data: { accounts: [] }, settings: {} }), 'utf8');
+        const readRej = async (nm) => {
+          const r = await wc.executeJavaScript(`window.tarazmanBackup.read(${JSON.stringify(nm)}).then(x => JSON.stringify(x)).catch(e => "ERR:" + e)`);
+          try { const p = JSON.parse(r); return p && p.ok === false; } catch { return false; }
+        };
+        if (process.platform === 'win32') {
+          const { execSync } = require('child_process');
+          const jn = path.join(backupDir, 'tarazman-auto-20010101T000000Z.json');
+          execSync(`cmd /c mklink /J "${jn}" "${outsideDir}"`);
+          linkResults.push('junction=>' + (await readRej(path.basename(jn)) ? 'rejected' : 'ACCEPTED!'));
+          const sl = path.join(backupDir, 'tarazman-auto-20030101T000000Z.json');
+          try {
+            execSync(`cmd /c mklink "${sl}" "${outsideFile}"`);
+            linkResults.push('symlink=>' + (await readRej(path.basename(sl)) ? 'rejected' : 'ACCEPTED!'));
+          } catch (e2) {
+            linkResults.push('symlink-create-skipped(' + String(e2.message || e2).slice(0, 30) + ')'); // مجوز لینک — Junction الزامی پوشش شد
+          }
+          try { fs.rmSync(jn, { force: true }); } catch {}
+          try { fs.rmSync(sl, { force: true }); } catch {}
+        } else {
+          fs.symlinkSync(innerFile, path.join(backupDir, 'tarazman-auto-20040101T000000Z.json'), 'file');
+          linkResults.push('symlink-in=>' + (await readRej('tarazman-auto-20040101T000000Z.json') ? 'rejected' : 'ACCEPTED!'));
+          fs.symlinkSync(outsideFile, path.join(backupDir, 'tarazman-auto-20050101T000000Z.json'), 'file');
+          linkResults.push('symlink-out=>' + (await readRej('tarazman-auto-20050101T000000Z.json') ? 'rejected' : 'ACCEPTED!'));
+          try { fs.unlinkSync(path.join(backupDir, 'tarazman-auto-20040101T000000Z.json')); } catch {}
+          try { fs.unlinkSync(path.join(backupDir, 'tarazman-auto-20050101T000000Z.json')); } catch {}
+        }
+        try { fs.rmSync(outsideDir, { recursive: true, force: true }); } catch {}
+        try { fs.unlinkSync(innerFile); } catch {}
+        step('BACKUP_LINK_GUARD', linkResults.every(x => x.endsWith('rejected')) && linkResults.length > 0, linkResults.join(' | '));
+      } catch (e3) {
+        step('BACKUP_LINK_GUARD', false, 'setup: ' + String(e3.message || e3).slice(0, 80));
+      }
     } else {
       step('BACKUP_ROUNDTRIP', false, 'save failed — read not attempted');
       step('BACKUP_NAME_GUARD', false, 'save failed — guard not attempted');

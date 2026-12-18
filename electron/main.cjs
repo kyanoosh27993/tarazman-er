@@ -19,7 +19,7 @@
  *  - P1-06 validateSender تقویت‌شده: senderFrame باید همان mainFrame پنجرهٔ اصلی
  *    باشد (فریم درختی/iframe رد می‌شود) — منطق خالص در electron/guards.cjs و تست واحد دارد
  */
-const { app, BrowserWindow, protocol, net, shell, Menu, ipcMain, dialog, safeStorage } = require('electron');
+const { app, BrowserWindow, protocol, net, shell, Menu, ipcMain, dialog, safeStorage, session } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const { pathToFileURL } = require('url');
@@ -274,29 +274,35 @@ ipcMain.handle('backup:list', async (e) => {
 });
 
 /* ============================================================
-   P0-01 (ممیزی v7.2.0) — backup:read: خواندن امن یک نسخهٔ پشتیبان خودکار
+   P0-01 (ممیزی v7.2.0) + S-01 (مأموریت QA v7.2.0) — backup:read:
+   خواندن امن یک نسخهٔ پشتیبان خودکار
    مشکل v7.1.0: پشتیبان‌ها با DPAPI رمزنگاری می‌شدند اما رابط بازیابی هیچ راهی
    برای رمزگشایی نداشت (فایل enc:v1 مستقیم به JSON.parse می‌رسید و شکست می‌خورد).
    قرارداد: type BackupReadResult = { ok: true; json: string; encrypted: boolean }
                                       | { ok: false; error: string };
    لایه‌های دفاعی (به‌ترتیب):
    ۱) validateSender  ۲) نام فقط «نام فایل» با الگوی tarazman-auto-*.json (guards)
-   ۳) مسیر resolve و مقید به پوشهٔ auto-backups (isInsideDirectory)
-   ۴) سقف حجم فایل  ۵) رمزگشایی safeStorage با fallback plaintext قدیمی
-   ۶) اعتبارسنجی JSON و ساختار payload پیش از تحویل به renderer */
+   ۳) S-01: assertSafeBackupPath — lstat (رد Symbolic Link/Junction)،
+      realpath واقعی مقید به پوشهٔ auto-backups، فایل معمولی، تطبیق dev/ino
+   ۴) readSafeBackupFile — open با O_NOFOLLOW (لینوکس) + fstat fd + خواندن کامل
+      + بررسی نهایی تغییر فایل (TOCTOU بسته می‌شود)؛ سقف حجم ۱۲۸MB
+   ۵) رمزگشایی safeStorage با fallback plaintext قدیمی
+   ۶) اعتبارسنجی JSON و ساختار payload پیش از تحویل به renderer
+   خطاهای امنیتی در Main ثبت می‌شوند (فقط پیام — بدون محتوای پشتیبان). */
 ipcMain.handle('backup:read', async (e, name) => {
   if (!validateSender(e)) return { ok: false, error: 'sender رد شد' };
   try {
-    const g = guards.validateBackupFilename(name);
-    if (!g.ok) return { ok: false, error: g.error };
     const dir = BACKUP_DIR();
-    const fp = path.resolve(dir, g.name);
-    if (!guards.isInsideDirectory(dir, fp)) return { ok: false, error: 'مسیر فایل خارج از پوشهٔ پشتیبان است' };
-    let st;
-    try { st = fs.statSync(fp); } catch { return { ok: false, error: 'فایل پشتیبان یافت نشد' }; }
-    if (!st.isFile()) return { ok: false, error: 'مسیر فایل پشتیبان معتبر نیست' };
-    if (st.size > guards.BACKUP_READ_MAX_BYTES) return { ok: false, error: 'فایل پشتیبان بزرگ‌تر از سقف مجاز است' };
-    const raw = fs.readFileSync(fp, 'utf8');
+    let encryptedBuffer;
+    try {
+      /* S-01 — خواندن امن: لینک/Junction/مسیر بیرون/TOCTOU همگی همین‌جا رد می‌شوند */
+      encryptedBuffer = guards.readSafeBackupFile(dir, name);
+    } catch (pathErr) {
+      const msg = String(pathErr && pathErr.message || pathErr);
+      console.error('[backup:read security]', msg); // بدون هیچ محتوایی از پشتیبان
+      return { ok: false, error: msg || 'خطای خواندن پشتیبان' };
+    }
+    const raw = encryptedBuffer.toString('utf8');
     let plain;
     let encrypted = false;
     if (raw.startsWith('enc:v1:')) {
@@ -401,6 +407,31 @@ function isInsideDirectory(root, target) {
 app.whenReady().then(() => {
   /* موج ۲ — هویت تسک‌بار ویندوز: هم‌ارز appId در package.json */
   if (process.platform === 'win32') app.setAppUserModelId('ir.tarazman.er');
+
+  /* QA-01 (مأموریت QA v7.2.0 — باگ واقعی با بازتولید) — «خروجی JSON» تنظیمات هیچ
+     فایلی نمی‌داد: anchor-click با blob: پس از قفل ناوبری A-03 مسیر دانلود را از
+     دست می‌داد و هیچ will-download handler وجود نداشت. Main مالک دانلود می‌شود:
+     ذخیره بدون dialog در پوشهٔ Downloads واقعی کاربر + بدون overwrite + ثبت خطا در Main
+     (مسیر فایل ثبت می‌شود — محتوای مالی در Log نوشته نمی‌شود). */
+  session.defaultSession.on('will-download', (event, item) => {
+    try {
+      const dir = app.getPath('downloads');
+      fs.mkdirSync(dir, { recursive: true });
+      const base = item.getFilename();
+      const ext = path.extname(base);
+      const stem = path.basename(base, ext);
+      let target = path.join(dir, base);
+      let k = 1;
+      while (fs.existsSync(target)) { target = path.join(dir, `${stem} (${k++})${ext}`); }
+      item.setSavePath(target);
+      item.once('done', (_e, state) => {
+        if (state === 'completed') console.log('[download] saved:', target);
+        else console.error('[download] not-completed:', state, base);
+      });
+    } catch (e3) {
+      console.error('[download] handler error:', e3 && e3.message);
+    }
+  });
 
   const realDist = fs.existsSync(DIST) ? fs.realpathSync(DIST) : DIST;
 

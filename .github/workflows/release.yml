@@ -62,6 +62,7 @@ jobs:
           if (-not (Select-String -Path smoke-main.log -Pattern 'PASS BACKUP_ROUNDTRIP' -Quiet)) { throw 'smoke-test: backup encrypt/decrypt roundtrip failed' }
           if (-not (Select-String -Path smoke-main.log -Pattern 'PASS BACKUP_NAME_GUARD' -Quiet)) { throw 'smoke-test: backup filename guard failed' }
           if (-not (Select-String -Path smoke-main.log -Pattern 'PASS BACKUP_PLAINTEXT_COMPAT' -Quiet)) { throw 'smoke-test: plaintext backup compat failed' }
+          if (-not (Select-String -Path smoke-main.log -Pattern 'PASS BACKUP_LINK_GUARD' -Quiet)) { throw 'smoke-test: backup symlink/junction guard failed (S-01)' }
           if (-not (Select-String -Path smoke-main.log -Pattern 'PASS IPC_SENDER_REJECT' -Quiet)) { throw 'smoke-test: IPC sender validation failed' }
           if (-not (Select-String -Path smoke-main.log -Pattern 'PASS VAULT_STATUS' -Quiet)) { throw 'smoke-test: vault status IPC failed' }
           if (-not (Select-String -Path smoke-main.log -Pattern 'PASS CSP_STYLE_DIRECTIVE' -Quiet)) { throw 'smoke-test: CSP style directive wrong' }

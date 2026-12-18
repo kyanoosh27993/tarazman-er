@@ -115,7 +115,12 @@ export default function Settings() {
     a.href = URL.createObjectURL(blob);
     const jy = new Date().toISOString().slice(0, 10);
     a.download = `tarazman-er-backup-${jy}.json`;
+    /* QA-01 (مأموریت QA v7.2.0): anchor باید به DOM متصل باشد — detached anchor
+       مسیر دانلود (will-download در Main) را فعال نمی‌کرد و فایل تولید نمی‌شد */
+    document.body.appendChild(a);
     a.click();
+    a.remove();
+    setTimeout(() => { try { URL.revokeObjectURL(a.href); } catch {} }, 15000);
     showToast('خروجی گرفته شد — بدون رازهای اتصال + با مهر نسخه');
   };
 
