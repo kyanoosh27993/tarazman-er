@@ -3,6 +3,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useStore, onPersistAlert, PersistAlert } from '@/lib/store';
 import { buildBackupPayload } from '@/lib/dataStamp';
+import { nextBackupDelayMs, isBackupDue } from '@/lib/backupPolicy';
 import { MODULES, MENU } from '@/modules/registry';
 import WindowManager from './WindowManager';
 import Taskbar from './Taskbar';
@@ -95,29 +96,59 @@ export default function Desktop() {
     return () => onPersistAlert(null);
   }, []);
 
-  /* ---------- موج ۲ (DEC-10 — رفع T-R50-1) — پشتیبان خودکار دوره‌ای Electron ----------
-     هر ۲۴ ساعت یک نسخهٔ بازیابی‌پذیر (بدون راز + مهر نسخه) در userData/auto-backups
-     ذخیره می‌شود (چرخش ۳۰ نسخه در main). اگر آخرین پشتیبان بیش از ۲۴ ساعت قبل باشد،
-     در شروع برنامه جبران می‌شود. در مرورگر: پشتیبان دستی از تنظیمات. */
+  /* ---------- موج ۲ (DEC-10 — رفع T-R50-1) + ممیزی v7.2.0 (P0-02) — پشتیبان خودکار دوره‌ای ----------
+     اصلاح v7.2.0: نتیجهٔ bridge.autoSave واقعاً await می‌شود؛ «زمان آخرین موفقیت» فقط با
+     result.ok ثبت می‌شود (گزارش موفقیت کاذب حذف شد)؛ اجرای هم‌زمان چند Backup مسدود است؛
+     شکست → پیام صریح به کاربر + تلاش مجدد زودتر (۱۵ دقیقه — lib/backupPolicy)؛
+     زمان آخرین پشتیبان موفق هنگام شروع از status واقعی Main Process خوانده می‌شود
+     (backup:list → status.lastOkAt) و localStorage فقط fallback پشتیبان است. */
   const AUTO_BACKUP_MS = 24 * 60 * 60 * 1000;
+  const backupBusyRef = useRef(false);
+  const backupTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => {
     if (!mounted) return;
     const bridge = (globalThis as any).window?.tarazmanBackup;
     if (!bridge) return;
-    const run = () => {
+    const run = async () => {
+      if (backupBusyRef.current) return; // جلوگیری از اجرای هم‌زمان چند عملیات Backup
+      backupBusyRef.current = true;
+      let result: { ok: boolean; error?: string } = { ok: false, error: 'bridge در دسترس نیست' };
       try {
         const st = useStore.getState();
         const { json } = buildBackupPayload(st.settings, st.data as unknown as Record<string, any>);
-        bridge.autoSave(json);
+        const res = await bridge.autoSave(json); // P0-02 — نتیجه واقعی منتظر می‌ماند
+        result = { ok: !!(res && res.ok), error: res && !res.ok ? String(res.error || 'نامشخص') : undefined };
+      } catch (e: any) {
+        result = { ok: false, error: String(e?.message || e) };
+      } finally {
+        backupBusyRef.current = false;
+      }
+      if (result.ok) {
         try { localStorage.setItem('tarazman-autobackup-at', new Date().toISOString()); } catch {}
-      } catch {}
+        showToast('پشتیبان خودکار با موفقیت ذخیره شد', 'info');
+        scheduleNext(nextBackupDelayMs({ ok: true }));
+      } else {
+        showToast(`پشتیبان خودکار ناموفق بود (${result.error || 'خطای نامشخص'}) — تلاش مجدد تا ۱۵ دقیقه بعد؛ فوراً از تنظیمات خروجی بگیرید`, 'bad');
+        scheduleNext(nextBackupDelayMs({ ok: false })); // شکست → تلاش مجدد زودتر و منطقی
+      }
     };
-    let last = 0;
-    try { last = Date.parse(localStorage.getItem('tarazman-autobackup-at') || '') || 0; } catch {}
-    /* جبران عقب‌افتادگی: آخرین پشتیبان خودکار بیش از ۲۴ ساعت قبل بوده → در شروع، یک نسخه بگیر */
-    if (!last || Date.now() - last >= AUTO_BACKUP_MS) setTimeout(run, 8000);
-    const t = setInterval(run, AUTO_BACKUP_MS);
-    return () => clearInterval(t);
+    const scheduleNext = (delayMs: number) => {
+      if (backupTimerRef.current) clearTimeout(backupTimerRef.current);
+      backupTimerRef.current = setTimeout(() => { void run(); }, Math.max(1000, delayMs));
+    };
+    /* زمان آخرین پشتیبان «موفق» از status واقعی Main (backup:list) — localStorage فقط fallback */
+    (async () => {
+      let last = 0;
+      try {
+        const list = await bridge.list();
+        if (list?.ok && list.status?.lastOkAt) last = Date.parse(list.status.lastOkAt) || 0;
+      } catch {}
+      if (!last) { try { last = Date.parse(localStorage.getItem('tarazman-autobackup-at') || '') || 0; } catch {} }
+      /* جبران عقب‌افتادگی: آخرین پشتیبان موفق بیش از ۲۴ ساعت قبل → در شروع، یک نسخه بگیر */
+      if (isBackupDue(last, Date.now())) setTimeout(() => { void run(); }, 8000);
+      else scheduleNext(Math.max(1000, AUTO_BACKUP_MS - (Date.now() - last)));
+    })();
+    return () => { if (backupTimerRef.current) clearTimeout(backupTimerRef.current); };
   }, [mounted]);
 
 

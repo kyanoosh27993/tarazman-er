@@ -16,8 +16,14 @@ export const metadata: Metadata = {
      - connect-src 'self' — برنامه آفلاین است؛ هیچ فراخوانی شبکه‌ای مجاز نیست
      - frame-ancestors/object-src/base-uri/form-action قفل کامل
      اسکریپت‌های inline هاییدریشن Next با هش SHA-256 پس از build اضافه می‌شوند
-     (scripts/csp-inline-hash.mjs — wired به npm run build)؛ بدون unsafe-inline/unsafe-eval.
-     style-src بدون unsafe-inline — استایل‌های inline React attribute هستند و CSP شامل‌شان نیست. */
+     (scripts/csp-inline-hash.mjs — wired به npm run build)؛ script-src بدون unsafe-inline/unsafe-eval.
+     ممیزی v7.2.0 (P1-05) — اصلاح ادعای نادرست v7.1.0: «style attribute مشمول CSP نیست» غلط بود؛
+     طبق CSP3، style attribute (خروجی SSR و هر setAttribute) تابع style-src (یا style-src-attr) است و
+     بدون 'unsafe-inline' مسدود می‌شود. با راستی‌آزمایی واقعی، 'unsafe-inline' برای استایل صریحاً مجاز شد:
+      ۱) همهٔ مقادیر style attributeها developer-controlled است (accent از لیست ثابت، blur/dim عددی)
+      ۲) CSS مسیر اجرای کد ندارد؛ script-src همچنان hash-based و بدون unsafe-inline است
+      ۳) حذف inline styles از ۴۰ ماژول = بازنویسی ممنوع (قانون اول مأموریت)
+     راستی‌آزمایی runtime (قبل/بعد از Hydration) در smoke ویندوز: scripts/smoke-main.cjs */
   other: {
     'Content-Security-Policy': [
       "default-src 'self'",
@@ -26,7 +32,7 @@ export const metadata: Metadata = {
       "form-action 'self'",
       "frame-ancestors 'none'",
       "script-src 'self'",
-      "style-src 'self'",
+      "style-src 'self' 'unsafe-inline'",
       "img-src 'self' data: blob:",
       "font-src 'self' data:",
       "connect-src 'self'",

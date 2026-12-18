@@ -96,7 +96,7 @@ export type Data = {
 
 export type Toast = { msg: string; kind: 'ok' | 'bad' | 'info' } | null;
 
-type Store = {
+export type Store = {
   ready: boolean;
   /** موج ۱ (DEC-01): وضعیت قفل برنامه — هنگام هر بارگذاری قفل است؛ با رمز باز می‌شود (حفاظت پایه محلی — رأی D2) */
   locked: boolean;
@@ -129,6 +129,9 @@ type Store = {
   resizeWindow: (id: string, w: number, h: number) => void;
   setSingle: (module: string, params?: any) => void;
   setData: (d: Partial<Data>) => void;
+  /** ممیزی v7.2.0 (P1-04) — جایگزینی اتمیک داده+تنظیمات در یک نوشتن persist؛
+   *  بسته‌شدن برنامه بین دو تغییر باعث نیمه‌کاره ماندن Restore نمی‌شود */
+  restoreAll: (nextSettings: Partial<Settings> | null, nextData: Data) => void;
   resetData: (empty: boolean) => void;
 };
 
@@ -359,7 +362,8 @@ const emptyData: Data = { accounts: [], sanads: [], treasuries: [], items: [], p
   counters: { sanad: 1, sell: 1, buy: 1, sellRet: 1, buyRet: 1, treasury: 1, petty: 1, proforma: 1, invCount: 1, moadian: 1, sms: 1, ware: 1, guar: 1, checkbook: 1, production: 1 } };
 
 /** پرکردن فیلدهای جدید داده برای نسخه‌های ذخیره‌شده قبلی */
-function fillMissing(d: Partial<Data> | undefined): Data {
+/* ممیزی v7.2.0 (P1-04) — exported برای جریان بازیابی اتمیک Settings (مهاجرت فوری داده قدیمی) */
+export function fillMissing(d: Partial<Data> | undefined): Data {
   const base = JSON.parse(JSON.stringify(emptyData)) as Data;
   if (!d) return base;
   const out = {
@@ -724,6 +728,13 @@ export const useStore = create<Store>()(
       resizeWindow: (id, w, h) => set(s => ({ windows: s.windows.map(win => (win.id === id ? { ...win, w: Math.max(380, w), h: Math.max(240, h) } : win)) })),
       setSingle: (module, params) => set({ single: { module, params } }),
       setData: (d) => set(s => ({ data: { ...s.data, ...d } })),
+      /* ممیزی v7.2.0 (P1-04) — بازیابی اتمیک: settings و data در یک set() واحد
+         می‌روند تا persist فقط یک نوشتن (با نوشتن اتمیک tmp+rename در Main) انجام دهد؛
+         بسته‌شدن برنامه وسط Restore دیگر داده را بین «تنظیمات جدید/داده قدیمی» نیمه‌کاره نمی‌گذارد */
+      restoreAll: (nextSettings, nextData) => set(s => ({
+        settings: nextSettings ? { ...s.settings, ...nextSettings } : s.settings,
+        data: nextData,
+      })),
       resetData: (empty) => set({ data: empty ? JSON.parse(JSON.stringify(emptyData)) : seedData() }),
     }),
     {

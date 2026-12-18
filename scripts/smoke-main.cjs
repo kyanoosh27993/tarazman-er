@@ -1,11 +1,20 @@
-/* ممیزی v7.1.0 (فرمان مرحله ۹-۱۰) — smoke-test فرآیند اصلی Electron روی ویندوز واقعی
+/* ممیزی v7.1.0 (فرمان مرحله ۹-۱۰) + ممیزی v7.2.0 (P0-01/P0-02/P1-03/P1-05/P1-06) —
+ * smoke-test فرآیند اصلی Electron روی ویندوز واقعی
  * اجرا: npx electron scripts/smoke-main.cjs  (در .github/workflows/release.yml)
  * چه می‌آزماید (headless-safe — بدون تعامل انسانی):
  *  ۱. بوت main.cjs واقعی برنامه (protocol app:// + createWindow)
  *  ۲. ساخت پنجره و بارگذاری app://local/index.html (خروجی build باید موجود باشد)
  *  ۳. پل preload: window.tarazmanVault باید در renderer تعریف شده باشد
  *  ۴. IPC واقعی: vault:read از renderer صدا زده می‌شود و پاسخ ok برمی‌گردد
- *  ۵. گارد مسیر: درخواست app://local/../../secret → باید 403 بگیرد (A-01 روی پروتکل واقعی)
+ *  ۵. گارد مسیر: درخواست app://local/..%2f..%2fsecret → باید 403 بگیرد (A-01 روی پروتکل واقعی)
+ *  ۶. P0-01 — BACKUP_ROUNDTRIP: ذخیره پشتیبان از renderer → رمزنگاری DPAPI واقعی در ویندوز →
+ *     خواندن با backup:read → رمزگشایی و تطابق بایت‌به‌بایت payload
+ *  ۷. P0-01 — BACKUP_NAME_GUARD: نام‌های مخرب (.. / مطلق / الگوی ناهمخوان) رد می‌شوند
+ *  ۸. P0-01 — BACKUP_PLAINTEXT_COMPAT: فایل plaintext قدیمی هم خوانده می‌شود (encrypted=false)
+ *  ۹. P1-06 — IPC_SENDER_REJECT: پنجرهٔ دوم با origin بیگانه از هر دو IPC جدید رد می‌شود
+ * ۱۰. P1-03 — VAULT_STATUS: وضعیت رمزنگاری vault بدون افشای محتوا (dpapi/encrypted/hasData)
+ * ۱۱. P1-05 — STYLE_ATTR_APPLIED + CSP_STYLE_DIRECTIVE: استایل inline واقعاً اعمال می‌شود
+ *     (مسیر مسدودساز CSP یعنی setAttribute) و دستورالعمل style-src درست است
  * خروجی: smoke-main.log (شواهد TEST-EVIDENCE) + کد خروج ۰/۱ */
 const { app, BrowserWindow } = require('electron');
 const fs = require('fs');
@@ -24,11 +33,12 @@ const step = (name, ok, detail = '') => {
 
 process.on('uncaughtException', (e) => { log.push('UNCAUGHT ' + (e && e.message)); done(1); });
 
-/* main.cjs باید قبل از ready	require شود تا protocol.registerSchemesAsPrivileged
+/* main.cjs باید قبل از ready   require شود تا protocol.registerSchemesAsPrivileged
  * (در ماژول، سطح‌بالا) پیش از app.whenReady اجرا شود — همان ترتیب واقعی اجرای برنامه */
 const main = require(path.join(process.cwd(), 'electron', 'main.cjs'));
 
 app.whenReady().then(async () => {
+  let win2 = null;
   try {
     await new Promise(r => setTimeout(r, 7000)); // فرصت بارگذاری index.html
 
@@ -49,15 +59,39 @@ app.whenReady().then(async () => {
     const ipcOk = await wc.executeJavaScript('window.tarazmanVault.read().then(r => r && r.ok ? 1 : 0).catch(() => 0)');
     step('IPC_VAULT_READ', ipcOk === 1, `ok=${ipcOk}`);
 
-    // CSP در DOM اعمال شده؟
-    const hasCsp = await wc.executeJavaScript('document.querySelector(\'meta[name="Content-Security-Policy"]\') ? 1 : (document.querySelector(\'meta[http-equiv="Content-Security-Policy"]\') ? 2 : 0)');
-    step('CSP_META', hasCsp > 0, `mode=${hasCsp === 2 ? 'http-equiv' : hasCsp === 1 ? 'name' : 'missing'}`);
+    // P1-03 — vault:status: وضعیت بدون افشای محتوا
+    const vstat = await wc.executeJavaScript('window.tarazmanVault.status().then(r => JSON.stringify(r)).catch(e => "ERR:" + e)');
+    let vstatOk = false;
+    try {
+      const vs = JSON.parse(vstat);
+      vstatOk = vs.ok === true && typeof vs.dpapi === 'boolean' && typeof vs.encrypted === 'boolean' && typeof vs.hasData === 'boolean' && !('data' in vs);
+    } catch {}
+    step('VAULT_STATUS', vstatOk, `res=${String(vstat).slice(0, 80)}`);
+
+    // CSP در DOM اعمال شده؟ + دستورالعمل style-src (P1-05)
+    const cspContent = await wc.executeJavaScript('(document.querySelector(\'meta[name="Content-Security-Policy"]\') || document.querySelector(\'meta[http-equiv="Content-Security-Policy"]\'))?.getAttribute(\'content\') || ""');
+    step('CSP_META', !!cspContent, `len=${(cspContent || '').length}`);
+    step('CSP_STYLE_DIRECTIVE', cspContent.includes("style-src 'self' 'unsafe-inline'") && !cspContent.includes('unsafe-eval'),
+      `style-src ok=${cspContent.includes("style-src 'self' 'unsafe-inline'")}`);
+
+    // P1-05 — استایل inline واقعاً اعمال می‌شود؟ (مسیر مسدودساز CSP: setAttribute style)
+    const styleApplied = await wc.executeJavaScript(`(() => {
+      const d = document.createElement('div');
+      d.setAttribute('style', 'width: 77px');
+      document.body.appendChild(d);
+      const w = getComputedStyle(d).width;
+      d.remove();
+      return w;
+    })()`);
+    step('STYLE_ATTR_APPLIED', styleApplied === '77px', `computedWidth=${styleApplied}`);
+    // خروجی SSR: حداقل یک عنصر با style attribute در DOM زنده (استایل SSR از دست نرفته)
+    const ssrStyled = await wc.executeJavaScript('document.querySelector("[style]") ? 1 : 0');
+    step('SSR_STYLE_PRESENT', ssrStyled === 1, `count=${ssrStyled}`);
 
     /* گارد traversal روی پروتکل واقعی (A-01) — ادعای امنیتی دقیق:
        «هیچ محتوایی از فایل خارج از out سرو نمی‌شود». مسیرهایی که بیرون را هدف می‌گیرند
        یا 403 می‌گیرند (encoded ..) یا به‌خاطر prefix '.' داخل out می‌افتند و چون فایل
-       نیستند به fallback SPA (index.html) می‌رسند — مثل هر وب‌سرور SPA.
-       برآورد: پاسخ باید HTML باشد (index.html) یا 403 — هرگز محتوای فایل سیستمی. */
+       نیستند به fallback SPA (index.html) می‌رسند — مثل هر وب‌سرور SPA. */
     const probeStatus = (path) => `(async () => { try { const r = await fetch('app://local${path}'); return r.status; } catch { return -1; } })()`;
     const probeBody = (path) => `(async () => { try { const r = await fetch('app://local${path}'); const t = await r.text(); return t.slice(0, 400); } catch { return 'ERR'; } })()`;
     const sEnc = await wc.executeJavaScript(probeStatus('/..%2f..%2fsecret.txt'));   // encoded خام → گارد raw → 403
@@ -72,9 +106,81 @@ app.whenReady().then(async () => {
     const bodyLen = await wc.executeJavaScript('document.body ? document.body.innerText.length : 0');
     step('RENDERER_CONTENT', bodyLen > 0, `innerText=${bodyLen} chars`);
 
+    /* ---------- ممیزی v7.2.0 — پشتیبان‌گیری/بازیابی واقعی روی DPAPI ویندوز ---------- */
+    const SMOKE_PAYLOAD = JSON.stringify({
+      app: 'tarazman-er', appVersion: 'smoke-v72', schemaVersion: 7,
+      exportedAt: new Date().toISOString(), autoBackup: false,
+      settings: { theme: 'dark' },
+      data: { accounts: [{ id: 'acc-smoke-1', code: '1101', title: 'صندوق' }], sanads: [] },
+    });
+
+    // P0-01 — ذخیره از renderer (همان مسیر برنامه) → باید ok و روی ویندوز encrypted=true باشد
+    const saveRes = await wc.executeJavaScript(`window.tarazmanBackup.autoSave(${JSON.stringify(SMOKE_PAYLOAD)}).then(r => JSON.stringify(r)).catch(e => "ERR:" + e)`);
+    let saved = null;
+    try { saved = JSON.parse(saveRes); } catch {}
+    step('BACKUP_SAVE', !!saved && saved.ok === true, `encrypted=${saved?.encrypted} count=${saved?.count} err=${saved?.error || saveRes.slice(0, 40)}`);
+
+    // P0-01 — فهرست: فایل جدید با نشان encrypted باید باشد
+    const listRes = await wc.executeJavaScript('window.tarazmanBackup.list().then(r => JSON.stringify({ ok: r.ok, n: r.files.length, status: r.status })).catch(e => "ERR:" + e)');
+    let listed = null;
+    try { listed = JSON.parse(listRes); } catch {}
+    step('BACKUP_LIST', !!listed && listed.ok === true && listed.n > 0, `files=${listed?.n} lastOk=${!!listed?.status?.lastOkAt}`);
+
+    // P0-01 — read: رمزگشایی واقعی + تطابق بایت‌به‌بایت
+    if (saved && saved.ok) {
+      const savedName = path.basename(String(saved.path || ''));
+      const readRes = await wc.executeJavaScript(`window.tarazmanBackup.read(${JSON.stringify(savedName)}).then(r => JSON.stringify(r)).catch(e => "ERR:" + e)`);
+      let read = null;
+      try { read = JSON.parse(readRes); } catch {}
+      const match = read && read.ok && read.json === SMOKE_PAYLOAD;
+      step('BACKUP_ROUNDTRIP', match === true, `encrypted=${read?.encrypted} byteMatch=${match} err=${read?.error || readRes.slice(0, 40)}`);
+
+      // P0-01 — نام‌های مخرب باید رد شوند
+      const guardCases = ['../vault-store.txt', '..\\\\..\\\\evil.json', 'backup-status.json', 'tarazman-auto-x.txt', '/abs/path.json', 'tarazman-auto-.json'];
+      const guardResults = [];
+      for (const nm of guardCases) {
+        const r = await wc.executeJavaScript(`window.tarazmanBackup.read(${JSON.stringify(nm)}).then(x => JSON.stringify(x)).catch(e => "ERR:" + e)`);
+        let okBad = false;
+        try { const parsed = JSON.parse(r); okBad = parsed && parsed.ok === false && typeof parsed.error === 'string'; } catch {}
+        guardResults.push(`${nm}=>${okBad ? 'rejected' : 'ACCEPTED!'}`);
+        if (!okBad) failed = true;
+      }
+      step('BACKUP_NAME_GUARD', guardResults.every(x => x.endsWith('rejected')), guardResults.join(' | '));
+
+      // P0-01 — سازگاری plaintext قدیمی: فایل بدون هدر enc:v1 خوانده می‌شود (encrypted=false)
+      const userData = app.getPath('userData');
+      const backupDir = path.join(userData, 'auto-backups');
+      try { fs.mkdirSync(backupDir, { recursive: true }); } catch {}
+      const plainName = `tarazman-auto-19991231T235959-${Date.now() % 1000}Z.json`; // نام مطابق الگوی مجاز (فقط stamp ISO)
+      const PLAIN_PAYLOAD = JSON.stringify({ app: 'tarazman-er', appVersion: 'legacy-plain', data: { accounts: [{ id: 'p1' }], sanads: [] }, settings: {} });
+      fs.writeFileSync(path.join(backupDir, plainName), PLAIN_PAYLOAD, 'utf8');
+      const plainRes = await wc.executeJavaScript(`window.tarazmanBackup.read(${JSON.stringify(plainName)}).then(r => JSON.stringify(r)).catch(e => "ERR:" + e)`);
+      let plain = null;
+      try { plain = JSON.parse(plainRes); } catch {}
+      step('BACKUP_PLAINTEXT_COMPAT', !!plain && plain.ok === true && plain.encrypted === false && plain.json === PLAIN_PAYLOAD,
+        `ok=${plain?.ok} encrypted=${plain?.encrypted} err=${plain?.error || plainRes.slice(0, 40)}`);
+      try { fs.unlinkSync(path.join(backupDir, plainName)); } catch {}
+    } else {
+      step('BACKUP_ROUNDTRIP', false, 'save failed — read not attempted');
+      step('BACKUP_NAME_GUARD', false, 'save failed — guard not attempted');
+      step('BACKUP_PLAINTEXT_COMPAT', false, 'save failed — compat not attempted');
+    }
+
+    /* P1-06 — رد فرستنده بیگانه: پنجرهٔ دوم با همان preload اما origin غیر app://local
+       هر دو IPC جدید (backup:read و vault:status) باید ok=false «sender رد شد» بدهند */
+    win2 = new BrowserWindow({ show: false, webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, preload: path.join(process.cwd(), 'electron', 'preload.cjs') } });
+    await win2.loadURL('data:text/html,<h1>foreign-origin</h1>');
+    await new Promise(r => setTimeout(r, 800));
+    const rej1 = await win2.webContents.executeJavaScript('window.tarazmanBackup.read("x.json").then(r => JSON.stringify(r)).catch(e => "ERR:" + e)');
+    const rej2 = await win2.webContents.executeJavaScript('window.tarazmanVault.status().then(r => JSON.stringify(r)).catch(e => "ERR:" + e)');
+    const isRejected = (s) => { try { const p = JSON.parse(s); return p.ok === false && String(p.error).includes('sender'); } catch { return false; } };
+    step('IPC_SENDER_REJECT', isRejected(rej1) && isRejected(rej2), `backup:read=${isRejected(rej1)} vault:status=${isRejected(rej2)}`);
+
     done(failed ? 1 : 0);
   } catch (e) {
     log.push('SMOKE_FAIL ' + (e && e.message));
     done(1);
+  } finally {
+    if (win2) { try { win2.destroy(); } catch {} }
   }
 });

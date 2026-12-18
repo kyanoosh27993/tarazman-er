@@ -645,7 +645,7 @@ describe('تقویم و قالب فارسی', () => {
 
 describe('موج ۲ — زیرساخت dataStamp / partialize / پشتیبان (DEC-15 و DEC-10)', () => {
   it('نسخه برنامه و هم‌نسخگی package.json', () => {
-    expect(APP_VERSION).toBe('7.1.0'); // ممیزی v7.1.0
+    expect(APP_VERSION).toBe('7.2.0'); // ممیزی v7.2.0
     expect(packageVersionMatchesApp()).toBe(true);
   });
 
