@@ -274,29 +274,35 @@ ipcMain.handle('backup:list', async (e) => {
 });
 
 /* ============================================================
-   P0-01 (ممیزی v7.2.0) — backup:read: خواندن امن یک نسخهٔ پشتیبان خودکار
+   P0-01 (ممیزی v7.2.0) + S-01 (مأموریت QA v7.2.0) — backup:read:
+   خواندن امن یک نسخهٔ پشتیبان خودکار
    مشکل v7.1.0: پشتیبان‌ها با DPAPI رمزنگاری می‌شدند اما رابط بازیابی هیچ راهی
    برای رمزگشایی نداشت (فایل enc:v1 مستقیم به JSON.parse می‌رسید و شکست می‌خورد).
    قرارداد: type BackupReadResult = { ok: true; json: string; encrypted: boolean }
                                       | { ok: false; error: string };
    لایه‌های دفاعی (به‌ترتیب):
    ۱) validateSender  ۲) نام فقط «نام فایل» با الگوی tarazman-auto-*.json (guards)
-   ۳) مسیر resolve و مقید به پوشهٔ auto-backups (isInsideDirectory)
-   ۴) سقف حجم فایل  ۵) رمزگشایی safeStorage با fallback plaintext قدیمی
-   ۶) اعتبارسنجی JSON و ساختار payload پیش از تحویل به renderer */
+   ۳) S-01: assertSafeBackupPath — lstat (رد Symbolic Link/Junction)،
+      realpath واقعی مقید به پوشهٔ auto-backups، فایل معمولی، تطبیق dev/ino
+   ۴) readSafeBackupFile — open با O_NOFOLLOW (لینوکس) + fstat fd + خواندن کامل
+      + بررسی نهایی تغییر فایل (TOCTOU بسته می‌شود)؛ سقف حجم ۱۲۸MB
+   ۵) رمزگشایی safeStorage با fallback plaintext قدیمی
+   ۶) اعتبارسنجی JSON و ساختار payload پیش از تحویل به renderer
+   خطاهای امنیتی در Main ثبت می‌شوند (فقط پیام — بدون محتوای پشتیبان). */
 ipcMain.handle('backup:read', async (e, name) => {
   if (!validateSender(e)) return { ok: false, error: 'sender رد شد' };
   try {
-    const g = guards.validateBackupFilename(name);
-    if (!g.ok) return { ok: false, error: g.error };
     const dir = BACKUP_DIR();
-    const fp = path.resolve(dir, g.name);
-    if (!guards.isInsideDirectory(dir, fp)) return { ok: false, error: 'مسیر فایل خارج از پوشهٔ پشتیبان است' };
-    let st;
-    try { st = fs.statSync(fp); } catch { return { ok: false, error: 'فایل پشتیبان یافت نشد' }; }
-    if (!st.isFile()) return { ok: false, error: 'مسیر فایل پشتیبان معتبر نیست' };
-    if (st.size > guards.BACKUP_READ_MAX_BYTES) return { ok: false, error: 'فایل پشتیبان بزرگ‌تر از سقف مجاز است' };
-    const raw = fs.readFileSync(fp, 'utf8');
+    let encryptedBuffer;
+    try {
+      /* S-01 — خواندن امن: لینک/Junction/مسیر بیرون/TOCTOU همگی همین‌جا رد می‌شوند */
+      encryptedBuffer = guards.readSafeBackupFile(dir, name);
+    } catch (pathErr) {
+      const msg = String(pathErr && pathErr.message || pathErr);
+      console.error('[backup:read security]', msg); // بدون هیچ محتوایی از پشتیبان
+      return { ok: false, error: msg || 'خطای خواندن پشتیبان' };
+    }
+    const raw = encryptedBuffer.toString('utf8');
     let plain;
     let encrypted = false;
     if (raw.startsWith('enc:v1:')) {
