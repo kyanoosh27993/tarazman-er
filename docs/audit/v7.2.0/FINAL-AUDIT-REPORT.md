@@ -63,3 +63,15 @@ A-01 گارد مسیر app:// (تست رگرسیون ادامه دارد)، A-02
 - tsc: ۰ خطا — vitest: **۱۷۷/۱۷۷** — regression wave1: **۲۳/۲۳** — build: OK — smoke Electron واقعی: **۱۷/۱۷ PASS (exit 0)**
 - npm audit: ۱۸ → **۱۵** (هر دو Critical حذف با ارتقای آزمایش‌شدهٔ vitest 3→5؛ باقی‌مانده همگی dev/build-chain — صفر در بستهٔ شیده‌شده)
 - شواهد کامل: `TEST-EVIDENCE.md` — وضعیت انتشار: `RELEASE-READINESS.md`
+
+## پیوست — S-01: هاردنینگ پس از انتشار (مأموریت QA v7.2.0، همین گزارش پس از انتشار)
+
+**فرمان مأموریت (اصلاح اول):** مسیر خواندن پشتیبان باید صراحتاً Symbolic Link/Junction/Reparse Point و تغییر مسیر/فایل را رد کند؛ بین اعتبارسنجی و خواندن هم فایل نباید قابل تعویض باشد (TOCTOU).
+
+**یافتهٔ واقعی در سورس v7.2.0:** `backup:read` با `statSync`+`readFileSync` می‌خواند؛ `statSync` دنبال لینک می‌رود — لینکی با نام مجاز `tarazman-auto-*.json` به فایلی بیرون از پوشهٔ پشتیبان، از فیلتر resolve/isInsideDirectory عبور می‌کرد و خوانده می‌شد. هیچ کنترلی برای ثبات فایل میان اعتبارسنجی و خواندن وجود نداشت.
+
+**اصلاح (تک‌منبع در electron/guards.cjs، وصل به handler واقعی):** `assertSafeBackupPath` (lstat بدون دنبال‌کردن + realpath واقعی با مقایسهٔ والد واقعی + فقط فایل معمولی + تطبیق dev/ino) و `readSafeBackupFile` (سقف ۱۲۸MB + open با O_NOFOLLOW روی POSIX + تطبیق dev/ino فایل بازشده با fd + خواندن کامل + بررسی نهایی). خطاهای امنیتی در Main ثبت می‌شوند ولی هیچ محتوایی از پشتیبان در Log نمی‌رود. سازگاری کامل با رمزنگاری فعلی و پشتیبان‌های plaintext قدیمی حفظ شد.
+
+**تست:** ۱۷ سناریو در `tests/backup-path-hardening.test.ts` (۱۵ الزامی مأموریت + ۲ رگرسیون) — روی Linux اجرا و سبز؛ دو سناریوی Junction/symlink ویندوزی win32-only در runner واقعی ویندوز (شغل جدید `unit-tests-windows` در ci.yml + گام `BACKUP_LINK_GUARD` در smoke ویندوز). smoke لینوکس: **۱۸/۱۸ PASS exit 0**. شواهد: `TEST-EVIDENCE.md §۱۰` و `POST-RELEASE-VERIFICATION.md` (شناسه‌های ثابت، زمان‌ها، لینک‌های Actions، تطبیق سه‌گانهٔ checksum، تفکیک صادقانهٔ پیش/پس از انتشار، NOT TESTED/BLOCKED).
+
+**قانون تگ:** تگ `v7.2.0` و تاریخچهٔ Git دست‌نخورده ماندند؛ این هاردنینگ با RC جدید (پس از عبور از همهٔ آزمون‌ها، شامل ویندوز) منتشر خواهد شد.
