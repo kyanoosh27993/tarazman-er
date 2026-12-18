@@ -111,6 +111,20 @@ function buyerLegalRec(i) {
   };
 }
 
+/* ---------- بارکد EAN-13 با رقم کنترلی واقعی (پیشوند 626 ایران — ساختگی) ---------- */
+function ean13CheckDigit(d12) {
+  const d = String(d12).split('').map(Number);
+  let sum = 0;
+  for (let i = 0; i < 12; i++) sum += d[i] * (i % 2 === 0 ? 1 : 3);
+  return (10 - (sum % 10)) % 10;
+}
+function genEan13(i) {
+  const base12 = '626' + pad(100000000 + (i * 65537) % 899999999, 9); // ۱۲ رقم
+  const code = base12 + ean13CheckDigit(base12);
+  if (ean13CheckDigit(code.slice(0, 12)) !== +code[12]) throw new Error('ean self-check failed: ' + code);
+  return code;
+}
+
 /* ---------- تاریخ‌های پراکنده در سال ۱۴۰۵ (شمسی، قالب 1405/MM/DD) ---------- */
 /* ۱۴۰۵ کبیسه نیست — اسفند ۲۹ روز (از jalaali-js در برنامه چک می‌شود) */
 function date1405(frac) {
@@ -135,4 +149,4 @@ function date1405(frac) {
   if (date1405(0.999) !== '1405/12/29') throw new Error('date end failed: ' + date1405(0.999));
 })();
 
-module.exports = { toFa, validateMelli10, genMelli10, validateCompany11, genCompany11, supplierRec, buyerRealRec, buyerLegalRec, date1405, fa };
+module.exports = { toFa, validateMelli10, genMelli10, validateCompany11, genCompany11, genEan13, supplierRec, buyerRealRec, buyerLegalRec, date1405, fa };

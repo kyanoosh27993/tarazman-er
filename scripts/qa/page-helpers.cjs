@@ -118,11 +118,11 @@ const SOURCE = `(function(){
       if (!el) throw new Error('pick-field-not-found: ' + label);
       if (el.tagName === 'SELECT') return qa.selectByText(label, text, R);
       el.click();
-      await sleep(300);
+      await sleep(180);
       const dd = [...document.querySelectorAll('div[role="listbox"]')].pop();
       if (!dd) throw new Error('no-listbox for ' + label);
       const inp = dd.querySelector('input.input');
-      if (inp && text) { setVal(inp, text); await sleep(350); }
+      if (inp && text) { setVal(inp, text); await sleep(230); }
       let opts = [...dd.querySelectorAll('div[role="option"]')];
       let opt = null;
       if (exactFirst) {
@@ -133,7 +133,7 @@ const SOURCE = `(function(){
       if (!opt) opt = opts[0];
       if (!opt) throw new Error('option-not-found "' + text + '" for ' + label);
       opt.click();
-      await sleep(220);
+      await sleep(150);
       return norm(opt.textContent);
     },
     /* ---------- دکمه‌ها ---------- */
@@ -149,7 +149,7 @@ const SOURCE = `(function(){
       const b = qa.btn(text, root, byTitle);
       if (!b) throw new Error('btn-not-found: ' + (byTitle || text));
       b.click();
-      await sleep(320);
+      await sleep(220);
       return true;
     },
     /* ---------- جدول DataList ---------- */
