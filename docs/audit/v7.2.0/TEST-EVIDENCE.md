@@ -146,4 +146,11 @@ PASS IPC_SENDER_REJECT — backup:read=true vault:status=true
 **۱۸/۱۸ PASS — کد خروج ۰** (۱۷ گام قبلی بدون هیچ رگرسیون + گام جدید لینک).
 
 ### ج) ویندوز واقعی
-- اجرای workflow_dispatch روی همین شاخه (release.yml): پس از پایان، لینک run و نتیجهٔ `BACKUP_LINK_GUARD` (Junction واقعی `mklink /J`) در همین بخش ثبت می‌شود.
+- **CI شاخه (push کامیت `59b5959`) — run https://github.com/kyanoosh27993/tarazman-er/actions/runs/50252086790 (2026-12-18T07:55Z):** دو شغل، هر دو ✅:
+  - `build-test` (ubuntu: tsc + vitest + build) — success
+  - `unit-tests-windows` (windows-latest: `npx vitest run`) — **success** → دو سناریوی win32-only واقعاً روی ویندوز اجرا و سبز شدند: **ردکردن Junction ویندوزی (`mklink /J`) به دایرکتوری بیرون پوشه** و ردکردن Symbolic Link فایل ویندوزی — الزام مأموریت «تست Windows برای رفتار واقعی Reparse Point» برآورده شد (گام واقعی: «Unit tests (vitest) — شامل تست Junction/Reparse Point ویندوزی S-01» → success).
+- **Smoke ویندوز واقعی (workflow_dispatch release.yml روی همین شاخه) — run https://github.com/kyanoosh27993/tarazman-er/actions/runs/50252097441 (2026-12-18T07:55:05Z → 07:59:18Z): conclusion success** — همهٔ گام‌ها سبز شامل:
+  - TypeScript compile + vitest (ویندوز) + build — success
+  - **Smoke-test Electron main process — success** → گیت الزامی جدید `PASS BACKUP_LINK_GUARD` روی ویندوز واقعی پاس شد (Junction `mklink /J` به دایرکتوری بیرون پوشه → rejected؛ اگر هر گیت FAIL می‌شد، گام throw می‌کرد و run قرمز می‌شد)
+  - بسته‌سازی NSIS + Portable + CHECKSUMS — success؛ گام انتشار به Release → **skipped** (دقیقاً مطابق طراحی — این dispatch شاخه‌ای بود و نباید منتشر می‌شد)
+  - خلاصه: هاردنینگ S-01 روی **ویندوز واقعی** با Junction/Reparse Point و smoke کامل ۱۸ گامی راستی‌آزمایی شد.

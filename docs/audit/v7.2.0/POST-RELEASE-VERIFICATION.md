@@ -68,7 +68,7 @@ f91687f5928a19fa0ebdaa0766aa3f1a7b3b589fe879a35f8d409aad24c45e7d  Tarazman-ER-Po
 |---|---|---|
 | **PASS پیش از انتشار** | tsc ۰ خطا · vitest ۱۷۷/۱۷۷ · regression ۲۳/۲۳ · build سبز · CI شاخه و main · smoke ویندوز ۱۷/۱۷ (گیت‌ها قبل از انتشار خودکار) | قبل |
 | **PASS پس از انتشار** | تطبیق سه‌گانه SHA-256 بسته‌های منتشرشده · CI روی کامیت شواهد 1c8b17c | بعد |
-| **هاردنینگ پس از انتشار (S-01 — این گزارش)** | گارد Symbolic Link/Junction/TOCTOU در `backup:read` + ۱۷ سناریوی تست + گام smoke هجدهم `BACKUP_LINK_GUARD` + شغل تست ویندوز در ci.yml — روی شاخه `audit/qa-v7.2.0-heavy-load`، Commit `59b5959`؛ **طبق قانون مأموریت، تگ v7.2.0 تغییر نمی‌کند و این تغییرات با نسخهٔ RC جدید (v7.2.1-RC) پس از عبور از همه آزمون‌ها منتشر می‌شود** | بعد |
+| **هاردنینگ پس از انتشار (S-01 — این گزارش)** | گارد Symbolic Link/Junction/TOCTOU در `backup:read` + ۱۷ سناریوی تست + گام smoke هجدهم `BACKUP_LINK_GUARD` + شغل تست ویندوز در ci.yml — روی شاخه `audit/qa-v7.2.0-heavy-load`، Commit `59b5959`؛ **شواهد ویندوز واقعی:** CI شاخه (تست Junction در vitest ویندوز) https://github.com/kyanoosh27993/tarazman-er/actions/runs/50252086790 ✅ و Smoke ویندوز کامل (گیت `BACKUP_LINK_GUARD` با `mklink /J` واقعی) https://github.com/kyanoosh27993/tarazman-er/actions/runs/50252097441 ✅ (2026-12-18)؛ **طبق قانون مأموریت، تگ v7.2.0 تغییر نمی‌کند و این تغییرات با نسخهٔ RC جدید (v7.2.1-RC) پس از عبور از همه آزمون‌ها منتشر می‌شود** | بعد |
 | **NOT TESTED (صادقانه 🔵)** | نصب تعاملی NSIS روی دستگاه فیزیکی (runner GUI تعاملی ندارد) · E2E Playwright روی ۴۰ ماژول · اتصال واقعی مودیان/ووکامرس/پیامک | — |
 | **BLOCKED (⛔)** | امضای EXE (Code Signing) و کلیدهای واقعی — نیازمند ورودی صاحب برنامه | — |
 | **نیازمند ورودی صاحب برنامه** | مهاجرت IndexedDB/SQLite (D-04) · امضا (D-05) · کلید مودیان (D-06) | — |
