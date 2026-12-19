@@ -136,6 +136,12 @@ const SOURCE = `(function(){
       await sleep(150);
       return norm(opt.textContent);
     },
+    /* Enter واقعی روی فیلد (برای اسکن بارکد فاکتور — onKeyDown برنامه) */
+    pressEnter: (el) => {
+      if (!el) throw new Error('pressEnter: no element');
+      el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', bubbles: true, cancelable: true }));
+      return true;
+    },
     /* ---------- دکمه‌ها ---------- */
     btn: (text, root, byTitle) => {
       const R = root || document;

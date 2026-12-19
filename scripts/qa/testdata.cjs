@@ -150,3 +150,27 @@ function date1405(frac) {
 })();
 
 module.exports = { toFa, validateMelli10, genMelli10, validateCompany11, genCompany11, genEan13, supplierRec, buyerRealRec, buyerLegalRec, date1405, fa };
+
+/* ---------- فاز ۴ — کالاهای ۱۲گانه آزمون (همان تعریف فاز ۲) ----------
+ * ۱۰ کالای کالایی (گردش انبار می‌سازند) + ۲ خدمت (بدون گردش انبار).
+ * بارکد = genEan13(300+idx) — همان فرمول phase2-items.cjs */
+const QA_ITEMS = [
+  { idx: 0,  cat: 'مواد اولیه عمومی',        group: 'مواد اولیه عمومی',       title: 'ماده اولیه پلیمری آزمون ۱',    unit: 'کیلوگرم', buy: 450000,  sell: 520000,  vat: 10 },
+  { idx: 1,  cat: 'مواد اولیه عمومی',        group: 'مواد اولیه عمومی',       title: 'ماده اولیه شیمیایی آزمون ۲',   unit: 'کیلوگرم', buy: 780000,  sell: 890000,  vat: 10 },
+  { idx: 2,  cat: 'مواد اولیه عمومی',        group: 'مواد اولیه عمومی',       title: 'ماده اولیه فلزی آزمون ۳',      unit: 'عدد',     buy: 1200000, sell: 1350000, vat: 10 },
+  { idx: 3,  cat: 'مواد اولیه عمومی',        group: 'مواد اولیه عمومی',       title: 'ماده اولیه بسته‌بندی آزمون ۴',  unit: 'عدد',     buy: 60000,   sell: 75000,   vat: 10 },
+  { idx: 4,  cat: 'مواد اولیه عمومی',        group: 'مواد اولیه عمومی',       title: 'ماده اولیه رنگ و پوشش آزمون ۵', unit: 'لیتر',    buy: 320000,  sell: 380000,  vat: 10 },
+  { idx: 5,  cat: 'مواد اولیه عمومی',        group: 'مواد اولیه عمومی',       title: 'ماده اولیه الکترونیکی آزمون ۶', unit: 'عدد',     buy: 2100000, sell: 2400000, vat: 0  },
+  { idx: 6,  cat: 'نیمه‌ساخته عمومی',         group: 'نیمه‌ساخته عمومی',        title: 'نیمه‌ساخته بدنه آزمون ۷',       unit: 'عدد',     buy: 900000,  sell: 1050000, vat: 10 },
+  { idx: 7,  cat: 'محصول نهایی عمومی',       group: 'محصول نهایی عمومی',      title: 'محصول نهایی تجهیز آزمون ۸',    unit: 'عدد',     buy: 0,       sell: 5500000, vat: 10 },
+  { idx: 8,  cat: 'محصول نهایی عمومی',       group: 'محصول نهایی عمومی',      title: 'محصول نهایی کیت آزمون ۹',      unit: 'بسته',    buy: 0,       sell: 3900000, vat: 10 },
+  { idx: 9,  cat: 'محصول نهایی عمومی',       group: 'محصول نهایی عمومی',      title: 'محصول نهایی معاف آزمون ۱۰',    unit: 'عدد',     buy: 0,       sell: 2200000, vat: 0  },
+  { idx: 10, cat: 'خدمات نصب و تعمیر آزمون', group: 'خدمات نصب و تعمیر آزمون', title: 'خدمات نصب و راه‌اندازی آزمون',  unit: 'خدمت',    buy: 0,       sell: 4800000, vat: 10 },
+  { idx: 11, cat: 'خدمات نصب و تعمیر آزمون', group: 'خدمات نصب و تعمیر آزمون', title: 'خدمات تعمیر ژنراتور آزمون',    unit: 'خدمت',    buy: 0,       sell: 2600000, vat: 0  },
+];
+const GOODS = QA_ITEMS.filter(x => x.idx <= 9);
+const SERVICES = QA_ITEMS.filter(x => x.idx >= 10);
+function itemBarcode(idx) { return genEan13(300 + idx); }
+/* مقدار قطعی ۱..۱۲ از هش سبک ایندکس‌ها */
+function rowQty(a, b) { return 1 + ((a * 7 + b * 13 + 5) % 12); }
+module.exports = { toFa, validateMelli10, genMelli10, validateCompany11, genCompany11, genEan13, supplierRec, buyerRealRec, buyerLegalRec, date1405, fa, QA_ITEMS, GOODS, SERVICES, itemBarcode, rowQty };
