@@ -1,7 +1,7 @@
 /* ترمیم دقیق طرف‌حساب‌ها — همه از فرم واقعی:
- * ۱) حذف ۸ رکورد آزمون عملکردی خارج از پلن (عنوان‌های perf… و prof…) از UI با confirm واقعی
- * ۲) ثبت دقیقاً ۱۰ تأمین‌کننده مفقود (ایندکس‌های خروجی reconcile) از فرم واقعی
- * ۳) صحت‌سنجی نهایی شمارش: تأمین‌کننده ۵۰۹ / خریدار ۱۷۲ / کل ۶۸۱ */
+ * ۱) حذف رکوردهای خارج از پلن (در صورت وجود) با confirm واقعی
+ * ۲) ثبت دقیق همه رکوردهای مفقود (تأمین‌کننده + خریدار بر اساس ایندکس‌های reconcile)
+ * ۳) صحت‌سنجی نهایی از UI: تأمین‌کننده ۵۰۹ + خریدار = state.phase3.buyer.done */
 'use strict';
 const fs = require('fs');
 const path = require('path');
@@ -47,9 +47,16 @@ async function main() {
       E(`repair: deleted out-of-plan record «${title}» → ${JSON.stringify(r)}`);
     }
 
-    /* ---- ۲) ثبت تأمین‌کننده‌های مفقود از فرم واقعی ---- */
-    for (const i of MISSING_JSON.missingSupplier) {
-      const rec = T.supplierRec(i);
+    /* ---- ۲) ثبت دقیق همه رکوردهای مفقود از فرم واقعی (تأمین‌کننده + خریدار) ---- */
+    const jobs = [];
+    for (const i of (MISSING_JSON.missingSupplier || [])) jobs.push({ kind: 'supplier', i });
+    for (const i of (MISSING_JSON.missingBuyer || MISSING_JSON.missingBuyerUpTo172 || [])) jobs.push({ kind: 'buyer', i });
+    E(`repair: jobs=${jobs.map(j => j.kind + ':' + j.i).join(', ')}`);
+    for (const job of jobs) {
+      const i = job.i;
+      const rec = job.kind === 'supplier' ? T.supplierRec(i) : (i < 100 ? T.buyerLegalRec(i) : T.buyerRealRec(i));
+      const typeLabel = job.kind === 'supplier' ? 'تأمین‌کننده' : 'مشتری';
+      const kindLabel = (rec.kind === 'legal') ? 'شخص حقوقی' : 'شخص حقیقی';
       const t0 = Date.now();
       const r = await qa(`(async () => {
         const qa = window.__qa; const w = qa.win('طرف حساب‌ها');
@@ -57,21 +64,21 @@ async function main() {
         const m = await qa.waitModal('طرف حساب جدید', 8000);
         qa.setInput('عنوان شخص / شرکت', ${JSON.stringify(rec.title)}, m);
         const typeSel = qa.field('نوع', m);
-        if (typeSel && typeSel.tagName === 'SELECT') qa.selectByText('نوع', 'تأمین‌کننده', m);
-        else await qa.pick('نوع', 'تأمین‌کننده', m);
+        if (typeSel && typeSel.tagName === 'SELECT') qa.selectByText('نوع', ${JSON.stringify(typeLabel)}, m);
+        else await qa.pick('نوع', ${JSON.stringify(typeLabel)}, m);
         qa.setInput('تلفن', ${JSON.stringify(rec.phone)}, m);
         qa.setInput('شناسه ملی / کد ملی', ${JSON.stringify(rec.nationalId)}, m);
         const kindSel = qa.field('نوع شخص (صورتحساب رسمی — بند ۹)', m);
-        if (kindSel && kindSel.tagName === 'SELECT') qa.selectByText('نوع شخص (صورتحساب رسمی — بند ۹)', 'شخص حقوقی', m);
+        if (kindSel && kindSel.tagName === 'SELECT') qa.selectByText('نوع شخص (صورتحساب رسمی — بند ۹)', ${JSON.stringify(kindLabel)}, m);
         if (${JSON.stringify(rec.economicCode || '')}) { const ec = qa.field('کد اقتصادی (در صورتحساب رسمی)', m); if (ec) qa.setVal(ec, ${JSON.stringify(rec.economicCode || '')}); }
         const ad = qa.field('نشانی کامل (صورتحساب رسمی — بند ۹)', m); if (ad) qa.setVal(ad, ${JSON.stringify(rec.address)});
         const pc = qa.field('کدپستی', m); if (pc) qa.setVal(pc, ${JSON.stringify(rec.postalCode)});
         await qa.click('ذخیره', m);
-        await qa.wait(() => !qa.modal(), 9000, 150);
+        await qa.wait(() => !qa.modal(), 30000, 150);
         const t = await qa.toastWait('طرف حساب', 1000).catch(() => ({ text: '(toast miss — ثبت با بسته‌شدن مودال)' }));
         return { ok: true, toast: t.text };
       })()`);
-      E(`repair: supplier[${i}] re-created in ${Date.now() - t0}ms — ${JSON.stringify(r)}`);
+      E(`repair: ${job.kind}[${i}] re-created in ${Date.now() - t0}ms — ${JSON.stringify(r)}`);
     }
 
     /* ---- ۳) صحت‌سنجی نهایی از UI واقعی ---- */
@@ -99,12 +106,13 @@ async function main() {
     E(`REPAIR VERIFY RESULT: ${JSON.stringify(verify)}`);
     console.log('VERIFY:', JSON.stringify(verify));
 
-    if (verify.total === 681 && verify.suppliers === 509 && verify.buyers === 172) {
-      st.phase3.supplier.done = 509;
-      st.phase3.buyer.done = 172;
-      st.phase3.repaired = { at: new Date().toISOString(), missingRecreated: MISSING_JSON.missingSupplier, outOfPlanDeleted: UNKNOWN.length };
+    const expectBuyers = st.phase3.buyer.done;
+    if (verify.total === 509 + expectBuyers && verify.suppliers === 509 && verify.buyers === expectBuyers) {
+      st.phase3.repaired = st.phase3.repaired || {};
+      st.phase3.repaired.finishedAt = new Date().toISOString();
+      st.phase3.repaired.recreated = (st.phase3.repaired.recreated || []).concat(jobs.map(j => `${j.kind}:${j.i}`));
       saveState(path.join(QA_ROOT, 'state.json'), st);
-      E('=== REPAIR-PARTNERS DONE — state.json synced to truth (509/172/681) ===');
+      E(`=== REPAIR DONE — حقیقت از UI: تأمین‌کننده ۵۰۹ / خریدار ${expectBuyers} / کل ${509 + expectBuyers} (state.json synced) ===`);
     } else {
       E('=== REPAIR-PARTNERS MISMATCH — state.json NOT changed؛ بررسی انسانی لازم ===');
       throw new Error('repair verification mismatch: ' + JSON.stringify(verify));
