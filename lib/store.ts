@@ -15,7 +15,7 @@ import {
 import { todayStr, todayJ, fmtJ } from './jalali';
 import {
   APP_VERSION, DataStamp, makeDataStamp, extractStamp, decideStampConflict,
-  semverGreater, persistPartialize, PERSIST_UI_KEYS, StampVerdict,
+  injectStamp, semverGreater, persistPartialize, PERSIST_UI_KEYS, StampVerdict,
 } from './dataStamp';
 
 export type Settings = {
@@ -619,24 +619,25 @@ const vaultStorage: StateStorage = {
   },
   setItem: async (name, value) => {
     const bridge = (globalThis as any).window?.tarazmanVault;
-    /* تشخیص نوشتن نمونهٔ دیگر: مهر موجود در حامل در برابر آخرین مهرِ شناخته‌شدهٔ ما */
-    let currentRaw: string | null = null;
-    if (!bridge) { try { currentRaw = localStorage.getItem(name); } catch {} }
+    /* تشخیص نوشتن نمونهٔ دیگر — سبک‌شده (PERF-QA-01): فقط «مهر» از Main خوانده می‌شود،
+       نه کل حامل. قبل: خواندن کامل vault + JSON.parse کامل در رندرر در هر ذخیره بود —
+       همه O(اندازهٔ داده) و داغ‌ترین مسیر CPU در پروفایل واقعی. معنا همان است:
+       همان مهرِ موجود در فایل با آخرین مهرِ شناخته‌شدهٔ ما مقایسه می‌شود. */
+    let storedStamp: DataStamp | null = null;
+    if (!bridge) { try { storedStamp = extractStamp(localStorage.getItem(name)); } catch { storedStamp = null; } }
     else {
       try {
-        const res: VaultReadResult = await bridge.read();
-        if (res.ok && res.data) currentRaw = res.data;
-      } catch {}
+        const res: { ok: boolean; stamp?: DataStamp | null; error?: string } = await bridge.stamp();
+        if (res && res.ok) storedStamp = res.stamp || null;
+      } catch { storedStamp = null; }
     }
-    const verdict = decideStampConflict(extractStamp(currentRaw), lastKnownStamp || undefined, APP_VERSION);
+    const verdict = decideStampConflict(storedStamp || undefined, lastKnownStamp || undefined, APP_VERSION);
     if (verdict === 'external-write' || verdict === 'newer-version') raisePersistAlert(verdict);
-    /* نوشتن با مهر تازه (نسخه/زمان/نمونهٔ جاری) */
-    let toWrite = value;
-    try {
-      const j = JSON.parse(value);
-      toWrite = JSON.stringify({ ...j, dataStamp: makeDataStamp(INSTANCE_ID) });
-    } catch {}
-    lastKnownStamp = extractStamp(toWrite);
+    /* نوشتن با مهر تازه — تزریق سبک بدون JSON.parse/stringify مجدد کل حامل (PERF-QA-01).
+       مهرِ همین تازگی معلوم است؛ extractStamp دوباره روی کل حامل اجرا نمی‌شود (هم‌ارز). */
+    const stamp = makeDataStamp(INSTANCE_ID);
+    const toWrite = injectStamp(value, stamp);
+    lastKnownStamp = stamp;
     if (!bridge) {
       try { localStorage.setItem(name, toWrite); }
       catch (e) { console.error('persist write failed (quota?)', e); raisePersistAlert('write'); }

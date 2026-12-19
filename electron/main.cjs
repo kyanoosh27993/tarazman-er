@@ -167,6 +167,33 @@ ipcMain.handle('vault:read', async (e) => {
   }
 });
 
+/* PERF-QA-01 — خواندن «فقط مهر» vault برای تشخیص نوشتن نمونهٔ دیگر:
+ * قبل از هر ذخیره، رندرر کل payload را از Main می‌گرفت و JSON.parse کامل می‌کرد فقط
+ * برای استخراج dataStamp — همه O(اندازهٔ داده) در هر ذخیره (داغ‌ترین مسیر پروفایل).
+ * اینجا Main خودش مهر را استخراج و فقط یک آبجکت کوچک برمی‌گرداند؛ معنا همان است. */
+ipcMain.handle('vault:stamp', async (e) => {
+  if (!validateSender(e)) return { ok: false, error: 'sender رد شد' };
+  try {
+    const f = VAULT_FILE();
+    if (!fs.existsSync(f)) return { ok: true, stamp: null, encrypted: false };
+    const raw = fs.readFileSync(f, 'utf8');
+    let plain = raw;
+    let encrypted = false;
+    if (raw.startsWith('enc:v1:')) {
+      plain = safeStorage.decryptString(Buffer.from(raw.slice(7), 'base64'));
+      encrypted = true;
+    }
+    let stamp = null;
+    try {
+      const j = JSON.parse(plain);
+      if (j && typeof j === 'object' && j.dataStamp && typeof j.dataStamp.savedAt === 'string') stamp = j.dataStamp;
+    } catch { stamp = null; }
+    return { ok: true, stamp, encrypted };
+  } catch (e2) {
+    return { ok: false, error: String(e2 && e2.message || e2) };
+  }
+});
+
 ipcMain.handle('vault:write', async (e, value) => {
   if (!validateSender(e)) return { ok: false, error: 'sender رد شد' };
   if (!validatePayloadSize(value)) return { ok: false, error: 'payload بزرگ‌تر از سقف مجاز' };

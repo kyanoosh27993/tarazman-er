@@ -107,3 +107,26 @@ export function buildBackupPayload(
   };
   return { json: JSON.stringify(payload), payload };
 }
+
+/* ---------------- PERF-QA-01 — تزریق سبک مهر در حامل ----------------
+ * ریشه‌یابی واقعی (پروفایل CPU + آزمایش انباشت نشست): هر ذخیره پیش از این
+ * JSON.parse و JSON.stringify «کل حامل» را دوبار انجام می‌داد + کل payload را
+ * از Main به رندرر برمی‌گرداند (برای استخراج مهر) — همه O(اندازهٔ داده).
+ * تزریق پیش از آخرین «}» خروجی بایت‌یکسان با JSON.stringify({...j, dataStamp})
+ * می‌سازد چون JSON.stringify آبجکت همیشه با «}» می‌بندد و dataStamp آخرین کلید است.
+ * ورودی نامعتبر → مسیر قدیمی (parse+stringify) به‌عنوان fallback — هم‌ارزی حفظ می‌شود. */
+export function injectStamp(value: string, stamp: DataStamp): string {
+  if (typeof value === 'string' && value.length >= 2
+      && value.charCodeAt(0) === 0x7b /* { */
+      && value.charCodeAt(value.length - 1) === 0x7d /* } */) {
+    /* حامل خالی {}: بدون کاما — وگرنه JSON نامعتبر می‌شد */
+    if (value.length === 2) return '{"dataStamp":' + JSON.stringify(stamp) + '}';
+    return value.slice(0, -1) + ',"dataStamp":' + JSON.stringify(stamp) + '}';
+  }
+  try {
+    const j = JSON.parse(value);
+    return JSON.stringify({ ...j, dataStamp: stamp });
+  } catch {
+    return value; /* همان رفتار قدیمی: حامل غیرقابل‌پارس → بدون مهر (extractStamp=null) */
+  }
+}

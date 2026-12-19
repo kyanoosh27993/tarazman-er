@@ -8,6 +8,8 @@ contextBridge.exposeInMainWorld('tarazmanVault', {
   /** موج ۱ — خواندن/نوشتن حالت ذخیره‌شده برنامه در vault رمزنگاری‌شده (DPAPI) */
   read: () => ipcRenderer.invoke('vault:read'),
   write: (value) => ipcRenderer.invoke('vault:write', value),
+  /** PERF-QA-01 — خواندن سبک فقط-مهر برای تشخیص نوشتن نمونهٔ دیگر (بدون انتقال کل حامل) */
+  stamp: () => ipcRenderer.invoke('vault:stamp'),
   /** ممیزی v7.2.0 (P1-03) — وضعیت رمزنگاری vault بدون افشای محتوا (dpapi/encrypted/hasData) */
   status: () => ipcRenderer.invoke('vault:status'),
 });
