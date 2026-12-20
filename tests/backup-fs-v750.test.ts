@@ -27,6 +27,13 @@ afterAll(() => {
   try { rmSync(outside, { recursive: true, force: true }); } catch {}
 });
 
+
+/** ساخت symlink با گارد پلتفرم: ویندوز بدون مجوز Developer/Admin → EPERM → سناریو صادقانه skip
+ *  (پوشش Junction/Reparse ویندوزی در job اختصاصی ویندوز CI با تست‌های S-01 انجام می‌شود) */
+function trySymlink(target: string, path: string): boolean {
+  try { symlinkSync(target, path); return true; } catch { return false; }
+}
+
 describe('چک‌لیست ۳.۴ — خواندن امن پشتیبان روی فایل‌سیستم واقعی', () => {
   it('۱) نام فایل عادی داخل پوشه → خوانده می‌شود', () => {
     const dir = join(root, 'auto-backups');
@@ -40,7 +47,7 @@ describe('چک‌لیست ۳.۴ — خواندن امن پشتیبان روی ف
     const secret = join(outside, 'secret.txt');
     writeFileSync(secret, 'TOP-SECRET');
     const linkName = 'tarazman-auto-20261220T000001Z.json';
-    symlinkSync(secret, join(dir, linkName));
+    if (!trySymlink(secret, join(dir, linkName))) { console.log('[skip] symlink without privilege on this platform'); return; }
     expect(() => assertSafeBackupPath(dir, linkName)).toThrow(/Symbolic Link مجاز نیست|یافت نشد/);
     expect(() => readSafeBackupFile(dir, linkName)).toThrow();
     unlinkSync(join(dir, linkName));
@@ -52,7 +59,7 @@ describe('چک‌لیست ۳.۴ — خواندن امن پشتیبان روی ف
     writeFileSync(secret2, 'TOP-SECRET-2');
     const rel = '../../tzm-outside-' + outside.split('tzm-outside-')[1] + '/secret2.txt';
     const ln = 'tarazman-auto-20261220T000002Z.json';
-    try { symlinkSync(rel, join(dir, ln)); } catch { return; } /* اگر سیستم سخت‌گیر بود */
+    if (!trySymlink(rel, join(dir, ln))) { console.log('[skip] symlink without privilege on this platform'); return; }
     expect(() => assertSafeBackupPath(dir, ln)).toThrow();
     try { unlinkSync(join(dir, ln)); } catch {}
   });
@@ -146,7 +153,7 @@ describe('چک‌لیست ۳.۴ — خواندن امن پشتیبان روی ف
     writeFileSync(join(dir, name), SEED);
     assertSafeBackupPath(dir, name); /* اعتبارسنجی اول سالم */
     unlinkSync(join(dir, name));
-    symlinkSync(join(outside, 'secret.txt'), join(dir, name));
+    if (!trySymlink(join(outside, 'secret.txt'), join(dir, name))) { console.log('[skip] symlink without privilege on this platform'); return; }
     expect(() => readSafeBackupFile(dir, name)).toThrow(); /* خواندنِ بعدی روی وضعیت فعلی اعتبارسنجی می‌شود */
     unlinkSync(join(dir, name));
   });
