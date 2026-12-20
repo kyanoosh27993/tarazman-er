@@ -8,6 +8,7 @@ const path = require('path');
 const { execSync } = require('child_process');
 const { withSession, qlog } = require('./session.cjs');
 const { loadState, saveState } = require('./cdp.cjs');
+const T = require('./testdata.cjs'); /* QA-09: برای نیک واقعی خریدار در سناریوی E5 */
 
 const REPO = path.resolve(__dirname, '..', '..');
 const QA_ROOT = '/home/z/my-project/qa-run';
@@ -117,48 +118,57 @@ async function main() {
       return pass;
     };
 
-    /* E1 — سند نامتوازن */
+    /* E1 — سند نامتوازن (الگوی اثبات‌شدهٔ فاز ۵: حساب = button.select + listbox، مبلغ = td[3]/td[4]) */
     await expectBad('E1-unbalanced-sanad', `(async () => {
       const qa = window.__qa;
       await qa.openWin('سند دستی', 'سند دستی');
       const w = qa.win('سند دستی');
+      if (!w) return { toast: 'sanad-window-not-open' };
       const nb = [...w.querySelectorAll('button')].find(b => qa.norm(b.textContent) === 'سند جدید');
       if (!nb) return { toast: 'new-btn-not-found' };
       nb.click(); await qa.sleep(500);
       const dlg = qa.modal() || w;
       qa.setInput('تاریخ سند', '1405/12/25', dlg);
       const d = qa.field('شرح سند', dlg); if (d) qa.setVal(d, 'سناریوی خطا E1 — سند نامتوازن (نباید ثبت شود)');
-      /* دو ردیف اول: ردیف ۱ بدهکار ۱۰۰۰ / ردیف ۲ بستانکار ۴۰۰ → اختلاف ۶۰۰ */
-      const rows = [...dlg.querySelectorAll('table.table tbody tr')];
-      const numInputs = rows.map(r => [...r.querySelectorAll('input')].filter(i => /num|input/.test(i.className) && i.type !== 'checkbox'));
-      const setRow = async (idx, colBed, val) => {
-        const ins = rows[idx].querySelectorAll('input');
-        /* ساختار ردیف: [شرح][بدهکار][بستانکار] — دو input عددی آخر */
-        const nums = [...rows[idx].querySelectorAll('input')].filter(x => x.className.includes('input'));
-        if (nums.length < 3) return 'row-inputs<' + nums.length;
-        const target = colBed ? nums[nums.length - 2] : nums[nums.length - 1];
-        qa.setVal(target, val);
+      const rowsT = dlg.querySelector('table.table tbody');
+      const trs = [...rowsT.querySelectorAll('tr')];
+      const pickAccount = async (tr, code) => {
+        const trig = tr.querySelectorAll('td')[1].querySelector('button.select');
+        if (!trig) return 'no-trigger';
+        trig.click(); await qa.sleep(220);
+        const dd = [...document.querySelectorAll('div[role="listbox"]')].pop();
+        const inp = dd && dd.querySelector('input.input');
+        if (inp) { qa.setVal(inp, code); await qa.sleep(240); }
+        const opts = dd ? [...dd.querySelectorAll('div[role="option"]')] : [];
+        const opt = opts.find(o => qa.norm(o.textContent).split('—')[0].trim() === code) || opts.find(o => qa.norm(o.textContent).includes(code));
+        if (!opt) return 'account-option-not-found: ' + code;
+        opt.click(); await qa.sleep(160);
         return 'ok';
       };
-      const a = await setRow(0, true, '1000');
-      const b = await setRow(1, false, '400');
-      /* انتخاب حساب برای هر دو ردیف */
-      const sels = [...dlg.querySelectorAll('table.table tbody tr')].map(tr => tr.querySelector('select'));
-      if (sels[0] && sels[0].options.length > 2) { sels[0].selectedIndex = Math.min(2, sels[0].options.length - 1); sels[0].dispatchEvent(new Event('change', { bubbles: true })); }
-      if (sels[1] && sels[1].options.length > 3) { sels[1].selectedIndex = Math.min(3, sels[1].options.length - 1); sels[1].dispatchEvent(new Event('change', { bubbles: true })); }
-      await qa.sleep(200);
+      const setAmt = (tr, idx, val) => {
+        const td = tr.querySelectorAll('td')[idx];
+        const inp = td && td.querySelector('input');
+        if (!inp) return 'no-amt-input';
+        qa.setVal(inp, String(val));
+        return 'ok';
+      };
+      /* ردیف ۱ بدهکار ۱۰۰۰ / ردیف ۲ بستانکار ۴۰۰ → اختلاف ۶۰۰ (نباید ثبت شود) */
+      const a = await pickAccount(trs[0], '110101');
+      const amt1 = setAmt(trs[0], 3, '1000');
+      const b = await pickAccount(trs[1], '210101');
+      const amt2 = setAmt(trs[1], 4, '400');
       await qa.click('ذخیره و ثبت قطعی', dlg);
-      const t = await qa.toastWait('', 1200).catch(() => ({ text: '(no toast)' }));
-      return { toast: t.text, a, b };
+      const t = await qa.toastWait('', 1500).catch(() => ({ text: '(no toast)' }));
+      const cancel = [...dlg.querySelectorAll('button')].find(x => qa.norm(x.textContent) === 'انصراف');
+      if (cancel) { cancel.click(); await qa.sleep(300); }
+      return { toast: t.text, a, amt1, b, amt2 };
     })()`, 'سند تراز نیست');
 
-    /* بستن ادیتور سند بدون ذخیره */
+    /* بستن ادیتور سند بدون ذخیره — فقط پنل فرم با «انصراف»؛ پنجره باز می‌ماند (درس E3) */
     await qa(`(async () => {
-      const qa = window.__qa; const m = qa.modal();
-      if (m) { const x = [...m.querySelectorAll('button')].find(b => b.title === 'بستن'); if (x) x.click(); await qa.sleep(300); }
-      const w = qa.win('سند دستی');
-      if (w) { const x = [...w.querySelectorAll('button')].find(b => b.title === 'بستن'); if (x) x.click(); }
-      return 'closed';
+      const qa = window.__qa; const m = qa.modal() || qa.win('سند دستی');
+      if (m) { const c = [...m.querySelectorAll('button')].find(b => qa.norm(b.textContent) === 'انصراف'); if (c) { c.click(); await qa.sleep(300); } }
+      return 'editor-closed';
     })()`);
 
     /* E2 — تاریخ نامعتبر در سند */
@@ -173,23 +183,55 @@ async function main() {
       const d = qa.field('شرح سند', dlg); if (d) qa.setVal(d, 'سناریوی خطا E2 — تاریخ نامعتبر');
       await qa.click('ذخیره و ثبت قطعی', dlg);
       const t = await qa.toastWait('', 1200).catch(() => ({ text: '(no toast)' }));
-      const x = [...dlg.querySelectorAll('button')].find(b => b.title === 'بستن'); if (x) x.click();
+      const cx = [...dlg.querySelectorAll('button')].find(b => qa.norm(b.textContent) === 'انصراف') || [...dlg.querySelectorAll('button')].find(b => b.title === 'بستن');
+      if (cx) { cx.click(); await qa.sleep(300); }
       return { toast: t.text };
     })()`, 'تاریخ نامعتبر است');
 
-    /* E3 — تاریخ نزولی (قبل از آخرین سند قطعی — بند ۵) */
+    /* E3 — تاریخ نزولی (قبل از آخرین سند قطعی — بند ۵) — دو ردیف متراز تا چک تاریخ (بند ۵) فعال شود */
     await expectBad('E3-descending-date', `(async () => {
       const qa = window.__qa;
+      await qa.openWin('سند دستی', 'سند دستی');
       const w = qa.win('سند دستی');
+      if (!w) return { toast: 'sanad-window-not-open' };
       const nb = [...w.querySelectorAll('button')].find(b => qa.norm(b.textContent) === 'سند جدید');
+      if (!nb) return { toast: 'new-btn-not-found' };
       nb.click(); await qa.sleep(500);
       const dlg = qa.modal() || w;
       qa.setInput('تاریخ سند', '1404/01/01', dlg);
       const d = qa.field('شرح سند', dlg); if (d) qa.setVal(d, 'سناریوی خطا E3 — تاریخ نزولی ممنوع');
+      const rowsT = dlg.querySelector('table.table tbody');
+      const trs = [...rowsT.querySelectorAll('tr')];
+      const pickAccount = async (tr, code) => {
+        const trig = tr.querySelectorAll('td')[1].querySelector('button.select');
+        if (!trig) return 'no-trigger';
+        trig.click(); await qa.sleep(220);
+        const dd = [...document.querySelectorAll('div[role="listbox"]')].pop();
+        const inp = dd && dd.querySelector('input.input');
+        if (inp) { qa.setVal(inp, code); await qa.sleep(240); }
+        const opts = dd ? [...dd.querySelectorAll('div[role="option"]')] : [];
+        const opt = opts.find(o => qa.norm(o.textContent).split('—')[0].trim() === code) || opts.find(o => qa.norm(o.textContent).includes(code));
+        if (!opt) return 'account-option-not-found: ' + code;
+        opt.click(); await qa.sleep(160);
+        return 'ok';
+      };
+      const setAmt = (tr, idx, val) => {
+        const td = tr.querySelectorAll('td')[idx];
+        const inp = td && td.querySelector('input');
+        if (!inp) return 'no-amt-input';
+        qa.setVal(inp, String(val));
+        return 'ok';
+      };
+      /* ردیف‌های متراز (۵٬۰۰۰/۵٬۰۰۰) تا اعتبارسنجی ردیف‌ها عبور کند و چک ترتیب تاریخ (بند ۵) اجرا شود */
+      const a = await pickAccount(trs[0], '110101');
+      const amt1 = setAmt(trs[0], 3, '5000');
+      const b = await pickAccount(trs[1], '210101');
+      const amt2 = setAmt(trs[1], 4, '5000');
       await qa.click('ذخیره و ثبت قطعی', dlg);
-      const t = await qa.toastWait('', 1200).catch(() => ({ text: '(no toast)' }));
-      const x = [...dlg.querySelectorAll('button')].find(b => b.title === 'بستن'); if (x) x.click();
-      return { toast: t.text };
+      const t = await qa.toastWait('', 1500).catch(() => ({ text: '(no toast)' }));
+      const cx = [...dlg.querySelectorAll('button')].find(b => qa.norm(b.textContent) === 'انصراف') || [...dlg.querySelectorAll('button')].find(b => b.title === 'بستن');
+      if (cx) { cx.click(); await qa.sleep(300); }
+      return { toast: t.text, a, amt1, b, amt2 };
     })()`, 'داخل بازه مرتب‌شده');
 
     /* E5 — صیادی ۱۵ رقمی در چک */
@@ -198,6 +240,7 @@ async function main() {
       await qa.openWin('چک‌های دریافتی', 'چک‌های دریافتی');
       const w = qa.win('چک‌های دریافتی');
       qa.setInput('شماره چک', 'ERR-0001', w);
+      await qa.pick('پرداخت‌کننده (مشتری)', ${JSON.stringify(T.buyerRealRec(0).nationalId)}, w); /* طرف حساب معتبر تا اعتبارسنجی صیادی فعال شود */
       const amt = qa.field('مبلغ (ریال)', w); if (amt) qa.setVal(amt, '5000000');
       const sy = qa.field('شناسه صیادی ۱۶ رقمی (بند ۱۷ — اختیاری)', w); if (sy) qa.setVal(sy, '140500000000000');
       await qa.click('ذخیره و صدور سند پیش‌نویس', w);
@@ -244,6 +287,7 @@ async function main() {
       await qa.openWin('تنخواه', 'تنخواه');
       const w = qa.win('تنخواه');
       await qa.selectByText('نوع عملیات', 'هزینه از تنخواه', w);
+      await qa.pick('حساب هزینه (با جستجو)', '520101', w); /* حساب معتبر تا چک مانده (خلاف روال) فعال شود — درس QA-06 */
       const amt = qa.field('مبلغ (ریال)', w); if (amt) qa.setVal(amt, '99999999999');
       await qa.click('ثبت', w);
       const t = await qa.toastWait('', 1200).catch(() => ({ text: '(no toast)' }));
