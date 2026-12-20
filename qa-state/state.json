@@ -1208,6 +1208,12 @@
         "i": 61,
         "msg": "toEn is not defined",
         "at": "2026-12-20T16:16:49.488Z"
+      },
+      {
+        "kind": "petty",
+        "i": 61,
+        "msg": "toEn is not defined",
+        "at": "2026-12-20T16:17:11.949Z"
       }
     ],
     "timing": {
@@ -1222,7 +1228,7 @@
         "uiTruth": 300
       },
       "petty": {
-        "batchMs": 2205,
+        "batchMs": 2206,
         "createdThisBatch": 0
       }
     }
