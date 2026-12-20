@@ -9,9 +9,11 @@ import {
   FloatGroup, FloatAccount, Verifier, Role, User, CompanyInfo,
   Warehouse, WareMove, CurrencyRate, SmsCfg, GuaranteeDoc, CheckbookDoc, ProductionDoc,
   ItemGroup, ItemSub, ItemCat,
+  FiscalYear,
   uid, newSanadNo, sanadFromDraft, RowDraft, AccMap, DEFAULT_CODES, findAccByCode, AuditEntry, logAudit,
   PurchaseRequest,
   newAatf, ensureAatf, itemChain, nextItemCode, assertSanadBalanced, AttDay, hashPassword,
+  openFiscalYearOfDate,
 } from './rules';
 import { todayStr, todayJ, fmtJ } from './jalali';
 import {
@@ -35,6 +37,7 @@ export type Settings = {
   accent: string;        // رنگ اکستن قابل شخصی‌سازی
   currency: 'ریال' | 'تومان';
   cogsMethod: 'avg' | 'last'; // میانگین موزون یا آخرین بهای خرید
+  allowNegativeStock: boolean; // ممیزی v7.5.0 (فاز ۱ — P0/QA-04): ممنوعیت موجودی منفی — پیش‌فرض امن false؛ فعال‌سازی فقط با مدیر + ثبت Audit (بند ۲.۳ فرمان)
 };
 
 export type WinState = {
@@ -88,6 +91,9 @@ export type Data = {
   itemCats: ItemCat[];          // دسته‌ها با سرفصل‌های مالی (مثل معین)
   auditLog: AuditEntry[];       // موج ۴ (DEC-18 — رفع T-R21-01): دفتر رخدادها (کی/چه‌زمانی/چه کرد)
   purchaseRequests: PurchaseRequest[]; // موج ۶ (DEC-25): درخواست خرید و استعلام فروشندگان
+  /* ممیزی v7.5.0 فاز ۳ (GAP-01): سال‌های مالی + سال مالی فعال — با fillMissing سازگار */
+  fiscalYears: FiscalYear[];
+  activeFiscalYearId: string;
   /* موج ۸ پلن ۰۲ — تائید روز اسناد تجمیعی */
   dayConfirms: { id: string; date: string; kind: string; sig: string; at: string; by: string }[];
   /* موج ۱ — حضور حداقلی (DEC-33 جزء؛ رفع T-R35-003): مبنای اشتقاق روز کارکرد لیست حقوق */
@@ -123,6 +129,9 @@ export type Store = {
   showToast: (msg: string, kind?: 'ok' | 'bad' | 'info') => void;
   openModule: (module: string, title: string, params?: any) => void;
   closeWindow: (id: string) => void;
+  /** ممیزی v7.5.0 (BUG-750-03): بستن همهٔ پنجره‌ها پس از جایگزینی اتمیک داده (restore) —
+      فرم‌های باز به data کهنه اشاره می‌کنند؛ بستن اجباری = شروع تمیز، بدون حالت بی‌صدا */
+  closeAllWindows: () => void;
   focusWindow: (id: string) => void;
   minimize: (id: string) => void;
   toggleMax: (id: string) => void;
@@ -336,7 +345,7 @@ export function seedData(): Data {
     employees, payrolls: [], proformas: [], invCounts: [], moadian: [], reminders: [],
     smsLog: [], wooCfg: { url: '', key: '', secret: '', enabled: false, lastSync: '' },
     floatGroups, floats, verifiers, roles, users, company,
-    warehouses, wareMoves: [], currencies, smsCfg: { provider: 'sim', apiKey: '', sender: '', origin: '' },
+    warehouses, wareMoves: [], currencies, fiscalYears: [], activeFiscalYearId: '', smsCfg: { provider: 'sim', apiKey: '', sender: '', origin: '' },
     itemGroups, itemSubs, itemCats,
     guarantees: [], checkbooks: [], productions: [], dayConfirms: [], auditLog: [], purchaseRequests: [],
     attendance: [],
@@ -348,7 +357,7 @@ const defaultSettings: Settings = {
   blur: 16, dim: 0.5, animations: true, vatRate: 10, eightLevel: false,
   /* موج ۱ (DEC-07 — رفع T-R24-01 بخش پیش‌فرض): انبار دائمی + میانگین موزون به‌عنوان پیش‌فرض نصب؛
      خاموش‌کردن آن در تنظیمات با هشدار «غیرحسابداری برای کسب‌وکار انباردار» همراه است (رأی D3) */
-  lockSanads: false, perpetual: true, currentUserId: '', accent: '', currency: 'ریال', cogsMethod: 'avg',
+  lockSanads: false, perpetual: true, currentUserId: '', accent: '', currency: 'ریال', cogsMethod: 'avg', allowNegativeStock: false,
 };
 
 const emptyData: Data = { accounts: [], sanads: [], treasuries: [], items: [], partners: [], invoices: [], checks: [], petty: [],
@@ -357,6 +366,8 @@ const emptyData: Data = { accounts: [], sanads: [], treasuries: [], items: [], p
   floatGroups: [], floats: [], verifiers: [], roles: [], users: [],
   company: { title: '', nationalId: '', economicCode: '', address: '', phone: '', moadianSellerId: '' },
   warehouses: [], wareMoves: [], currencies: [], smsCfg: { provider: 'sim', apiKey: '', sender: '', origin: '' },
+  /* ممیزی v7.5.0 فاز ۳ (GAP-01) */
+  fiscalYears: [], activeFiscalYearId: '',
   guarantees: [], checkbooks: [], productions: [], dayConfirms: [],
   itemGroups: [], itemSubs: [], auditLog: [], purchaseRequests: [], itemCats: [],
   attendance: [],
@@ -391,7 +402,9 @@ export function fillMissing(d: Partial<Data> | undefined): Data {
     itemSubs: d.itemSubs || [],
     itemCats: d.itemCats || [],
     attendance: d.attendance || [],       // موج ۱ — حضور حداقلی (DEC-33 جزء)
+    fiscalYears: d.fiscalYears || [],     // ممیزی v7.5.0 فاز ۳ (GAP-01)
   } as Data;
+  out.activeFiscalYearId = d.activeFiscalYearId || '';
   out.accounts = ensureDefaultAccounts(out.accounts);
   out.sanads = ensureAatf(out.sanads || []); // مهاجرت شماره عطف (موج ۲ — بند ۴)
   out.counters = { ...out.counters, production: out.counters?.production || 1 }; // مهاجرت شمارنده تولید (موج ۹)
@@ -746,6 +759,7 @@ export const useStore = create<Store>()(
         }));
       },
       closeWindow: (id) => set(s => ({ windows: s.windows.filter(w => w.id !== id), activeWinId: s.activeWinId === id ? null : s.activeWinId })),
+      closeAllWindows: () => set({ windows: [], activeWinId: null }),
       focusWindow: (id) => set(s => ({
         windows: s.windows.map(w => (w.id === id ? { ...w, z: s.zTop + 1, min: false } : w)),
         zTop: s.zTop + 1, activeWinId: id,
@@ -791,6 +805,10 @@ export const useStore = create<Store>()(
         // نسخه ۷ (موج ۲ — DEC-15): کلیدهای وضعیت UI از حامل داده حذف می‌شوند (partialize)
         if (persisted && typeof persisted === 'object') {
           for (const k of PERSIST_UI_KEYS) delete persisted[k];
+        }
+        /* ممیزی v7.5.0 (فاز ۱): تنظیمات قدیمی فاقد allowNegativeStock → پیش‌فرض امن false */
+        if (persisted?.settings && typeof persisted.settings === 'object') {
+          persisted.settings = { ...persisted.settings, allowNegativeStock: persisted.settings.allowNegativeStock === true };
         }
         if (persisted?.data) {
           persisted.data = fillMissing(persisted.data);
@@ -874,6 +892,14 @@ export function addSanadAuto(data: Data, drafts: RowDraft[], date: string, desc:
   const bal = assertSanadBalanced(drafts);
   if (!bal.ok) {
     throw new Error(`سند خودکار «${desc}» متوازن نیست و ثبت نشد (ماده ۸ قانون یکپارچگی) — جمع بدهکار: ${bal.bed} — جمع بستانکار: ${bal.bes} — اختلاف: ${bal.bed - bal.bes}`);
+  }
+  /* ممیزی v7.5.0 فاز ۳ (GAP-01) — گارد مرکزی سال مالی: اگر سال مالی تعریف شده باشد،
+     هیچ سندی خارج از سال‌های مالی «باز» ثبت نمی‌شود (کنترل ثبت سند خارج از سال مالی — بند ۴.۱ فرمان).
+     اگر هیچ سال مالی تعریف نشده باشد گارد بی‌اثر است (سازگاری داده‌های قدیمی).
+     داده (data) شامل fiscalYears است — همهٔ مسیرهای سند خودکار از همین تابع می‌گذرند. */
+  const fyGate = openFiscalYearOfDate((data as unknown as { fiscalYears?: FiscalYear[] }).fiscalYears, date);
+  if ((data as unknown as { fiscalYears?: FiscalYear[] }).fiscalYears?.length && !fyGate) {
+    throw new Error(`تاریخ سند «${date}» خارج از همهٔ سال‌های مالی باز است — ابتدا سال مالی مرتبط را ایجاد/فعال کنید یا تاریخ را اصلاح کنید (GAP-01)`);
   }
   const no = newSanadNo(data.sanads);
   /* بخش ۴ پلن (موج ۵): سند خودکار پیش‌نویس صادر می‌شود و در چرخه مرتب‌سازی/تائید قرار می‌گیرد؛

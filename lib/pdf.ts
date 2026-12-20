@@ -19,6 +19,8 @@ export type PdfTableSpec = {
   filename?: string;
   /** متن‌های اضافی سربرگ (مثلاً شرکت و شناسه ملی) */
   headerLines?: string[];
+  /** ممیزی v7.5.0 فاز ۳ (GAP-02) — لوگوی رسمی سربرگ (data-URL — فقط PNG/JPEG/WebP با validateCompanyLogo اعتبارسنجی‌شده) */
+  logoDataUrl?: string;
 };
 
 export type PdfBridge = {
@@ -46,6 +48,10 @@ export function buildPrintHtml(spec: PdfTableSpec, webGuide = false): string {
       ).join('')}</tr></tfoot>`
     : '';
   const lines = (spec.headerLines || []).map(l => `<div class="hline">${esc(l)}</div>`).join('');
+  /* GAP-02 — لوگو فقط با data-URL تصویری؛ src attr امن است (در مقصد اعتبارسنجی شده) */
+  const logo = spec.logoDataUrl && /^data:image\/(png|jpe?g|webp);base64,/.test(spec.logoDataUrl)
+    ? `<img class="hlogo" src="${spec.logoDataUrl}" alt="logo" style="max-height:64px;max-width:180px;object-fit:contain;margin-bottom:6px" />`
+    : '';
   const guide = webGuide
     ? `<div class="guide">در پنجره چاپ، مقصد را «Save as PDF / ذخیره به‌صورت PDF» انتخاب کنید (بند ۱۳). در نسخه ویندوز، محل ذخیره مستقیم پرسیده می‌شود.</div>`
     : '';
@@ -63,7 +69,7 @@ export function buildPrintHtml(spec: PdfTableSpec, webGuide = false): string {
   .brand { display:flex; justify-content:space-between; align-items:baseline; border-bottom: 2px solid #2a2a4a; padding-bottom: 6px; margin-bottom: 10px; }
   .brand b { font-size: 13px; }
   @page { size: A4; margin: 12mm; }
-</style></head><body>
+</style></head><body>${logo}
 <div class="brand"><b>ترازمان_ERP</b><span>${esc(new Date().toLocaleDateString('fa-IR'))}</span></div>
 <h1>${esc(spec.title)}</h1><div class="sub">${esc(spec.subtitle || '')}</div>${lines}${guide}
 <table><thead><tr>${th}</tr></thead><tbody>${trs}</tbody>${tf}</table>

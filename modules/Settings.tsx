@@ -2,7 +2,7 @@
 
 import React, { useEffect, useRef, useState } from 'react';
 import { useStore, currentPerms, fillMissing, type Store } from '@/lib/store';
-import { RATES_1405, SALARY_EXEMPT_MONTHLY } from '@/lib/rules';
+import { RATES_1405, SALARY_EXEMPT_MONTHLY, validateCompanyLogo } from '@/lib/rules';
 import { useStore as useStoreFull } from '@/lib/store';
 import { buildBackupPayload } from '@/lib/dataStamp';
 import {
@@ -71,8 +71,15 @@ async function performRestoreFlow(parsed: unknown, sourceLabel: string, encrypte
   migrated.users = (migrated.users || []).map(u => ({ ...u, passwordHash: (u as any).passwordHash || '' }));
   /* جایگزینی اتمیک — تنظیمات و داده در یک نوشتن persist (P1-04) */
   useStoreFull.getState().restoreAll(safeSettings as any, migrated);
+  /* ممیزی v7.5.0 (BUG-750-03): همهٔ پنجره‌های باز به data کهنه اشاره می‌کنند — بستن اجباری؛
+     کاربر پس از جایگزینی، پنجره‌ها را تازه باز می‌کند (حالت بی‌صدای فرم‌های کهنه حذف می‌شود) */
+  useStoreFull.getState().closeAllWindows();
+  /* ممیزی v7.5.0 (BUG-750-03 — ریشهٔ قطعی): کاربر فعال متعلق به پایگاه کاربرِ «قبل» است و در
+     پایگاه جدید یتیم می‌شود (ممیزی v7.1.0: کاربر ناموجود = صفر پرمیشن). امن‌ترین و درست‌ترین
+     راه: قفل اجباری — هویت باید علیه پایگاه کاربرِ «بازیابی‌شده» دوباره احراز شود (بدون جعل هویت). */
+  useStoreFull.getState().setLocked(true);
   ctx.audit('create', 'restore', sourceLabel, `بازگردانی — اسناد ${faNum(v.stats.sanads)}، نسخه ${(parsed as any)?.appVersion || 'نامشخص'}`);
-  ctx.showToast('داده‌ها با اعتبارسنجی کامل و مهاجرت بازگردانی شد — پشتیبان ایمنی پیش از جایگزینی ذخیره شد');
+  ctx.showToast('داده‌ها با اعتبارسنجی کامل و مهاجرت بازگردانی شد — پشتیبان ایمنی ذخیره شد؛ برای ادامه دوباره وارد شوید (هویت پس از جایگزینی باید احراز شود)');
   return true;
 }
 
@@ -83,6 +90,29 @@ export default function Settings() {
   const impRef = useRef<HTMLInputElement>(null);
   const [vat, setVat] = useState(settings.vatRate);
   const [comp, setComp] = useState(data.company);
+
+  /* ممیزی v7.5.0 فاز ۳ (GAP-02) — انتخاب/اعتبارسنجی لوگو: فرمت whitelist، سقف ۴۰۰KB، ابعاد ≤۲۰۰۰px؛
+     SVG ناشناس هرگز پذیرفته نمی‌شود (فرمان بخش ۴.۲)؛ پیش‌نمایش فوری + ذخیره با «ذخیره مشخصات» */
+  const logoInputRef = useRef<HTMLInputElement | null>(null);
+  const onLogoFile = (f: File | undefined) => {
+    if (!f) return;
+    const r = new FileReader();
+    r.onerror = () => showToast('خواندن فایل لوگو ناموفق بود', 'bad');
+    r.onload = () => {
+      const dataUrl = String(r.result || '');
+      const chk = validateCompanyLogo(dataUrl);
+      if (!chk.ok) { showToast(chk.error!, 'bad'); return; }
+      const img = new Image();
+      img.onload = () => {
+        if (img.width > 2000 || img.height > 2000) { showToast(`ابعاد لوگو بیش از ۲۰۰۰px است (${img.width}×${img.height})`, 'bad'); return; }
+        setComp({ ...comp, logo: dataUrl });
+        showToast('لوگو آماده شد — «ذخیره مشخصات» را بزنید');
+      };
+      img.onerror = () => showToast('فایل انتخابی تصویر معتبر نیست', 'bad');
+      img.src = dataUrl;
+    };
+    r.readAsDataURL(f);
+  };
 
   const pickCustom = (f: File | undefined) => {
     if (!f) return;
@@ -180,6 +210,24 @@ export default function Settings() {
           <Field label="شناسه فروشنده مودیان (اختیاری)"><TextInput value={comp.moadianSellerId} onChange={e => setComp({ ...comp, moadianSellerId: e.target.value })} /></Field>
           <Field label="کدپستی فروشنده (صورتحساب رسمی — بند ۹)"><TextInput className="input mono" value={comp.postalCode || ''} onChange={e => setComp({ ...comp, postalCode: e.target.value })} /></Field>
           <Field label="شناسه یکتای حافظه مالیاتی (۶ کاراکتر — بند ۹)"><TextInput className="input mono" value={comp.taxMemoryId || ''} onChange={e => setComp({ ...comp, taxMemoryId: e.target.value })} placeholder="مثال: B3X7K2" /></Field>
+          {/* ممیزی v7.5.0 فاز ۳ (GAP-02) — لوگوی رسمی: انتخاب فایل + پیش‌نمایش + حذف +
+              اعتبارسنجی فرمت/حجم/ابعاد؛ data-URL در company ذخیره و در سربرگ چاپ استفاده می‌شود */}
+          <Field label="لوگوی رسمی (PNG/JPEG/WebP — تا ۴۰۰KB و ۲۰۰۰px)">
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <input
+                ref={logoInputRef}
+                type="file"
+                accept="image/png,image/jpeg,image/webp"
+                style={{ display: 'none' }}
+                onChange={e => onLogoFile(e.target.files?.[0])}
+              />
+              {comp.logo
+                ? <img src={comp.logo} alt="لوگوی شرکت" style={{ maxHeight: 52, maxWidth: 140, borderRadius: 8, border: '1px solid rgba(255,255,255,.18)' }} />
+                : <span className="muted">لوگو ثبت نشده</span>}
+              <MetalButton size="sm" icon="upload" onClick={() => logoInputRef.current?.click()}>انتخاب تصویر</MetalButton>
+              {comp.logo && <MetalButton size="sm" icon="trash" variant="danger" onClick={() => { setComp({ ...comp, logo: undefined }); showToast('لوگو حذف شد — برای پایداری «ذخیره مشخصات» را بزنید'); }}>حذف</MetalButton>}
+            </div>
+          </Field>
         </div>
         <div className="toolbar" style={{ marginTop: 10 }}>
           <MetalButton icon="save" variant="gold" onClick={() => { setData({ company: comp }); showToast('مشخصات کسب‌وکار ذخیره شد'); }}>ذخیره مشخصات</MetalButton>
@@ -274,6 +322,21 @@ export default function Settings() {
             </Field>
             <Field label="سیستم انبار دائمی (حسابداری معکوس)">
               <button className={`switch${settings.perpetual ? ' on' : ''}`} onClick={() => setSetting({ perpetual: !settings.perpetual })} aria-label="انبار دائمی" />
+            </Field>
+            {/* ممیزی v7.5.0 (فاز ۱ — P0/QA-04): ممنوعیت موجودی منفی — پیش‌فرض امن خاموش.
+                فعال‌سازی فقط با تصمیم صریح مدیر سیستم؛ هر ثبت/حذفِ به زیر صفر با این مجوز،
+                هشدار می‌دهد و در Audit Log ثبت می‌شود (بند ۲.۳ فرمان مأموریت). */}
+            <Field label="ممنوعیت موجودی منفی (پیشنهاد: خاموش نگه داشتن)">
+              <button className={`switch${!settings.allowNegativeStock ? ' on' : ''}`} onClick={() => {
+                const next = !settings.allowNegativeStock;
+                setSetting({ allowNegativeStock: next });
+                showToast(next
+                  ? 'هشدار: اجازهٔ موجودی منفی فعال شد — هر ثبت به زیر صفر در Audit Log ثبت می‌شود'
+                  : 'ممنوعیت موجودی منفی فعال است (پیش‌فرض امن)', next ? 'bad' : 'ok');
+              }} aria-label="ممنوعیت موجودی منفی" />
+              <span className="muted" style={{ fontSize: 11 }}>
+                {settings.allowNegativeStock ? '⚠ فعال — فروش/مصرف/انتقال بیش از موجودی با هشدار و ثبت Audit مجاز می‌شود' : '✓ فعال است — فروش، مصرف، انتقال، برگشت خرید و اصلاحیه انبارگردانی بیش از موجودی رد می‌شود'}
+              </span>
             </Field>
           </div>
           <div className="toolbar">

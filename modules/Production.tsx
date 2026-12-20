@@ -14,8 +14,7 @@ import { useStore, accMap, addSanadAuto, currentPerms } from '@/lib/store';
 import { itemActive, 
   ProductionDoc, uid, bookStock, warehouseStock, weightedAvgCost, hasPerm,
   recipeCost, avgDailyUsage, reorderPoint, suggestedPrice, sanadRowsProduction,
-  rowCalc,
-} from '@/lib/rules';
+  rowCalc, assertStockDeltasAllowed, assertMovesRemovalAllowed, StockBlockedError } from '@/lib/rules';
 import { faNum } from '@/lib/format';
 import { todayStr } from '@/lib/jalali';
 import { MetalButton, Panel, Field, TextInput, NumberInput, DateInput, Select, Badge } from '@/components/ui';
@@ -85,7 +84,17 @@ export default function Production({ params }: { params?: any }) {
       costCenterId: form.costCenterId || undefined,
       srcWarehouseId: srcWh, dstWarehouseId: dstWh, createdBy: me.userId || undefined,
     };
-    /* حواله مواد از انبار مبدأ (موجودی کاهش) + رسید محصول در انبار مقصد — با ارجاع به دستور تولید */
+    /* حواله مواد از انبار مبدأ (موجودی کاهش) + رسید محصول در انبار مقصد — با ارجاع به دستور تولید
+       فاز ۱ (P0/QA-04) — گارد ممنوعیت موجودی منفی: مصرف مواد بیش از موجودی انبار مبدأ رد می‌شود؛
+       شبیه‌سازی چندردیفی همهٔ مواد قبل از هر ثبتی (هیچ سند/حوالهٔ یتیم ایجاد نمی‌شود) */
+    const _policy = { allowNegativeStock: !!settings.allowNegativeStock };
+    let _negativeLegs = 0;
+    try {
+      _negativeLegs = assertStockDeltasAllowed(data, (product.recipe || []).map(r => ({ itemId: r.itemId, warehouseId: srcWh, qty: r.qty * form.qty })), _policy, `دستور تولید شماره ${no}`).negativeLegs;
+    } catch (e) {
+      if (e instanceof StockBlockedError) { showToast(e.message, 'bad'); return; }
+      throw e;
+    }
     let wareMoves = data.wareMoves;
     let wareNo = data.counters.ware;
     const materialMoveIds: string[] = [];
@@ -106,6 +115,10 @@ export default function Production({ params }: { params?: any }) {
     const auto = addSanadAuto(data, drafts, form.date, `دستور تولید شماره ${no} — ${product.title} (${faNum(form.qty)} ${product.unit})`,
       `تولید ${no} (بند ۲۲)`, { sourceRef: { module: 'production', docId: prod.id, label: `تولید شماره ${no}` }, createdBy: me.userId || undefined });
 
+    if (_negativeLegs > 0) {
+      audit('status', 'انبار', prod.id, `دستور تولید شماره ${no} با مجوز موجودی منفی مدیر ثبت شد — ${faNum(_negativeLegs)} ماده به زیر صفر رفت`);
+      showToast(`هشدار: ثبت با مجوز موجودی منفی انجام شد (${faNum(_negativeLegs)} ماده) — در Audit Log ثبت شد`, 'bad');
+    }
     setData({
       productions: [...data.productions, { ...prod, sanadId: auto.sanad.id, materialMoveIds, productMoveId: productMove.id }],
       wareMoves, sanads: auto.sanads,
@@ -121,6 +134,22 @@ export default function Production({ params }: { params?: any }) {
     if (s && s.status !== 'draft') { showToast('سند قطعی/قفل — حذف دستور تولید ممکن نیست؛ ابتدا با پرمیشن unlock به پیش‌نویس بازگردانید (بند ۹)', 'bad'); return; }
     if (!canDelete) { showToast('پرمیشن حذف سند را ندارید', 'bad'); return; }
     if (!window.confirm(`دستور تولید شماره ${faNum(p.no)} با سند و حواله‌های مبدأ حذف شود؟`)) return;
+    /* فاز ۱ (P0) — اثر معکوس حذف تولید: حذف رسید محصول موجودی محصول را کم می‌کند؛
+       اگر محصول فروخته/مصرف شده باشد، حذف موجودی را منفی می‌کرد → مسدود (بند ۲.۳ فرمان) */
+    {
+      const moveIds0 = new Set([...(p.materialMoveIds || []), p.productMoveId || '']);
+      const removedMoves = data.wareMoves.filter(m => moveIds0.has(m.id));
+      try {
+        const _legs = assertMovesRemovalAllowed(data, removedMoves, { allowNegativeStock: !!settings.allowNegativeStock }, `حذف دستور تولید شماره ${p.no}`).negativeLegs;
+        if (_legs > 0) {
+          audit('status', 'انبار', p.id, `حذف دستور تولید شماره ${p.no} با مجوز موجودی منفی مدیر — در Audit Log ثبت شد`);
+          showToast('هشدار: حذف با مجوز موجودی منفی انجام شد — در Audit Log ثبت شد', 'bad');
+        }
+      } catch (e) {
+        if (e instanceof StockBlockedError) { showToast('حذف ممکن نیست: ' + e.message, 'bad'); return; }
+        throw e;
+      }
+    }
     const moveIds = new Set([...(p.materialMoveIds || []), p.productMoveId || '']);
     setData({
       productions: data.productions.filter(x => x.id !== p.id),

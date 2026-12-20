@@ -7,7 +7,7 @@
 import React, { useMemo, useState } from 'react';
 import { useStore, accMap, addSanadAuto, currentPerms } from '@/lib/store';
 import type { Proforma as ProformaDoc, ProformaStatus, InvoiceRow } from '@/lib/rules';
-import { uid, invoiceTotals, rowCalc, proformaExpired, sanadRowsInvoiceSell, sanadRowsInvoiceBuy, hasPerm, activeItems, catAccResolver, movesForInvoiceRows, itemChain, weightedAvgCost, sanadRowsCogs } from '@/lib/rules';
+import { uid, invoiceTotals, rowCalc, proformaExpired, sanadRowsInvoiceSell, sanadRowsInvoiceBuy, hasPerm, activeItems, catAccResolver, movesForInvoiceRows, itemChain, weightedAvgCost, sanadRowsCogs, StockBlockedError, type StockPolicy } from '@/lib/rules';
 import { faNum } from '@/lib/format';
 import { todayStr, parseJ, gToJ, jToG, fmtJDate } from '@/lib/jalali';
 import { MetalButton, Panel, Field, TextInput, NumberInput, DateInput, Select, Badge, Modal } from '@/components/ui';
@@ -24,7 +24,7 @@ const INV_LABEL = { sell: 'فاکتور فروش', buy: 'فاکتور خرید' 
 
 export default function Proforma({ params }: { params?: any }) {
   const kind: 'sell' | 'buy' = params?.kind === 'buy' ? 'buy' : 'sell';
-  const { data, setData, showToast, settings, openModule } = useStore();
+  const { data, setData, showToast, settings, openModule, audit } = useStore();
   const am = accMap(data.accounts);
   const vatDefault = settings.vatRate;
   const me = currentPerms({ settings, data });
@@ -103,11 +103,24 @@ export default function Proforma({ params }: { params?: any }) {
     if (drafts.some(d => !d.accountId)) { showToast('حساب‌های پیش‌فرض در کدینگ یافت نشد', 'bad'); return; }
     const auto = addSanadAuto(data, drafts, inv.date, `${INV_LABEL[k]} شماره ${no} — ${partnerById.get(inv.partnerId)?.title || ''}`, `${INV_LABEL[k]} ${no}`,
       { locked: settings.lockSanads, createdBy: me.userId || undefined, sourceRef: { module: 'invoice', docId: inv.id, label: `${INV_LABEL[k]} شماره ${no}` } });
-    /* حواله‌های متناظر با همان منطق مشترک فاکتور (ماده ۱) */
-    const built = movesForInvoiceRows(data, p.rows, {
-      invKind: k, invNo: no, invDate: inv.date, invId: inv.id, sanadId: auto.sanad.id,
-      destWarehouseId: destWh, startNo: data.counters.ware, createdBy: me.userId || undefined, kindLabel: INV_LABEL[k],
-    });
+    /* حواله‌های متناظر با همان منطق مشترک فاکتور (ماده ۱)
+       فاز ۱ (P0/QA-04) — گارد ممنوعیت موجودی منفی: رد عملیات = هیچ سند/حواله/تغییری ذخیره نمی‌شود */
+    const stockPolicy: StockPolicy = { allowNegativeStock: !!settings.allowNegativeStock };
+    let built: ReturnType<typeof movesForInvoiceRows>;
+    try {
+      built = movesForInvoiceRows(data, p.rows, {
+        invKind: k, invNo: no, invDate: inv.date, invId: inv.id, sanadId: auto.sanad.id,
+        destWarehouseId: destWh, startNo: data.counters.ware, createdBy: me.userId || undefined, kindLabel: INV_LABEL[k],
+        policy: stockPolicy,
+      });
+    } catch (e) {
+      if (e instanceof StockBlockedError) { showToast(e.message, 'bad'); return; }
+      throw e;
+    }
+    if (built.negativeLegs > 0) {
+      audit('status', 'انبار', inv.id, `${INV_LABEL[k]} شماره ${no} (تبدیل پیش‌فاکتور) با مجوز موجودی منفی مدیر ثبت شد — ${faNum(built.negativeLegs)} ردیف`);
+      showToast(`هشدار: ثبت با مجوز موجودی منفی انجام شد (${faNum(built.negativeLegs)} ردیف) — در Audit Log ثبت شد`, 'bad');
+    }
     setData({
       invoices: [...data.invoices, { ...inv, sanadId: auto.sanad.id, wareMoveIds: built.moves.map(m => m.id) }],
       sanads: auto.sanads,

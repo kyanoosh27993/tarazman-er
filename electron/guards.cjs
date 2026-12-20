@@ -228,7 +228,27 @@ function readSafeBackupFile(backupDir, filename) {
   }
 }
 
+/**
+ * ممیزی v7.5.0 (فاز ۲) — اعتبارسنجی محتوای پشتیبان پس از رمزگشایی — خالص و تست‌پذیر:
+ * JSON معتبر + ساختار حداقلی (data به‌صورت شیء) + سقف حجم محتوای رمزگشایی‌شده.
+ * (قبلاً داخل handler بود — برای تست واحد و تک‌منبع حقیقت به لایهٔ خالص منتقل شد)
+ * @returns {{ ok: true, parsed: object } | { ok: false, error: string }}
+ */
+function validateBackupContent(plain) {
+  const text = typeof plain === 'string' ? plain : String(plain || '');
+  if (Buffer.byteLength(text, 'utf8') > BACKUP_READ_MAX_BYTES) {
+    return { ok: false, error: 'محتوای پشتیبان بزرگ‌تر از سقف مجاز است' };
+  }
+  let j;
+  try { j = JSON.parse(text); } catch { return { ok: false, error: 'محتوای پشتیبان JSON معتبر نیست' }; }
+  if (!j || typeof j !== 'object' || Array.isArray(j) || !j.data || typeof j.data !== 'object' || Array.isArray(j.data)) {
+    return { ok: false, error: 'ساختار پشتیبان معتبر نیست' };
+  }
+  return { ok: true, parsed: j };
+}
+
 module.exports = {
+  validateBackupContent,
   isInsideDirectory,
   validateBackupFilename,
   BACKUP_NAME_RE,

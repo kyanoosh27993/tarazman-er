@@ -163,6 +163,7 @@ export default function SanadModule({ params }: { params?: any }) {
       subtitle: `شماره سند: ${faNum(s.no)} — شماره عطف: ${faNum(s.aatf)} — تاریخ: ${s.date} — وضعیت: ${STATUS_LABEL[s.status]}`,
       headers, rows: rows as any,
       headerLines: [`شرکت: ${data.company?.title || ''} — شناسه ملی: ${data.company?.nationalId || ''}`],
+      logoDataUrl: data.company?.logo, // ممیزی v7.5.0 فاز ۳ (GAP-02)
       filename: `سند-${faNum(s.no)}`,
     }).then(res => {
       if (res === 'saved') showToast('PDF سند ذخیره شد — محل ذخیره از شما پرسیده شد (بند ۱۳)');

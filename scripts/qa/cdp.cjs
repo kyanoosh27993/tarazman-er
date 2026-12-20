@@ -19,7 +19,7 @@ function getJson(url) {
 }
 
 class Cdp {
-  constructor(wsUrl) { this.wsUrl = wsUrl; this.id = 0; this.pending = new Map(); this.dialogs = []; this.dialogLog = []; this.autoAcceptDialogs = false; }
+  constructor(wsUrl) { this.wsUrl = wsUrl; this.id = 0; this.pending = new Map(); this.dialogs = []; this.dialogLog = []; this.autoAcceptDialogs = false; this.onEvent = null; }
   async connect() {
     this.ws = new WebSocket(this.wsUrl);
     await new Promise((res, rej) => { this.ws.onopen = res; this.ws.onerror = () => rej(new Error('ws-error ' + this.wsUrl)); });
@@ -37,6 +37,8 @@ class Cdp {
         }
         return;
       }
+      /* ممیزی v7.5.0 — هوک رویداد برای هارنس (مثلاً Page.fileChooserOpened برای فایل واقعی لوگو) */
+      if (msg.method && typeof this.onEvent === 'function') { try { this.onEvent(msg); } catch {} }
       if (msg.id && this.pending.has(msg.id)) {
         const { resolve, reject } = this.pending.get(msg.id);
         this.pending.delete(msg.id);

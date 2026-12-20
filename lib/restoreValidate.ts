@@ -10,6 +10,7 @@
    ۵) نسخه schema: جدیدتر = رد؛ قدیمی‌تر = مجاز (مهاجرت fillMissing)
    ۶) تنظیمات با whitelist پاک‌سازی می‌شود (کلید ناشناس/حساس وارد نمی‌شود) */
 import { SCHEMA_VERSION, APP_VERSION, semverGreater } from './dataStamp';
+import { cmpDate } from './jalali';
 
 export type RestoreValidationOk = {
   ok: true;
@@ -36,6 +37,7 @@ const SETTINGS_WHITELIST: Record<string, 'string' | 'number' | 'boolean'> = {
   accent: 'string',
   currency: 'string',
   cogsMethod: 'string',
+  allowNegativeStock: 'boolean', // ممیزی v7.5.0 فاز ۱ — سیاست موجودی منفی (boolean سخت‌گیرانه)
 };
 
 const ARRAY_KEYS = [
@@ -134,6 +136,38 @@ export function validateRestorePayload(parsed: unknown): RestoreValidationOk | R
   }
   for (const k of ['counters', 'company', 'wooCfg', 'smsCfg'] as const) {
     if (d[k] !== undefined && !isPlainObject(d[k])) errors.push(`«${k}» باید شیء باشد`);
+  }
+  /* ممیزی v7.5.0 فاز ۳ (GAP-01) — اعتبارسنجی سال‌های مالی فایل واردشده:
+     آرایه معتبر + شناسه یکتا + شروع<پایان + بدون هم‌پوشانی + وضعیت مجاز؛
+     activeFiscalYearId باید به سال موجود اشاره کند وگرنه حذف می‌شود (هشدار) */
+  if ((j.data as Record<string, unknown>).fiscalYears !== undefined && (j.data as Record<string, unknown>).fiscalYears !== null) {
+    const fysRaw = (j.data as Record<string, unknown>).fiscalYears;
+    if (!Array.isArray(fysRaw)) {
+      errors.push('فهرست سال‌های مالی باید آرایه باشد');
+    } else {
+      const seen = new Set<string>();
+      for (const fy of fysRaw) {
+        if (!fy || typeof fy !== 'object' || typeof fy.id !== 'string' || !fy.id) { errors.push('سال مالی نامعتبر (شناسه)'); continue; }
+        if (seen.has(fy.id)) errors.push(`شناسه تکراری سال مالی: ${fy.id}`);
+        seen.add(fy.id);
+        if (typeof fy.title !== 'string' || !fy.title.trim()) errors.push('عنوان سال مالی الزامی است');
+        if (typeof fy.start !== 'string' || typeof fy.end !== 'string' || cmpDate(fy.start, fy.end) > 0) errors.push(`بازه سال مالی «${fy.title || fy.id}» نامعتبر است`);
+        if (fy.status !== 'open' && fy.status !== 'closed') errors.push(`وضعیت سال مالی «${fy.title || fy.id}» نامعتبر است`);
+      }
+      const arr = (fysRaw as { id: string; start: string; end: string }[]);
+      for (let i = 0; i < arr.length; i++) for (let k = i + 1; k < arr.length; k++) {
+        const a = arr[i], b = arr[k];
+        if (cmpDate(a.start, b.end) <= 0 && cmpDate(b.start, a.end) <= 0) errors.push(`هم‌پوشانی سال‌های مالی «${a.id}» و «${b.id}»`);
+      }
+      const act = (j.data as Record<string, unknown>).activeFiscalYearId;
+      if (act !== undefined && act !== null) {
+        if (typeof act !== 'string') { warnings.push('activeFiscalYearId نامعتبر — حذف شد'); (j.data as Record<string, unknown>).activeFiscalYearId = ''; }
+        else if (act && !seen.has(act)) {
+          warnings.push('سال مالی فعال در فایل یافت نشد — سال فعال خالی شد');
+          (j.data as Record<string, unknown>).activeFiscalYearId = '';
+        }
+      }
+    }
   }
   if (errors.length) return { ok: false, errors };
   /* ---------- ارتباط‌ها ---------- */

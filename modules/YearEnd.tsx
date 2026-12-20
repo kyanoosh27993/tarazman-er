@@ -8,19 +8,26 @@
 
 import React, { useMemo, useState } from 'react';
 import { useStore, accMap, addSanadAuto, currentPerms } from '@/lib/store';
-import { sanadRowsCloseYear, sanadRowsOpening, hasPerm } from '@/lib/rules';
+import { sanadRowsCloseYear, sanadRowsOpening, hasPerm, validateFiscalYearsForCreate, openFiscalYearOfDate, fiscalDocCounts, FiscalYear, uid } from '@/lib/rules';
 import { faNum } from '@/lib/format';
 import { todayJ, monthLength, fmtJ } from '@/lib/jalali';
-import { MetalButton, Panel, Field, DateInput } from '@/components/ui';
+import { MetalButton, Panel, Field, DateInput, TextInput, Badge } from '@/components/ui';
 import { downloadCsv } from '@/lib/export';
 
 export default function YearEnd() {
-  const { data, setData, showToast, settings } = useStore();
+  const { data, setData, showToast, settings, audit } = useStore();
   const me = currentPerms({ settings, data });
   const t = todayJ();
 
   const [closeDate, setCloseDate] = useState(fmtJ(t.jy, 12, monthLength(t.jy, 12)));
   const [newDate, setNewDate] = useState(fmtJ(t.jy + 1, 1, 1));
+  /* ممیزی v7.5.0 فاز ۳ (GAP-01) — فرم مدیریت سال مالی */
+  const fys = data.fiscalYears || [];
+  const [fyTitle, setFyTitle] = useState(`سال مالی ${t.jy}`);
+  const [fyStart, setFyStart] = useState(fmtJ(t.jy, 1, 1));
+  const [fyEnd, setFyEnd] = useState(fmtJ(t.jy, 12, monthLength(t.jy, 12)));
+  const activeFy = fys.find(f => f.id === data.activeFiscalYearId) || null;
+  const canFy = me.perms.includes('*.*') || me.perms.some(p => p.startsWith('create.company') || p.startsWith('update.company') || p.startsWith('define.company'));
 
   /* سود و زیان از اسناد قطعی/قفل */
   const pld = useMemo(() => {
@@ -79,8 +86,88 @@ export default function YearEnd() {
     showToast('گزارش سود و زیان دانلود شد');
   };
 
+  /* ---------- GAP-01: عملیات سال مالی ---------- */
+  const createFy = () => {
+    if (!canFy) { showToast('پرمیشن مدیریت سال مالی را ندارید', 'bad'); return; }
+    if (!fyTitle.trim()) { showToast('عنوان سال مالی الزامی است', 'bad'); return; }
+    const chk = validateFiscalYearsForCreate(fys, fyStart, fyEnd);
+    if (!chk.ok) { showToast(chk.error!, 'bad'); return; }
+    const fy: FiscalYear = { id: uid(), title: fyTitle.trim(), start: fyStart, end: fyEnd, status: 'open' };
+    setData({ fiscalYears: [...fys, fy] } as any);
+    audit('create', 'سال مالی', fy.id, `ایجاد ${fy.title} (${fy.start} تا ${fy.end})`);
+    showToast(`سال مالی «${fy.title}» ایجاد شد — برای کنترل اسناد، آن را «فعال» کنید`);
+  };
+  const activateFy = (fy: FiscalYear) => {
+    if (!canFy) { showToast('پرمیشن مدیریت سال مالی را ندارید', 'bad'); return; }
+    if (fy.status !== 'open') { showToast('سال بسته‌شده را نمی‌توان فعال کرد', 'bad'); return; }
+    setData({ activeFiscalYearId: fy.id } as any);
+    audit('status', 'سال مالی', fy.id, `سال مالی فعال: ${fy.title}`);
+    showToast(`سال مالی فعال: «${fy.title}» — اسناد فقط در بازهٔ سال‌های مالی باز ثبت می‌شوند`);
+  };
+  const closeFy = (fy: FiscalYear) => {
+    if (!canFy) { showToast('پرمیشن مدیریت سال مالی را ندارید', 'bad'); return; }
+    if (fy.status !== 'open') return;
+    if (!window.confirm(`سال مالی «${fy.title}» بسته شود؟ سال بسته‌شده قابل ویرایش/حذف نیست و ثبت سند در آن مسدود می‌شود.`)) return;
+    const next = fys.map(f => (f.id === fy.id ? { ...f, status: 'closed' as const, closedAt: fmtJ(t.jy, t.jm, t.jd) } : f));
+    setData({ fiscalYears: next, activeFiscalYearId: data.activeFiscalYearId === fy.id ? '' : data.activeFiscalYearId } as any);
+    audit('status', 'سال مالی', fy.id, `بستن ${fy.title} — سال بسته غیرقابل تغییر است`);
+    showToast(`سال مالی «${fy.title}» بسته شد`);
+  };
+  const deleteFy = (fy: FiscalYear) => {
+    if (!canFy) { showToast('پرمیشن مدیریت سال مالی را ندارید', 'bad'); return; }
+    if (fy.status !== 'open') { showToast('سال بسته‌شده حذف نمی‌شود (حفاظت از سال مالی بسته — بند ۴.۱ فرمان)', 'bad'); return; }
+    const c = fiscalDocCounts(data, fy);
+    if (c.sanads || c.invoices || c.moves) { showToast('سال مالی دارای سند است — حذف فقط برای سال خالی مجاز است', 'bad'); return; }
+    if (!window.confirm(`سال مالی خالی «${fy.title}» حذف شود؟`)) return;
+    setData({ fiscalYears: fys.filter(f => f.id !== fy.id), activeFiscalYearId: data.activeFiscalYearId === fy.id ? '' : data.activeFiscalYearId } as any);
+    audit('delete', 'سال مالی', fy.id, `حذف سال خالی ${fy.title}`);
+    showToast('حذف شد');
+  };
+
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+      <Panel icon="calendar" title="سال‌های مالی (GAP-01 — کنترل دورهٔ ثبت اسناد)">
+        <div className="form-row">
+          <Field label="عنوان سال مالی"><TextInput value={fyTitle} onChange={e => setFyTitle(e.target.value)} /></Field>
+          <Field label="تاریخ شروع (شمسی)"><DateInput value={fyStart} onChange={setFyStart} /></Field>
+          <Field label="تاریخ پایان (شمسی)"><DateInput value={fyEnd} onChange={setFyEnd} /></Field>
+          <div style={{ display: 'flex', alignItems: 'flex-end' }}>
+            <MetalButton icon="plus" variant="gold" onClick={createFy}>ایجاد سال مالی</MetalButton>
+          </div>
+        </div>
+        <table className="table" style={{ marginTop: 10 }}>
+          <thead><tr><th>عنوان</th><th>بازه</th><th>وضعیت</th><th>اسناد/فاکتور/گردش</th><th style={{ width: 210 }}>عملیات</th></tr></thead>
+          <tbody>
+            {fys.map(fy => {
+              const c = fiscalDocCounts(data, fy);
+              return (
+                <tr key={fy.id}>
+                  <td><b>{fy.title}</b>{data.activeFiscalYearId === fy.id && <Badge kind="ok">فعال</Badge>}</td>
+                  <td className="mono">{faNum(fy.start)} — {faNum(fy.end)}</td>
+                  <td>{fy.status === 'open' ? <Badge kind="info">باز</Badge> : <Badge kind="bad">بسته{fy.closedAt ? ` (${faNum(fy.closedAt)})` : ''}</Badge>}</td>
+                  <td className="num">{faNum(c.sanads)} / {faNum(c.invoices)} / {faNum(c.moves)}</td>
+                  <td>
+                    {fy.status === 'open' && (
+                      <>
+                        {data.activeFiscalYearId !== fy.id && <MetalButton size="sm" icon="check" variant="green" onClick={() => activateFy(fy)}>فعال‌سازی</MetalButton>}
+                        <MetalButton size="sm" icon="lock" onClick={() => closeFy(fy)}>بستن</MetalButton>
+                        <MetalButton size="sm" icon="trash" variant="danger" onClick={() => deleteFy(fy)}>حذف</MetalButton>
+                      </>
+                    )}
+                    {fy.status === 'closed' && <span className="muted">قفل — غیرقابل تغییر</span>}
+                  </td>
+                </tr>
+              );
+            })}
+            {!fys.length && <tr><td colSpan={5} className="muted">سال مالی تعریف نشده — تا زمانی که سالی تعریف نشود کنترل دوره اسناد بی‌اثر است (سازگاری داده‌های فعلی)</td></tr>}
+          </tbody>
+        </table>
+        <div className="hint-box">
+          پس از ایجاد سال مالی: هیچ سندی خارج از سال‌های مالی «باز» ثبت نمی‌شود (گارد مرکزی ثبت سند — همهٔ مسیرها).
+          سال بسته‌شده غیرقابل ویرایش/حذف است؛ حذف فقط برای سال خالی باز مجاز است. چرخهٔ پیشنهادی بستن سال در پنل‌های پایین (بستن موقت‌ها → افتتاحیه).
+        </div>
+      </Panel>
+
       <Panel icon="scale" title="سود و زیان دوره مالی (از اسناد قطعی)">
         <table className="table glass" style={{ borderRadius: 12, maxWidth: 520 }}>
           <tbody>

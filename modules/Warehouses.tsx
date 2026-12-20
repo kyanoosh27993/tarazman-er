@@ -7,7 +7,7 @@
 
 import React, { useMemo, useState } from 'react';
 import { useStore, accMap, addSanadAuto, currentPerms } from '@/lib/store';
-import { sanadRowsInvoiceBuy, sanadRowsInvoiceSell, itemVatRate, integrationAudit, assertSanadRemovable } from '@/lib/rules';
+import { sanadRowsInvoiceBuy, sanadRowsInvoiceSell, itemVatRate, integrationAudit, assertSanadRemovable, assertStockDeltasAllowed, assertMovesRemovalAllowed, StockBlockedError, type StockPolicy } from '@/lib/rules';
 import { Warehouse, WareMove, WareMoveKind, uid, bookStock, warehouseStock, weightedAvgCost, bookStockAll, warehouseStockAll, weightedAvgCostAll, hasPerm, activeItems, itemChain, catAccResolver } from '@/lib/rules';
 import { sanadRowsWareMove } from '@/lib/rules';
 import { faNum, faNumOpt } from '@/lib/format';
@@ -93,13 +93,21 @@ export default function Warehouses({ params }: { params?: any }) {
     if (mvForm.kind === 'out' && mvForm.makeInvoice && mvForm.unitPrice <= 0) { showToast('قیمت فروش واحد برای فاکتور متناظر باید بزرگ‌تر از صفر باشد', 'bad'); return; }
     /* موج ۱ (رفع بسیار مهم T-R38-3 — DEC-05): گارد قانون‌مندی موجودی در حواله‌های مستقل —
        هم‌سان با ماژول تولید؛ انتقال به خودِ انبار مستثنا (تأثیر صفر دارد)؛ موجودی در انبار مبدأ کنترل می‌شود */
+    /* فاز ۱ (P0/QA-04) — کنترل به لایهٔ دامنه منتقل شد (تک‌منبع حقیقت): همان منطق شبیه‌سازی
+       فاکتور/تولید/انبارگردانی؛ انتقال به خودِ انبار مستثنا (تأثیر صفر — رفتار قبلی حفظ شد) */
     if (['out', 'consume', 'waste', 'carriage', 'transfer', 'convert'].includes(mvForm.kind)) {
       const selfTransfer = mvForm.kind === 'transfer' && mvForm.toWarehouseId === mvForm.warehouseId;
       if (!selfTransfer) {
-        const have = warehouseStock(data, mvForm.warehouseId, mvForm.itemId);
-        if (mvForm.qty > have) {
-          showToast(`حواله قانون‌مند نیست: موجودی کالا در انبار مبدأ (${faNum(have)}) کمتر از مقدار (${faNum(mvForm.qty)}) است`, 'bad');
-          return;
+        const _policy: StockPolicy = { allowNegativeStock: !!settings.allowNegativeStock };
+        try {
+          const _legs = assertStockDeltasAllowed(data, [{ itemId: mvForm.itemId, warehouseId: mvForm.warehouseId, qty: mvForm.qty }], _policy, `${KIND_LABEL[mvForm.kind]} — حواله دستی`);
+          if (_legs.negativeLegs > 0) {
+            audit('status', 'انبار', mvForm.itemId, `حواله دستی با مجوز موجودی منفی مدیر ثبت شد`);
+            showToast('هشدار: ثبت با مجوز موجودی منفی انجام شد — در Audit Log ثبت شد', 'bad');
+          }
+        } catch (e) {
+          if (e instanceof StockBlockedError) { showToast(e.message, 'bad'); return; }
+          throw e;
         }
       }
     }
@@ -181,6 +189,19 @@ export default function Warehouses({ params }: { params?: any }) {
     const gate = assertSanadRemovable(sanadById.get(m.sanadId || ''), true);
     if (!gate.ok) { showToast(gate.msg!, 'bad'); return; }
     if (!window.confirm(`${KIND_LABEL[m.kind]} شماره ${m.no} حذف شود؟`)) return;
+    /* فاز ۱ (P0) — اثر معکوس حذف: حذف رسید ورودی/انتقال/تبدیل موجودی مقصد را کم می‌کند؛
+       اگر کالا مصرف/فروخته شده باشد، حذف موجودی را منفی می‌کرد → مسدود (بند ۲.۳ فرمان) */
+    let _remLegs = 0;
+    try {
+      _remLegs = assertMovesRemovalAllowed(data, [m], { allowNegativeStock: !!settings.allowNegativeStock }, `حذف ${KIND_LABEL[m.kind]} شماره ${m.no}`).negativeLegs;
+    } catch (e) {
+      if (e instanceof StockBlockedError) { showToast('حذف ممکن نیست: ' + e.message, 'bad'); return; }
+      throw e;
+    }
+    if (_remLegs > 0) {
+      audit('status', 'انبار', m.id, `حذف ${KIND_LABEL[m.kind]} شماره ${m.no} با مجوز موجودی منفی مدیر — در Audit Log ثبت شد`);
+      showToast('هشدار: حذف با مجوز موجودی منفی انجام شد — در Audit Log ثبت شد', 'bad');
+    }
     const linkedInv = m.linkedInvoiceId ? data.invoices.find(i => i.id === m.linkedInvoiceId) : undefined;
     if (linkedInv && window.confirm(`فاکتور متناظر شماره ${linkedInv.no} هم حذف شود (قانون یکپارچگی — حذف مبدأ)؟`)) {
       const lg = assertSanadRemovable(data.sanads.find(s => s.id === linkedInv.sanadId), true);
