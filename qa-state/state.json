@@ -1274,6 +1274,36 @@
         "i": 9,
         "msg": "toast not ok: (toast miss)",
         "at": "2026-12-20T16:33:21.910Z"
+      },
+      {
+        "kind": "production",
+        "i": 1,
+        "msg": "toast not ok: (toast miss)",
+        "at": "2026-12-20T16:36:14.400Z"
+      },
+      {
+        "kind": "production",
+        "i": 2,
+        "msg": "toast not ok: (toast miss)",
+        "at": "2026-12-20T16:36:16.559Z"
+      },
+      {
+        "kind": "production",
+        "i": 3,
+        "msg": "toast not ok: (toast miss)",
+        "at": "2026-12-20T16:36:18.714Z"
+      },
+      {
+        "kind": "production",
+        "i": 4,
+        "msg": "toast not ok: (toast miss)",
+        "at": "2026-12-20T16:36:20.865Z"
+      },
+      {
+        "kind": "production",
+        "i": 5,
+        "msg": "toast not ok: (toast miss)",
+        "at": "2026-12-20T16:36:23.023Z"
       }
     ],
     "timing": {
@@ -1294,7 +1324,14 @@
       "production": {
         "batchMs": 22236,
         "createdThisBatch": 1
+      },
+      "restock": {
+        "batchMs": 13849
       }
+    },
+    "restock": {
+      "invoices": 1,
+      "moves": 2
     }
   },
   "phase8": {
