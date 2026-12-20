@@ -1109,13 +1109,18 @@
   },
   "phase7": {
     "receive": 300,
-    "pay": 0,
+    "pay": 300,
     "petty": 0,
     "production": 0,
     "failed": [],
     "timing": {
       "receive": {
         "batchMs": 300503,
+        "createdThisBatch": 300,
+        "uiTruth": 300
+      },
+      "pay": {
+        "batchMs": 301455,
         "createdThisBatch": 300,
         "uiTruth": 300
       }
