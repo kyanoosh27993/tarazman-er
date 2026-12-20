@@ -1111,7 +1111,7 @@
     "receive": 300,
     "pay": 300,
     "petty": 61,
-    "production": 1,
+    "production": 12,
     "failed": [
       {
         "kind": "petty",
@@ -1304,6 +1304,24 @@
         "i": 5,
         "msg": "toast not ok: (toast miss)",
         "at": "2026-12-20T16:36:23.023Z"
+      },
+      {
+        "kind": "production",
+        "i": 6,
+        "msg": "toast not ok: (toast miss)",
+        "at": "2026-12-20T16:36:25.172Z"
+      },
+      {
+        "kind": "production",
+        "i": 7,
+        "msg": "toast not ok: (toast miss)",
+        "at": "2026-12-20T16:36:28.117Z"
+      },
+      {
+        "kind": "production",
+        "i": 8,
+        "msg": "toast not ok: (toast miss)",
+        "at": "2026-12-20T16:36:33.152Z"
       }
     ],
     "timing": {
@@ -1322,16 +1340,9 @@
         "createdThisBatch": 0
       },
       "production": {
-        "batchMs": 22236,
-        "createdThisBatch": 1
-      },
-      "restock": {
-        "batchMs": 13849
+        "batchMs": 225909,
+        "createdThisBatch": 11
       }
-    },
-    "restock": {
-      "invoices": 1,
-      "moves": 2
     }
   },
   "phase8": {
