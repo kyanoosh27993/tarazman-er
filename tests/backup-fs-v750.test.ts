@@ -65,6 +65,7 @@ describe('چک‌لیست ۳.۴ — خواندن امن پشتیبان روی ف
   });
 
   it('۶) فایل غیرمعمول (FIFO) → رد (isFile=false)', () => {
+    if (process.platform === 'win32') { console.log('[skip-win] FIFO is POSIX-specific — covered on Linux CI'); return; }
     const dir = join(root, 'auto-backups');
     const fifo = join(dir, 'tarazman-auto-20261220T000003Z.json');
     try { execSync(`mkfifo "${fifo}"`); } catch { return; } /* در نبود mkfifo رد محیطی */
