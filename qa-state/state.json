@@ -136,7 +136,7 @@
       "failed": []
     },
     "buyer": {
-      "done": 2179,
+      "done": 2308,
       "failed": []
     },
     "timing": {
@@ -146,14 +146,9 @@
         "createdThisBatch": 39
       },
       "buyer": {
-        "lastRecordMs": 4897,
-        "sessionMs": 551546,
-        "batches": 1,
-        "finalReconcile": {
-          "extracted": 2688,
-          "missing": 0,
-          "repaired": 0
-        }
+        "lastRecordMs": 3396,
+        "batchMs": 529991,
+        "createdThisBatch": 129
       }
     },
     "repaired": {
