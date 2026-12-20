@@ -248,33 +248,39 @@ async function main() {
       return { toast: t.text };
     })()`, '۱۶ رقم');
 
-    /* E7 — چک بدون طرف حساب */
+    /* E7 — چک بدون شماره (فیلد الزامی — هیچ رکوردی ساخته نمی‌شود)؛ درس: فرم پس از E5 ریست نمی‌شود
+       پس شماره چک را صریحاً خالی می‌کنیم تا اولین اعتبارسنجی الزامات فعال شود */
     await expectBad('E7-check-no-partner', `(async () => {
       const qa = window.__qa; const w = qa.win('چک‌های دریافتی');
-      qa.setInput('شماره چک', 'ERR-0002', w);
-      const amt = qa.field('مبلغ (ریال)', w); if (amt) qa.setVal(amt, '5000000');
+      qa.setInput('شماره چک', '', w);
+      const sy2 = qa.field('شناسه صیادی ۱۶ رقمی (بند ۱۷ — اختیاری)', w); if (sy2) qa.setVal(sy2, '');
       await qa.click('ذخیره و صدور سند پیش‌نویس', w);
       const t = await qa.toastWait('', 1200).catch(() => ({ text: '(no toast)' }));
       return { toast: t.text };
     })()`, 'الزامی است');
 
-    /* E6 — دریافت با مبلغ صفر */
+    /* E6 — دریافت با مبلغ صفر — طرف حساب با pick (فیلد سنگین — درس phase7) */
     await expectBad('E6-receive-zero-amount', `(async () => {
       const qa = window.__qa;
       await qa.openWin('دریافت', 'دریافت');
       const w = qa.win('دریافت');
       const nb = [...w.querySelectorAll('button')].find(b => qa.norm(b.textContent) === 'ثبت دریافت جدید');
+      if (!nb) return { toast: 'new-btn-not-found' };
       nb.click(); await qa.sleep(400);
-      const sel = qa.field('طرف حساب', w);
-      if (sel && sel.options.length > 2) { sel.selectedIndex = Math.min(2, sel.options.length - 1); sel.dispatchEvent(new Event('change', { bubbles: true })); }
+      await qa.pick('طرف حساب', 'حساب دریافتنی تجاری', w);
       await qa.click('ذخیره و صدور سند', w);
       const t = await qa.toastWait('', 1200).catch(() => ({ text: '(no toast)' }));
       return { toast: t.text };
     })()`, 'بزرگ‌تر از صفر');
 
-    /* E8 — تسویه POS بیش از مانده واسط */
+    /* E8 — تسویه POS بیش از مانده واسط — ابتدا پنل با «تسویه جدید» باز می‌شود */
     await expectBad('E8-pos-settle-over-balance', `(async () => {
       const qa = window.__qa; const w = qa.win('دریافت');
+      /* درس E6/E8: پنل POS در حالت فهرست است — ابتدا به فهرست برگرد */
+      const lbBtn = [...w.querySelectorAll('button')].find(b => qa.norm(b.textContent) === 'فهرست');
+      if (lbBtn) { lbBtn.click(); await qa.sleep(350); }
+      const opener = [...w.querySelectorAll('button')].find(b => qa.norm(b.textContent) === 'تسویه جدید');
+      if (opener) { opener.click(); await qa.sleep(350); }
       const amt = qa.field('مبلغ واریز به بانک (ریال)', w); if (amt) qa.setVal(amt, '999999999999');
       await qa.click('ثبت تسویه و صدور سند', w);
       const t = await qa.toastWait('', 1200).catch(() => ({ text: '(no toast)' }));
