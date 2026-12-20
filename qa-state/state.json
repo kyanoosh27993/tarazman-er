@@ -1351,6 +1351,9 @@
         "batchMs": 7567,
         "createdThisBatch": 8
       }
+    },
+    "settleFix": {
+      "done": 0
     }
   },
   "phase8": {
