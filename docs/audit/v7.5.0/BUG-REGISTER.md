@@ -26,7 +26,8 @@
 | BUG-750-02 | npm audit runtime: 1 high + 1 moderate — postcss فقط build-chain، در EXE نیست (`build.files` بدون node_modules) | P1→ASSESSED | ✅ CLOSED (RISK-ASSESSED) — فاز ۲ |
 | GAP-01 | فرم مدیریت سال مالی وجود نداشت | P1 | ✅ CLOSED — فاز ۳ (پنل + گارد مرکزی + Restore؛ UI واقعی PASS) |
 | GAP-02 | فیلد لوگوی شرکت وجود نداشت | P1 | ✅ CLOSED — فاز ۳ (فرم + اعتبارسنجی + سربرگ چاپ + Restart؛ UI واقعی PASS) |
-| PERF-QA-01 | ریشه O(داده) در ذخیره — debounce v7.3.0 تسکین؛ ریشه‌ای = فاز ۴ | P1 | فاز ۴ در جریان |
+| PERF-QA-01 | ریشه O(داده) در ذخیره — **با اندازه‌گیری فاز ۴ بسته شد**: ≤۹۰ms در ۸.۶MB، گزارش‌ها/boot تخت | P1→CLOSED | ✅ فاز ۴ |
+| BUG-750-03 | در همان نشستِ بلافاصله پس از restore اتمیک، ثبت فرم فاکتور بی‌صدا بدون toast می‌ماند (داده سالم؛ در نشست تازه همه‌چیز سالم) | P2 | OPEN — ریشه‌یابی قبل از Stable (پیرامون: بازکردن مجدد پنجره‌ها) |
 | C-04 | toast بدون aria-live | P2 | فاز ۶ |
 | D-02 | ارتقای major next 16 | P3 | DEFERRED (سازگاری) |
 | D-03 | E2E کامل ۴۰ ماژول | P3 | فاز ۵/۶ |

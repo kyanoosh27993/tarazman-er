@@ -1,0 +1,53 @@
+{
+  "phase": "5b",
+  "at": "2026-12-20T22:22:38.436Z",
+  "before": {
+    "partners": 5521,
+    "sanads": 5248,
+    "wareMoves": 2102,
+    "checks": 3000,
+    "invoices": 65,
+    "counters": {
+      "sanad": 5249,
+      "sell": 38,
+      "buy": 29,
+      "sellRet": 1,
+      "buyRet": 1,
+      "treasury": 601,
+      "petty": 63,
+      "proforma": 1,
+      "invCount": 1,
+      "moadian": 1,
+      "sms": 1,
+      "ware": 2103,
+      "guar": 1,
+      "checkbook": 21,
+      "production": 21
+    }
+  },
+  "after": {
+    "partners": 5521,
+    "sanads": 5255,
+    "wareMoves": 2109,
+    "checks": 3000,
+    "invoices": 72,
+    "counters": {
+      "sanad": 5256,
+      "sell": 42,
+      "buy": 32,
+      "sellRet": 1,
+      "buyRet": 1,
+      "treasury": 601,
+      "petty": 63,
+      "proforma": 1,
+      "invCount": 1,
+      "moadian": 1,
+      "sms": 1,
+      "ware": 2110,
+      "guar": 1,
+      "checkbook": 21,
+      "production": 21
+    }
+  },
+  "failures": 0
+}
