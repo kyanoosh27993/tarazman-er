@@ -96,11 +96,11 @@ async function main() {
       return { ok: t.text.includes('برگ ثبت شد'), toast: t.text };
     })()`);
 
-    /* ثبت یک چک — تک-eval (فرم inline بدون مودال) */
+    /* ثبت یک چک — تک-eval (فرم inline بدون مودال) — بانک Select سبک‌وزن (>۱۲ گزینه → دکمه‌ای) پس از pick استفاده می‌شود */
     const makeCheck = (r, partnerLabel) => qa(`(async () => {
       const qa = window.__qa; const w = qa.win(${JSON.stringify(winTitle)});
       qa.setInput('شماره چک', ${JSON.stringify(r.checkNo)}, w);
-      await qa.selectByText('بانک', ${JSON.stringify(r.bank)}, w);
+      await qa.pick('بانک', ${JSON.stringify(r.bank)}, w);
       await qa.pick(${JSON.stringify(partnerLabel)}, ${JSON.stringify(r.nid)}, w);
       const amt = qa.field('مبلغ (ریال)', w); if (amt) qa.setVal(amt, ${JSON.stringify(String(r.amount))});
       qa.setInput('تاریخ صدور', ${JSON.stringify(r.date)}, w);
@@ -115,19 +115,24 @@ async function main() {
     const recOf = (i) => KIND === 'books' ? bookRec(i) : (KIND === 'incoming' ? inRec(i) : outRec(i));
     const partnerLabel = KIND === 'incoming' ? 'پرداخت‌کننده (مشتری)' : 'دریافت‌کننده (تأمین‌کننده)';
 
-    /* آشتی‌دهی از UI — استخراج شماره چک‌ها/سری‌ها از جدول واقعی + ترمیم مفقودها */
+    /* آشتی‌دهی از UI — دسته‌چک‌ها: کارت‌های «سری …» · چک‌ها: جدول (ستون اول = شماره چک) */
     const extractKeys = async () => qa(`(async () => {
       const qa = window.__qa;
       let w = qa.win(${JSON.stringify(winTitle)});
       if (!w) { await qa.openWin(${JSON.stringify(winTitle)}, ${JSON.stringify(winTitle)}); w = qa.win(${JSON.stringify(winTitle)}); }
       await qa.sleep(600);
       const out = [];
+      ${KIND === 'books' ? `
+      for (const b of w.querySelectorAll('.hint-box b')) {
+        const t = qa.norm(b.textContent);
+        if (t.startsWith('سری')) out.push(t.replace(/^سری\\s*/, '').trim());
+      }` : `
       for (const tr of w.querySelectorAll('table.table tbody tr')) {
         const tds = [...tr.querySelectorAll('td')];
         if (!tds.length) continue;
         const first = qa.norm(tds[0].textContent);
-        if (first && first !== 'چکی ثبت نشده است') out.push(first);
-      }
+        if (first && !first.includes('ثبت نشده')) out.push(first);
+      }`}
       return out;
     })()`);
 
@@ -147,6 +152,7 @@ async function main() {
           const t0 = Date.now();
           const r = recOf(i);
           const res = KIND === 'books' ? await makeBook(r) : await makeCheck(r, partnerLabel);
+          if (!res.ok) throw new Error('repair toast not ok: ' + res.toast);
           repaired += 1;
           E(`repair6: ${KIND}[${i}] re-created in ${Date.now() - t0}ms — ${res.toast}`);
         } catch (e2) {

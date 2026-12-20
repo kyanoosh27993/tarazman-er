@@ -82,6 +82,11 @@ async function main() {
 
     const st = loadState(path.join(QA_ROOT, 'state.json'));
     st.phase4.verified = { at: new Date().toISOString(), ...c, ...insp, ...inv };
+    /* هدف پویای فروش از حقیقت UI — گردش واقعی فعلی (buy) → باقیمانده تا ۱۰٬۰۰۰ */
+    if (c && c.movesTotal != null) {
+      st.phase4.trueMoveQty = c.movesTotal;
+      st.phase4.sellTargetDynamic = Math.max(0, 10000 - c.movesTotal);
+    }
     saveState(path.join(QA_ROOT, 'state.json'), st);
   });
   E('=== PHASE4-VERIFY END ===');

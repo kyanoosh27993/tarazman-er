@@ -48,12 +48,23 @@ async function main() {
       return 'win-open';
     })()`);
 
+    /* خواندن گزینه‌های واقعی یک select از فرم — هم select بومی هم دکمه‌ای (SearchableSelect) */
     const readOptions = (label, winTitle) => qa(`(async () => {
       const qa = window.__qa; const w = qa.win(${JSON.stringify(winTitle)});
       if (!w) return [];
       const el = qa.field(${JSON.stringify(label)}, w);
-      if (!el || el.tagName !== 'SELECT') return [];
-      return [...el.options].map(o => ({ v: o.value, t: qa.norm(o.textContent) })).filter(o => o.t && o.v);
+      if (!el) return [];
+      if (el.tagName === 'SELECT') {
+        return [...el.options].map(o => ({ v: o.value, t: qa.norm(o.textContent) })).filter(o => o.t && o.v);
+      }
+      /* دکمه‌ای — باز کردن لیست‌باکس و خواندن گزینه‌ها */
+      el.click(); await qa.sleep(300);
+      const dd = [...document.querySelectorAll('div[role="listbox"]')].pop();
+      let out = [];
+      if (dd) out = [...dd.querySelectorAll('div[role="option"]')].map(o => ({ v: qa.norm(o.textContent), t: qa.norm(o.textContent) }));
+      const act = document.activeElement; if (act) act.blur();
+      await qa.sleep(150);
+      return out;
     })()`);
 
     /* ---------- دریافت/پرداخت ---------- */
@@ -63,25 +74,25 @@ async function main() {
       const newBtn = KIND === 'receive' ? 'ثبت دریافت جدید' : 'ثبت پرداخت جدید';
       await openWin(winTitle);
       const counters = await readOptions('طرف حساب', winTitle);
-      const pri = KIND === 'receive' ? ['110401', '1105'] : ['2102', '2104', '2103', '1104'];
+      const pri = KIND === 'receive' ? ['110401', 'حساب دریافتنی تجاری'] : ['2102', 'پرداختنی'];
       const chosen = [];
       for (const p of pri) {
-        for (const c of counters) if (c.t.includes(p) && !chosen.some(x => x.v === c.v)) { chosen.push(c); break; }
+        for (const c of counters) if (c.t.includes(p) && !chosen.some(x => x.t === c.t)) { chosen.push(c); break; }
         if (chosen.length) break;
       }
-      if (!chosen.length && counters.length) chosen.push(counters[0]);
+      if (!chosen.length) {
+        /* لیست سنگین (SearchableSelect) — عنوان معروف حساب از کدینگ seed */
+        chosen.push({ v: KIND === 'receive' ? 'حساب دریافتنی تجاری' : 'چک‌های پرداختنی در جریان', t: KIND === 'receive' ? 'حساب دریافتنی تجاری' : 'چک‌های پرداختنی در جریان' });
+      }
       E(`phase7 ${KIND}: counter options real=${counters.length} chosen=${chosen.map(c => c.t).join(' | ')}`);
-      if (!chosen.length) throw new Error('no counter options found');
 
-      const makeRec = (i, amt, date, desc, counterVal) => qa(`(async () => {
+      const makeRec = (i, amt, date, desc, counterText) => qa(`(async () => {
         const qa = window.__qa; const w = qa.win(${JSON.stringify(winTitle)});
         const nb = [...w.querySelectorAll('button')].find(b => qa.norm(b.textContent) === ${JSON.stringify(newBtn)});
         if (!nb) throw new Error('new-btn-not-found');
         nb.click(); await qa.sleep(350);
         await qa.selectByText(${JSON.stringify(methodLabel)}, ${i % 5 === 4 ? "'بانک'" : "'نقدی — صندوق'"}, w);
-        const sel = qa.field('طرف حساب', w);
-        if (!sel) throw new Error('counter-field-not-found');
-        qa.setSel(sel, ${JSON.stringify(counterVal)});
+        await qa.pick('طرف حساب', ${JSON.stringify(chosen[i % chosen.length].t)}, w);
         const amtEl = qa.field('مبلغ (ریال)', w); if (amtEl) qa.setVal(amtEl, ${JSON.stringify(String(amt))});
         qa.setInput('تاریخ', ${JSON.stringify(date)}, w);
         const d = qa.field('شرح', w); if (d) qa.setVal(d, ${JSON.stringify(desc)});
@@ -100,7 +111,7 @@ async function main() {
           ? `وصول مطالبات — دریافت آزمون فاز ۷ شماره ${i + 1}`
           : `پرداخت بستانکاری — پرداخت آزمون فاز ۷ شماره ${i + 1}`;
         try {
-          const r = await makeRec(i, amt, dateFor(i), desc, chosen[i % chosen.length].v);
+          const r = await makeRec(i, amt, dateFor(i), desc, chosen[i % chosen.length].t);
           if (!r.ok) throw new Error('toast not ok: ' + r.toast);
           slot[KIND] += 1; created += 1;
           if (created % 25 === 0 || created === 1) E(`${KIND}[${slot[KIND]}] ok in ${Date.now() - t0}ms — toast: ${r.toast.slice(0, 80)}`);
