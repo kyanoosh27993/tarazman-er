@@ -1190,6 +1190,12 @@
         "i": 13,
         "msg": "toast not ok: (toast miss)",
         "at": "2026-12-20T16:11:28.535Z"
+      },
+      {
+        "kind": "petty",
+        "i": 1,
+        "msg": "toast not ok: (toast miss)",
+        "at": "2026-12-20T16:11:48.297Z"
       }
     ],
     "timing": {
@@ -1204,8 +1210,8 @@
         "uiTruth": 300
       },
       "petty": {
-        "batchMs": 21369,
-        "createdThisBatch": 1
+        "batchMs": 3657,
+        "createdThisBatch": 0
       }
     }
   }
