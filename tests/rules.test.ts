@@ -648,7 +648,7 @@ describe('تقویم و قالب فارسی', () => {
 
 describe('موج ۲ — زیرساخت dataStamp / partialize / پشتیبان (DEC-15 و DEC-10)', () => {
   it('نسخه برنامه و هم‌نسخگی package.json', () => {
-    expect(APP_VERSION).toMatch(/^\d+\.\d+\.\d+$/); // سیمانتک بودن نسخه — پین ثابت حذف شد (درس ارتقای ۷.۴)
+    expect(APP_VERSION).toMatch(/^\d+\.\d+\.\d+(-[\w.]+)?$/); // سیمانتک بودن نسخه — RC/پیش‌انتشار مجاز (مأموریت v7.5.0 فاز ۸)
     expect(packageVersionMatchesApp()).toBe(true); // هم‌نسخگی با package.json پویا است
   });
 
