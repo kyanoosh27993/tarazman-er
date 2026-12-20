@@ -1463,11 +1463,11 @@
         }
       },
       "E8-pos-settle-over-balance": {
-        "pass": false,
+        "pass": true,
         "expect": "حساب واسط POS",
-        "got": "EVAL-ERROR: PAGE_ERROR: Error: btn-not-found: ثبت تسویه و صدور سند\n    at Object.click (<anonymous>:139:21)\n    at <anonymous>:6:16\n    at <",
+        "got": "مبلغ از مانده حساب واسط POS بیشتر است (مانده: 0)",
         "detail": {
-          "toast": "EVAL-ERROR: PAGE_ERROR: Error: btn-not-found: ثبت تسویه و صدور سند\n    at Object.click (<anonymous>:139:21)\n    at <anonymous>:6:16\n    at <anonymous>:9"
+          "toast": "مبلغ از مانده حساب واسط POS بیشتر است (مانده: 0)"
         }
       },
       "E9-petty-over-balance": {
@@ -1496,7 +1496,7 @@
     },
     "doneAt": null,
     "reportsDoneAt": "2026-12-20T16:23:16.117Z",
-    "errorsDoneAt": "2026-12-20T16:43:25.419Z",
-    "errorsPassCount": 9
+    "errorsDoneAt": "2026-12-20T16:44:26.477Z",
+    "errorsPassCount": 10
   }
 }
