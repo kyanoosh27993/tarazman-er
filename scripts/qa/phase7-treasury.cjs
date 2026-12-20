@@ -57,11 +57,12 @@ async function main() {
       if (el.tagName === 'SELECT') {
         return [...el.options].map(o => ({ v: o.value, t: qa.norm(o.textContent) })).filter(o => o.t && o.v);
       }
-      /* دکمه‌ای — باز کردن لیست‌باکس و خواندن گزینه‌ها */
+      /* دکمه‌ای — باز کردن لیست‌باکس و خواندن گزینه‌ها؛ سپس بستن (کلیک دوباره = toggle) */
       el.click(); await qa.sleep(300);
       const dd = [...document.querySelectorAll('div[role="listbox"]')].pop();
       let out = [];
       if (dd) out = [...dd.querySelectorAll('div[role="option"]')].map(o => ({ v: qa.norm(o.textContent), t: qa.norm(o.textContent) }));
+      el.click(); await qa.sleep(150);
       const act = document.activeElement; if (act) act.blur();
       await qa.sleep(150);
       return out;
@@ -160,7 +161,7 @@ async function main() {
       const makePetty = (i, type, amount, desc, expText) => qa(`(async () => {
         const qa = window.__qa; const w = qa.win('تنخواه');
         await qa.selectByText('نوع عملیات', ${JSON.stringify(type)}, w);
-        ${type === 'spend' && expText ? `await qa.pick('حساب هزینه (با جستجو)', ${JSON.stringify(expText)}, w);` : ''}
+        ${type === 'هزینه از تنخواه' && expText ? `await qa.pick('حساب هزینه (با جستجو)', ${JSON.stringify(expText)}, w);` : ''}
         const amt = qa.field('مبلغ (ریال)', w); if (amt) qa.setVal(amt, ${JSON.stringify(String(amount))});
         qa.setInput('تاریخ', ${JSON.stringify(dateFor(i))}, w);
         const d = qa.field('شرح', w); if (d) qa.setVal(d, ${JSON.stringify(desc)});
@@ -179,7 +180,8 @@ async function main() {
           else if (i < COUNT - 1) {
             type = 'هزینه از تنخواه';
             amount = 500_000 + ((i * 4721) % 2_500_000);
-            expText = expList[(i - 1) % Math.max(1, expList.length)] || '';
+            /* جستجو با کد کوتاه حساب — الگوی اثبات‌شده در smoke6 */
+            expText = (expList[(i - 1) % Math.max(1, expList.length)] || '').split(' — ')[0];
             desc = `هزینه از تنخواه — آزمون فاز ۷ شماره ${i}`;
           } else {
             type = 'تسویه / برگشت مابقی'; desc = 'تسویه مانده تنخواه — پایان آزمون فاز ۷';
