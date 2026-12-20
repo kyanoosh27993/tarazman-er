@@ -150,6 +150,21 @@
         "batchMs": 432046,
         "createdThisBatch": 84
       }
+    },
+    "repaired": {
+      "finishedAt": "2026-12-20T04:43:59.716Z",
+      "recreated": [
+        "supplier:0",
+        "supplier:1",
+        "supplier:2",
+        "supplier:3",
+        "supplier:4",
+        "supplier:5",
+        "supplier:6",
+        "supplier:7",
+        "supplier:8",
+        "supplier:9"
+      ]
     }
   }
 }
