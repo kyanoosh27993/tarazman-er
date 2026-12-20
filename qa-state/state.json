@@ -522,6 +522,11 @@
           "i": 0,
           "msg": "PAGE_ERROR: Error: select-not-found: بانک\n    at Object.selectByText (<anonymous>:91:49)\n    at <anonymous>:4:16\n    at <anonymous>:14:7",
           "at": "2026-12-20T14:42:09.692Z"
+        },
+        {
+          "i": 0,
+          "msg": "PAGE_ERROR: Error: select-not-found: بانک\n    at Object.selectByText (<anonymous>:91:49)\n    at <anonymous>:4:16\n    at <anonymous>:14:7",
+          "at": "2026-12-20T14:42:13.631Z"
         }
       ]
     },
@@ -544,7 +549,7 @@
       },
       "incoming": {
         "lastRecordMs": 0,
-        "batchMs": 2205,
+        "batchMs": 2203,
         "createdThisBatch": 0
       }
     }
