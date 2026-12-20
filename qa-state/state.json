@@ -1111,7 +1111,7 @@
     "receive": 300,
     "pay": 300,
     "petty": 61,
-    "production": 0,
+    "production": 1,
     "failed": [
       {
         "kind": "petty",
@@ -1220,6 +1220,60 @@
         "i": 61,
         "msg": "toEn is not defined",
         "at": "2026-12-20T16:17:28.686Z"
+      },
+      {
+        "kind": "production",
+        "i": 1,
+        "msg": "toast not ok: (toast miss)",
+        "at": "2026-12-20T16:33:04.673Z"
+      },
+      {
+        "kind": "production",
+        "i": 2,
+        "msg": "toast not ok: (toast miss)",
+        "at": "2026-12-20T16:33:06.833Z"
+      },
+      {
+        "kind": "production",
+        "i": 3,
+        "msg": "toast not ok: (toast miss)",
+        "at": "2026-12-20T16:33:08.981Z"
+      },
+      {
+        "kind": "production",
+        "i": 4,
+        "msg": "toast not ok: (toast miss)",
+        "at": "2026-12-20T16:33:11.142Z"
+      },
+      {
+        "kind": "production",
+        "i": 5,
+        "msg": "toast not ok: (toast miss)",
+        "at": "2026-12-20T16:33:13.286Z"
+      },
+      {
+        "kind": "production",
+        "i": 6,
+        "msg": "toast not ok: (toast miss)",
+        "at": "2026-12-20T16:33:15.448Z"
+      },
+      {
+        "kind": "production",
+        "i": 7,
+        "msg": "toast not ok: (toast miss)",
+        "at": "2026-12-20T16:33:17.603Z"
+      },
+      {
+        "kind": "production",
+        "i": 8,
+        "msg": "toast not ok: (toast miss)",
+        "at": "2026-12-20T16:33:19.755Z"
+      },
+      {
+        "kind": "production",
+        "i": 9,
+        "msg": "toast not ok: (toast miss)",
+        "at": "2026-12-20T16:33:21.910Z"
       }
     ],
     "timing": {
@@ -1236,6 +1290,10 @@
       "petty": {
         "batchMs": 2206,
         "createdThisBatch": 0
+      },
+      "production": {
+        "batchMs": 22236,
+        "createdThisBatch": 1
       }
     }
   },
@@ -1299,7 +1357,26 @@
         "snippet": "داشبورد مانده صندوق-۲۰۰,۷۸۷,۰۰۰ریال مانده بانک۱۰,۴۷۹,۷۷۳,۰۰۰ریال حساب‌های دریافتنی-۲۹,۶۰۰,۰۷۰,۰۰۰مانده بدهکار حساب‌های پرداختنی-۷۸۶,۱۵۸,۰۰۰مانده بستانکار فروش این ماه۰آذر 1405 خرید این ماه۰آذر 1405 سو"
       }
     },
-    "errors": {},
+    "errors": {
+      "E1-unbalanced-sanad": {
+        "pass": false,
+        "expect": "سند تراز نیست",
+        "got": "حداقل دو ردیف با حساب و مبلغ لازم است",
+        "detail": {
+          "toast": "حداقل دو ردیف با حساب و مبلغ لازم است",
+          "a": "ok",
+          "b": "ok"
+        }
+      },
+      "E2-invalid-date": {
+        "pass": true,
+        "expect": "تاریخ نامعتبر است",
+        "got": "تاریخ نامعتبر است (نمونه: ۱۴۰۵/۰۹/۲۴)",
+        "detail": {
+          "toast": "تاریخ نامعتبر است (نمونه: ۱۴۰۵/۰۹/۲۴)"
+        }
+      }
+    },
     "doneAt": null,
     "reportsDoneAt": "2026-12-20T16:23:16.117Z"
   }
