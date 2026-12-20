@@ -217,7 +217,17 @@ async function main() {
 
     /* ---------- تولید ---------- */
     if (KIND === 'production') {
-      await openWin('تولید و ریسیپی (بند ۲۲)', 'تولید و ریسیپی');
+      /* منو: «تولید و ریسیپی» · عنوان پنجره: «تولید و ریسیپی (بند ۲۲)» */
+      await qa(`(async () => {
+        const qa = window.__qa;
+        const dash = qa.win('داشبورد');
+        if (dash) { const x = [...dash.querySelectorAll('button')].find(b => b.title === 'بستن'); if (x) x.click(); await qa.sleep(400); }
+        if (!qa.win('تولید و ریسیپی (بند ۲۲)')) {
+          await qa.menu('تولید و ریسیپی');
+          await qa.wait(() => qa.win('تولید و ریسیپی (بند ۲۲)'), 10000, 200);
+        }
+        return qa.win('تولید و ریسیپی (بند ۲۲)') ? 'win-open' : 'open-failed';
+      })()`);
       const makeProd = (i, qty) => qa(`(async () => {
         const qa = window.__qa; const w = qa.win('تولید و ریسیپی (بند ۲۲)');
         await qa.pick('محصول (با ریسیپی)', 'محصول نهایی تجهیز آزمون ۸', w);

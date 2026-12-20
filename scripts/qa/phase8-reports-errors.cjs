@@ -109,7 +109,7 @@ async function main() {
 
     /* ---------- سناریوهای خطا ---------- */
     const expectBad = async (id, attemptExpr, expectSub) => {
-      const r = await qa(attemptExpr);
+      const r = await qa(attemptExpr).catch(e => ({ toast: 'EVAL-ERROR: ' + String(e.message || e).slice(0, 140) }));
       const got = String(r.toast || r.text || '');
       const pass = got.includes(expectSub);
       st.phase8.errors[id] = { pass, expect: expectSub, got: got.slice(0, 140), detail: r };
@@ -146,17 +146,17 @@ async function main() {
         return 'ok';
       };
       const setAmt = (tr, idx, val) => {
-        const td = tr.querySelectorAll('td')[idx];
-        const inp = td && td.querySelector('input');
+        /* طبق پروب: ردیف = input[0] شرح · input[1] بدهکار · input[2] بستانکار */
+        const inp = tr.querySelectorAll('input')[idx];
         if (!inp) return 'no-amt-input';
         qa.setVal(inp, String(val));
         return 'ok';
       };
       /* ردیف ۱ بدهکار ۱۰۰۰ / ردیف ۲ بستانکار ۴۰۰ → اختلاف ۶۰۰ (نباید ثبت شود) */
       const a = await pickAccount(trs[0], '110101');
-      const amt1 = setAmt(trs[0], 3, '1000');
+      const amt1 = setAmt(trs[0], 1, '1000');
       const b = await pickAccount(trs[1], '210101');
-      const amt2 = setAmt(trs[1], 4, '400');
+      const amt2 = setAmt(trs[1], 2, '400');
       await qa.click('ذخیره و ثبت قطعی', dlg);
       const t = await qa.toastWait('', 1500).catch(() => ({ text: '(no toast)' }));
       const cancel = [...dlg.querySelectorAll('button')].find(x => qa.norm(x.textContent) === 'انصراف');
@@ -216,17 +216,17 @@ async function main() {
         return 'ok';
       };
       const setAmt = (tr, idx, val) => {
-        const td = tr.querySelectorAll('td')[idx];
-        const inp = td && td.querySelector('input');
+        /* طبق پروب: ردیف = input[0] شرح · input[1] بدهکار · input[2] بستانکار */
+        const inp = tr.querySelectorAll('input')[idx];
         if (!inp) return 'no-amt-input';
         qa.setVal(inp, String(val));
         return 'ok';
       };
       /* ردیف‌های متراز (۵٬۰۰۰/۵٬۰۰۰) تا اعتبارسنجی ردیف‌ها عبور کند و چک ترتیب تاریخ (بند ۵) اجرا شود */
       const a = await pickAccount(trs[0], '110101');
-      const amt1 = setAmt(trs[0], 3, '5000');
+      const amt1 = setAmt(trs[0], 1, '5000');
       const b = await pickAccount(trs[1], '210101');
-      const amt2 = setAmt(trs[1], 4, '5000');
+      const amt2 = setAmt(trs[1], 2, '5000');
       await qa.click('ذخیره و ثبت قطعی', dlg);
       const t = await qa.toastWait('', 1500).catch(() => ({ text: '(no toast)' }));
       const cx = [...dlg.querySelectorAll('button')].find(b => qa.norm(b.textContent) === 'انصراف') || [...dlg.querySelectorAll('button')].find(b => b.title === 'بستن');
@@ -312,7 +312,10 @@ async function main() {
 
     /* E4 — محافظت سند خودکار: شواهد ساختاری (بدون دکمه حذف/ویرایش روی سند خودکار) */
     const e4 = await qa(`(async () => {
-      const qa = window.__qa; const w = qa.win('سند دستی');
+      const qa = window.__qa;
+      let w = qa.win('سند دستی');
+      if (!w) { await qa.openWin('سند دستی', 'سند دستی'); w = qa.win('سند دستی'); }
+      if (!w) return { structural: 'no-window', note: 'پنجره سند دستی باز نشد' };
       const rows = [...w.querySelectorAll('table.table tbody tr')];
       const autoRow = rows.find(r => qa.norm(r.textContent).includes('خودکار') || r.textContent.includes('مبدأ'));
       if (!autoRow) return { structural: 'no-auto-row-visible', note: 'اسناد خودکار در این نما دیده نشد' };
