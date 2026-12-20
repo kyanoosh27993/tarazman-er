@@ -19,12 +19,24 @@ function getJson(url) {
 }
 
 class Cdp {
-  constructor(wsUrl) { this.wsUrl = wsUrl; this.id = 0; this.pending = new Map(); }
+  constructor(wsUrl) { this.wsUrl = wsUrl; this.id = 0; this.pending = new Map(); this.dialogs = []; this.dialogLog = []; this.autoAcceptDialogs = false; }
   async connect() {
     this.ws = new WebSocket(this.wsUrl);
     await new Promise((res, rej) => { this.ws.onopen = res; this.ws.onerror = () => rej(new Error('ws-error ' + this.wsUrl)); });
     this.ws.onmessage = (ev) => {
       let msg; try { msg = JSON.parse(ev.data); } catch { return; }
+      /* دیالوگ بومی window.confirm/alert — همان رفتار کلیک واقعی کاربر روی تأیید/انصراف */
+      if (msg.method === 'Page.javascriptDialogOpening') {
+        const d = { message: msg.params.message, type: msg.params.type, at: new Date().toISOString() };
+        this.dialogs.push(d);
+        if (this.autoAcceptDialogs) {
+          this.send('Page.handleJavaScriptDialog', { accept: true }).catch(() => {});
+          this.dialogLog.push({ ...d, accepted: true });
+        } else {
+          this.dialogLog.push({ ...d, accepted: false });
+        }
+        return;
+      }
       if (msg.id && this.pending.has(msg.id)) {
         const { resolve, reject } = this.pending.get(msg.id);
         this.pending.delete(msg.id);
@@ -34,6 +46,12 @@ class Cdp {
     await this.send('Runtime.enable');
     await this.send('Page.enable');
   }
+  /** پاسخ دیالوگ باز — accept=true معادل کلیک «تأیید» کاربر واقعی */
+  async handleDialog(accept = true) {
+    return this.send('Page.handleJavaScriptDialog', { accept });
+  }
+  /** آخرین دیالوگ باز (برای خواندن متن پرسش) */
+  lastDialog() { return this.dialogs.length ? this.dialogs[this.dialogs.length - 1] : null; }
   send(method, params = {}) {
     return new Promise((resolve, reject) => {
       const id = ++this.id;
