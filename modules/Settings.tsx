@@ -71,8 +71,15 @@ async function performRestoreFlow(parsed: unknown, sourceLabel: string, encrypte
   migrated.users = (migrated.users || []).map(u => ({ ...u, passwordHash: (u as any).passwordHash || '' }));
   /* جایگزینی اتمیک — تنظیمات و داده در یک نوشتن persist (P1-04) */
   useStoreFull.getState().restoreAll(safeSettings as any, migrated);
+  /* ممیزی v7.5.0 (BUG-750-03): همهٔ پنجره‌های باز به data کهنه اشاره می‌کنند — بستن اجباری؛
+     کاربر پس از جایگزینی، پنجره‌ها را تازه باز می‌کند (حالت بی‌صدای فرم‌های کهنه حذف می‌شود) */
+  useStoreFull.getState().closeAllWindows();
+  /* ممیزی v7.5.0 (BUG-750-03 — ریشهٔ قطعی): کاربر فعال متعلق به پایگاه کاربرِ «قبل» است و در
+     پایگاه جدید یتیم می‌شود (ممیزی v7.1.0: کاربر ناموجود = صفر پرمیشن). امن‌ترین و درست‌ترین
+     راه: قفل اجباری — هویت باید علیه پایگاه کاربرِ «بازیابی‌شده» دوباره احراز شود (بدون جعل هویت). */
+  useStoreFull.getState().setLocked(true);
   ctx.audit('create', 'restore', sourceLabel, `بازگردانی — اسناد ${faNum(v.stats.sanads)}، نسخه ${(parsed as any)?.appVersion || 'نامشخص'}`);
-  ctx.showToast('داده‌ها با اعتبارسنجی کامل و مهاجرت بازگردانی شد — پشتیبان ایمنی پیش از جایگزینی ذخیره شد');
+  ctx.showToast('داده‌ها با اعتبارسنجی کامل و مهاجرت بازگردانی شد — پشتیبان ایمنی ذخیره شد؛ برای ادامه دوباره وارد شوید (هویت پس از جایگزینی باید احراز شود)');
   return true;
 }
 

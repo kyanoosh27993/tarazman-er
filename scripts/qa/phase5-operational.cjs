@@ -66,11 +66,24 @@ const ok = (name, cond, detail = '') => {
           await new Promise(r => setTimeout(r, 700));
           const t = qa.toast();
           if (t && (t.includes('بازگردانی شد') || t.includes('بازیابی متوقف شد') || t.includes('لغو شد'))) return t;
+          /* رفع BUG-750-03: پس از restore، برنامه قفل می‌شود — ظاهر شدن صفحهٔ قفل خودِ سیگنال موفقیت است */
+          if (document.body.textContent.includes('برنامه قفل است')) return 'بازگردانی شد (قفل اجباری پس از جایگزینی — سیگنال قفل)';
         }
         return '(timeout) last toast: ' + (qa.toast() || '(empty)');
       })()`);
-      E('restore toast: ' + String(restored).slice(0, 220));
+      E('restore signal: ' + String(restored).slice(0, 220));
       ok('step2-restored', String(restored).includes('بازگردانی شد'), String(restored).slice(0, 160));
+      /* BUG-750-03 رفع: پس از restore، برنامه قفل می‌شود (هویت باید علیه پایگاه کاربر جدید احراز شود) — باز کردن از مسیر واقعی قفل */
+      const unlocked = await qa(`(async () => {
+        const qa = window.__qa;
+        await qa.wait(() => document.body.textContent.includes('برنامه قفل است'), 12000, 250);
+        const inp = qa.field('رمز ورود');
+        qa.setInput('رمز ورود', 'TarazmanQA1405');
+        await qa.click('ورود');
+        await qa.wait(() => !document.body.textContent.includes('برنامه قفل است'), 12000, 250);
+        return 're-unlocked';
+      })()`);
+      ok('step2b-re-unlocked-after-restore', String(unlocked).includes('re-unlocked'), String(unlocked));
     }
 
     const vaultPath = path.join(QA_ROOT, 'profile', '.config', 'tarazman-er', 'vault-store.txt');

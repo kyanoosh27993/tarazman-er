@@ -129,6 +129,9 @@ export type Store = {
   showToast: (msg: string, kind?: 'ok' | 'bad' | 'info') => void;
   openModule: (module: string, title: string, params?: any) => void;
   closeWindow: (id: string) => void;
+  /** ممیزی v7.5.0 (BUG-750-03): بستن همهٔ پنجره‌ها پس از جایگزینی اتمیک داده (restore) —
+      فرم‌های باز به data کهنه اشاره می‌کنند؛ بستن اجباری = شروع تمیز، بدون حالت بی‌صدا */
+  closeAllWindows: () => void;
   focusWindow: (id: string) => void;
   minimize: (id: string) => void;
   toggleMax: (id: string) => void;
@@ -756,6 +759,7 @@ export const useStore = create<Store>()(
         }));
       },
       closeWindow: (id) => set(s => ({ windows: s.windows.filter(w => w.id !== id), activeWinId: s.activeWinId === id ? null : s.activeWinId })),
+      closeAllWindows: () => set({ windows: [], activeWinId: null }),
       focusWindow: (id) => set(s => ({
         windows: s.windows.map(w => (w.id === id ? { ...w, z: s.zTop + 1, min: false } : w)),
         zTop: s.zTop + 1, activeWinId: id,
