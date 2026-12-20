@@ -1,7 +1,8 @@
 'use client';
 
 import { create } from 'zustand';
-import { persist, createJSONStorage, StateStorage } from 'zustand/middleware';
+import { persist, PersistStorage } from 'zustand/middleware';
+import { createDebouncedWriter, PERSIST_DEBOUNCE_MS } from './persistDebounce';
 import {
   Account, Sanad, TreasuryDoc, Item, Partner, Invoice, CheckDoc, PettyDoc,
   Employee, PayrollRun, Proforma, InvCount, MoadianDoc, Reminder,
@@ -591,62 +592,100 @@ function raisePersistAlert(kind: PersistAlert['kind']) {
 
 let lastKnownStamp: DataStamp | null = null;
 
-const vaultStorage: StateStorage = {
-  getItem: async (name) => {
-    const bridge = (globalThis as any).window?.tarazmanVault;
-    let raw: string | null = null;
-    if (!bridge) { try { raw = localStorage.getItem(name); } catch { raw = null; } }
+/* خواندن خام حامل — همان منطق getItem قبلی (مهاجرت legacy حفظ شده) */
+const readRawVault = async (name: string): Promise<string | null> => {
+  const bridge = (globalThis as any).window?.tarazmanVault;
+  let raw: string | null = null;
+  if (!bridge) { try { raw = localStorage.getItem(name); } catch { raw = null; } }
+  else {
+    const res: VaultReadResult = await bridge.read();
+    if (!res.ok) { console.error('vault read failed', res.error); raw = null; }
+    else if (res.data) { raw = res.data; }
     else {
-      const res: VaultReadResult = await bridge.read();
-      if (!res.ok) { console.error('vault read failed', res.error); raw = null; }
-      else if (res.data) { raw = res.data; }
-      else {
-        /* مهاجرت legacy: داده در localStorage (نسخه‌های قبل) — خوانده و به vault منتقل می‌شود.
-           موج ۲ — اصلاح: مقدار legacy همین‌جا برگردانده می‌شود تا اولین اجرای پس از مهاجرت
-           همان داده را بار کند (قبلاً null برمی‌گشت و seed روی داده مهاجرت‌شده نوشته می‌شد) */
-        try {
-          const legacy = localStorage.getItem(name);
-          if (legacy) { await bridge.write(legacy); raw = legacy; }
-        } catch {}
-      }
+      /* مهاجرت legacy: داده در localStorage (نسخه‌های قبل) — خوانده و به vault منتقل می‌شود.
+         موج ۲ — اصلاح: مقدار legacy همین‌جا برگردانده می‌شود تا اولین اجرای پس از مهاجرت
+         همان داده را بار کند (قبلاً null برمی‌گشت و seed روی داده مهاجرت‌شده نوشته می‌شد) */
+      try {
+        const legacy = localStorage.getItem(name);
+        if (legacy) { await bridge.write(legacy); raw = legacy; }
+      } catch {}
     }
+  }
+  return raw;
+};
+
+/* نوشتن خام «همین حالا» — بدنهٔ setItem قبلی، بدون تغییر معنا:
+   تشخیص نوشتن نمونهٔ دیگر با مهرِ سبک + تزریق مهر + نوشتن (vault یا localStorage) */
+const writeRawVaultNow = async (name: string, value: string) => {
+  const bridge = (globalThis as any).window?.tarazmanVault;
+  /* تشخیص نوشتن نمونهٔ دیگر — سبک‌شده (PERF-QA-01): فقط «مهر» از Main خوانده می‌شود،
+     نه کل حامل. قبل: خواندن کامل vault + JSON.parse کامل در رندرر در هر ذخیره بود —
+     همه O(اندازهٔ داده) و داغ‌ترین مسیر CPU در پروفایل واقعی. معنا همان است:
+     همان مهرِ موجود در فایل با آخرین مهرِ شناخته‌شدهٔ ما مقایسه می‌شود.
+     (PERF-QA-01 فاز ۲ — بررسی مهر اکنون در لحظهٔ flush انجام می‌شود: درست قبل از نوشتن واقعی) */
+  let storedStamp: DataStamp | null = null;
+  if (!bridge) { try { storedStamp = extractStamp(localStorage.getItem(name)); } catch { storedStamp = null; } }
+  else {
+    try {
+      const res: { ok: boolean; stamp?: DataStamp | null; error?: string } = await bridge.stamp();
+      if (res && res.ok) storedStamp = res.stamp || null;
+    } catch { storedStamp = null; }
+  }
+  const verdict = decideStampConflict(storedStamp || undefined, lastKnownStamp || undefined, APP_VERSION);
+  if (verdict === 'external-write' || verdict === 'newer-version') raisePersistAlert(verdict);
+  /* نوشتن با مهر تازه — تزریق سبک بدون JSON.parse/stringify مجدد کل حامل (PERF-QA-01).
+     مهرِ همین تازگی معلوم است؛ extractStamp دوباره روی کل حامل اجرا نمی‌شود (هم‌ارز). */
+  const stamp = makeDataStamp(INSTANCE_ID);
+  const toWrite = injectStamp(value, stamp);
+  lastKnownStamp = stamp;
+  if (!bridge) {
+    try { localStorage.setItem(name, toWrite); }
+    catch (e) { console.error('persist write failed (quota?)', e); raisePersistAlert('write'); }
+    return;
+  }
+  const res = await bridge.write(toWrite);
+  if (!res.ok) { console.error('vault write failed'); raisePersistAlert('write'); }
+};
+
+/* ---------- PERF-QA-01 فاز ۲ (v7.3.0) — ذخیره‌ساز آبجکتی با debounce ----------
+   قبل (createJSONStorage + StateStorage): هر set-store (ذخیرهٔ رکورد، toast، پاک‌شدن toast!)
+   → JSON.stringify کامل حامل + IPC کامل + رمزنگاری/نوشتن کامل فایل vault — یعنی ~۳ چرخهٔ
+   O(اندازهٔ داده) در هر ثبت رکورد (پروفایل CPU: stringify+setItem ≈ ۴۴٪) → افت خطی ثبت با
+   رشد داده (۰.۹s تا ۲۲.۶s در اندازه‌گیری واقعی).
+   حالا: PersistStorage مستقیم (آبجکتی) — stringify فقط یک بار در لحظه flush انجام می‌شود و
+   نوشتن‌های پشت‌سرهم coalesce می‌شوند (latest-wins). خروجی بایت‌یکسان با مسیر قبلی است.
+   flush اجباری: تایمر بیکاری (۱۲۰۰ms < مهلت ۱.۸s پروتکل QA-03) + pagehide/beforeunload
+   + visibilitychange(hidden) + مهلت خروج در Main تا نوشتن در جریان تمام شود. */
+const persistWriter = createDebouncedWriter(writeRawVaultNow, PERSIST_DEBOUNCE_MS);
+
+if (typeof window !== 'undefined') {
+  const flushOnExit = () => { void persistWriter.flush(); };
+  window.addEventListener('pagehide', flushOnExit);
+  window.addEventListener('beforeunload', flushOnExit);
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') flushOnExit();
+  });
+}
+
+const objectVaultStorage: PersistStorage<{ settings: Settings; data: Data }> = {
+  getItem: async (name) => {
+    const raw = await readRawVault(name);
     lastKnownStamp = extractStamp(raw);
     /* هشدار نسخه: داده با نسخهٔ جدیدترِ برنامه نوشته شده است (T-R08-01) */
     if (lastKnownStamp && semverGreater(String(lastKnownStamp.appVersion || ''), APP_VERSION)) {
       raisePersistAlert('newer-version');
     }
-    return raw;
+    /* هم‌ارز createJSONStorage.getItem: null→null، رشتهٔ خالی→همان، رشتهٔ JSON→پارس */
+    if (!raw) return raw as any;
+    return JSON.parse(raw);
   },
-  setItem: async (name, value) => {
-    const bridge = (globalThis as any).window?.tarazmanVault;
-    /* تشخیص نوشتن نمونهٔ دیگر — سبک‌شده (PERF-QA-01): فقط «مهر» از Main خوانده می‌شود،
-       نه کل حامل. قبل: خواندن کامل vault + JSON.parse کامل در رندرر در هر ذخیره بود —
-       همه O(اندازهٔ داده) و داغ‌ترین مسیر CPU در پروفایل واقعی. معنا همان است:
-       همان مهرِ موجود در فایل با آخرین مهرِ شناخته‌شدهٔ ما مقایسه می‌شود. */
-    let storedStamp: DataStamp | null = null;
-    if (!bridge) { try { storedStamp = extractStamp(localStorage.getItem(name)); } catch { storedStamp = null; } }
-    else {
-      try {
-        const res: { ok: boolean; stamp?: DataStamp | null; error?: string } = await bridge.stamp();
-        if (res && res.ok) storedStamp = res.stamp || null;
-      } catch { storedStamp = null; }
-    }
-    const verdict = decideStampConflict(storedStamp || undefined, lastKnownStamp || undefined, APP_VERSION);
-    if (verdict === 'external-write' || verdict === 'newer-version') raisePersistAlert(verdict);
-    /* نوشتن با مهر تازه — تزریق سبک بدون JSON.parse/stringify مجدد کل حامل (PERF-QA-01).
-       مهرِ همین تازگی معلوم است؛ extractStamp دوباره روی کل حامل اجرا نمی‌شود (هم‌ارز). */
-    const stamp = makeDataStamp(INSTANCE_ID);
-    const toWrite = injectStamp(value, stamp);
-    lastKnownStamp = stamp;
-    if (!bridge) {
-      try { localStorage.setItem(name, toWrite); }
-      catch (e) { console.error('persist write failed (quota?)', e); raisePersistAlert('write'); }
-      return;
-    }
-    const res = await bridge.write(toWrite);
-    if (!res.ok) { console.error('vault write failed'); raisePersistAlert('write'); }
+  setItem: (name, value) => {
+    /* value = { state: { settings, data }, version } — stringify فقط در flush انجام می‌شود؛
+       خروجی دقیقاً همان JSON.stringify({state, version}) مسیر قبلی است (هم‌ارزی بایت‌یکسان) */
+    persistWriter.schedule(name, JSON.stringify(value));
   },
   removeItem: async (name) => {
+    persistWriter.cancel();
     const bridge = (globalThis as any).window?.tarazmanVault;
     if (!bridge) { try { localStorage.removeItem(name); } catch {} return; }
     await bridge.write('');
@@ -741,7 +780,8 @@ export const useStore = create<Store>()(
     {
       name: 'tarazman-er-v1',
       version: 7,
-      storage: createJSONStorage(() => vaultStorage),
+      /* PERF-QA-01 فاز ۲ — ذخیره‌ساز آبجکتی debounce‌شده (بایت‌یکسان با مسیر قبلی) */
+      storage: objectVaultStorage,
       /* موج ۲ (DEC-15 — رفع T-R08-01/T-R04-02): وضعیت UI خارج از persist —
          فقط data و settings در حامل داده ذخیره می‌شود (کاهش حجم + بدون وضعیت نشست دیگر نمونه) */
       partialize: (s) => persistPartialize(s as unknown as Record<string, unknown>) as any,

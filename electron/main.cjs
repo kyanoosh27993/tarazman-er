@@ -143,6 +143,11 @@ function createWindow() {
    بازیابی قدیمی: اگر vault خالی است، مقدار legacy از localStorage خوانده و مهاجرت می‌شود. */
 const VAULT_FILE = () => path.join(app.getPath('userData'), 'vault-store.txt');
 
+/* PERF-QA-01 فاز ۲ — وضعیت نوشتن vault برای کش مهر و مهلت خروج تمیز */
+let vaultStampCache = { key: '', stamp: null, encrypted: false };
+let vaultWritesInFlight = 0;
+let lastVaultWriteDoneAt = 0;
+
 /** نوشتن اتمیک: اول temp، بعد rename — قطع برنامه وسط نوشتن فایل ناقص نمی‌گذارد (A-06) */
 function atomicWriteFileSync(filePath, data) {
   const tmp = `${filePath}.tmp-${process.pid}-${Date.now()}`;
@@ -176,6 +181,15 @@ ipcMain.handle('vault:stamp', async (e) => {
   try {
     const f = VAULT_FILE();
     if (!fs.existsSync(f)) return { ok: true, stamp: null, encrypted: false };
+    /* PERF-QA-01 فاز ۲ — کش مهر بر اساس mtime+size: با debounce رندرر، تعداد فراخوانی‌های
+       مهر کم شده، اما هر فراخوانی هنوز خواندن کامل فایل + رمزگشایی کامل بود — برای حامل
+       چند ده مگابایتی در پایان ثبت انبوه سنگین است. اگر فایل از آخرین خواندن تغییر نکرده،
+       همان مهر کش‌شده برگردانده می‌شود (معنا یکسان — فایل همان است) */
+    const st = fs.statSync(f);
+    const cacheKey = `${st.mtimeMs}:${st.size}`;
+    if (vaultStampCache.key === cacheKey) {
+      return { ok: true, stamp: vaultStampCache.stamp, encrypted: vaultStampCache.encrypted };
+    }
     const raw = fs.readFileSync(f, 'utf8');
     let plain = raw;
     let encrypted = false;
@@ -188,6 +202,7 @@ ipcMain.handle('vault:stamp', async (e) => {
       const j = JSON.parse(plain);
       if (j && typeof j === 'object' && j.dataStamp && typeof j.dataStamp.savedAt === 'string') stamp = j.dataStamp;
     } catch { stamp = null; }
+    vaultStampCache = { key: cacheKey, stamp, encrypted };
     return { ok: true, stamp, encrypted };
   } catch (e2) {
     return { ok: false, error: String(e2 && e2.message || e2) };
@@ -197,6 +212,8 @@ ipcMain.handle('vault:stamp', async (e) => {
 ipcMain.handle('vault:write', async (e, value) => {
   if (!validateSender(e)) return { ok: false, error: 'sender رد شد' };
   if (!validatePayloadSize(value)) return { ok: false, error: 'payload بزرگ‌تر از سقف مجاز' };
+  /* PERF-QA-01 فاز ۲ — شمارندهٔ نوشتن در جریان برای مهلت خروج تمیز (window-all-closed) */
+  vaultWritesInFlight += 1;
   try {
     const f = VAULT_FILE();
     if (!value) { try { fs.unlinkSync(f); } catch {} return { ok: true, encrypted: false }; }
@@ -212,6 +229,10 @@ ipcMain.handle('vault:write', async (e, value) => {
     return { ok: true, encrypted };
   } catch (e2) {
     return { ok: false, error: String(e2 && e2.message || e2) };
+  } finally {
+    vaultWritesInFlight -= 1;
+    lastVaultWriteDoneAt = Date.now();
+    vaultStampCache = { key: '', stamp: null, encrypted: false }; /* کش مهر بعد از هر نوشتن باطل */
   }
 });
 
@@ -508,5 +529,14 @@ app.whenReady().then(() => {
 });
 
 app.on('window-all-closed', () => {
-  if (process.platform !== 'darwin') app.quit();
+  if (process.platform !== 'darwin') {
+    /* PERF-QA-01 فاز ۲ — مهلت خروج: نوشتن debounce-شدهٔ آخرِ رندرر ممکن است همین لحظه
+       در جریان باشد (flush روی pagehide آغاز شده)؛ تا پایان آن چند صدم ثانیه صبر می‌کنیم.
+       نوشتن اتمیک است، پس خطر خرابی فایل نیست — فقط جلوگیری از ازدست‌رفتن آخرین flush */
+    const tryQuit = () => {
+      if (vaultWritesInFlight > 0) { setTimeout(tryQuit, 100); return; }
+      app.quit();
+    };
+    setTimeout(tryQuit, 60);
+  }
 });
