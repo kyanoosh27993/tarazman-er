@@ -24,6 +24,9 @@ const path = require('path');
 const fs = require('fs');
 const { pathToFileURL } = require('url');
 const guards = require('./guards.cjs'); // پسوند صریح — require در CJS پسوند .cjs را خودکار حل نمی‌کند
+/* موج ۱۰ (v8.0.0) — لایهٔ SQLite: ثبت ردیفی write-through (ریشه‌کن‌کردن PERF-QA-01).
+   شکست هر گام → مسیر قدیمی vault بدون هیچ سکوتی ادامه می‌یابد و db:status صادقانه گزارش می‌دهد */
+const dbLayer = require('./db.cjs');
 
 const DIST = path.join(__dirname, '..', 'out');
 const ALLOWED_ORIGIN = 'app://local';
@@ -148,6 +151,9 @@ let vaultStampCache = { key: '', stamp: null, encrypted: false };
 let vaultWritesInFlight = 0;
 let lastVaultWriteDoneAt = 0;
 
+/* موج ۱۰ — شمارندهٔ apply ردیفی برای مهلت خروج تمیز (checkpoint + close بعد از پایان) */
+let dbAppliesInFlight = 0;
+
 /** نوشتن اتمیک: اول temp، بعد rename — قطع برنامه وسط نوشتن فایل ناقص نمی‌گذارد (A-06) */
 function atomicWriteFileSync(filePath, data) {
   const tmp = `${filePath}.tmp-${process.pid}-${Date.now()}`;
@@ -234,6 +240,43 @@ ipcMain.handle('vault:write', async (e, value) => {
     lastVaultWriteDoneAt = Date.now();
     vaultStampCache = { key: '', stamp: null, encrypted: false }; /* کش مهر بعد از هر نوشتن باطل */
   }
+});
+
+/* ============================================================
+   موج ۱۰ (v8.0.0) — IPCهای دیتابیس ردیفی — مرز ثابت (Rust-ready):
+   فقط پنج endpoint: read-all / apply / stamp / status / checkpoint.
+   همه با همان validateSender و سقف payload (A-05) — payload بزرگ‌تر از سقف رد می‌شود.
+   apply در Main تراکنش اتمیک better-sqlite3 است؛ شکست → پاسخ ok=false و رندرر
+   کش را commit نمی‌کند (flush بعدی همان تغییرها را دوباره می‌فرستد). */
+ipcMain.handle('db:read-all', async (e) => {
+  if (!validateSender(e)) return { ok: false, error: 'sender رد شد' };
+  return dbLayer.readAll();
+});
+
+ipcMain.handle('db:apply', async (e, diff) => {
+  if (!validateSender(e)) return { ok: false, error: 'sender رد شد' };
+  if (!validatePayloadSize(diff)) return { ok: false, error: 'payload بزرگ‌تر از سقف مجاز' };
+  dbAppliesInFlight += 1;
+  try {
+    return dbLayer.applyDiff(diff);
+  } finally {
+    dbAppliesInFlight -= 1;
+  }
+});
+
+ipcMain.handle('db:stamp', async (e) => {
+  if (!validateSender(e)) return { ok: false, error: 'sender رد شد' };
+  return dbLayer.getStamp();
+});
+
+ipcMain.handle('db:status', async (e) => {
+  if (!validateSender(e)) return { ok: false, error: 'sender رد شد' };
+  return dbLayer.status();
+});
+
+ipcMain.handle('db:checkpoint', async (e) => {
+  if (!validateSender(e)) return { ok: false, error: 'sender رد شد' };
+  return dbLayer.checkpoint();
 });
 
 /* ============================================================
@@ -452,6 +495,15 @@ app.whenReady().then(() => {
   /* موج ۲ — هویت تسک‌بار ویندوز: هم‌ارز appId در package.json */
   if (process.platform === 'win32') app.setAppUserModelId('ir.tarazman.er');
 
+  /* موج ۱۰ — راه‌اندازی دیتابیس + مهاجرت یک‌باره vault→SQLite قبل از باز شدن پنجره؛
+     در شکست، همه‌چیز مثل نسخهٔ ۷ ادامه می‌یابد (vault دست‌نخورده می‌ماند) */
+  try {
+    const st = dbLayer.init({ userData: app.getPath('userData'), vaultFile: VAULT_FILE(), safeStorage });
+    console.log('[db] init:', JSON.stringify({ active: st.active, reason: st.reason || '-', migrated: !!st.migratedFromVault }));
+  } catch (e0) {
+    console.error('[db] init crashed:', e0 && e0.message);
+  }
+
   /* QA-01 (مأموریت QA v7.2.0 — باگ واقعی با بازتولید) — «خروجی JSON» تنظیمات هیچ
      فایلی نمی‌داد: anchor-click با blob: پس از قفل ناوبری A-03 مسیر دانلود را از
      دست می‌داد و هیچ will-download handler وجود نداشت. Main مالک دانلود می‌شود:
@@ -528,9 +580,12 @@ app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') {
     /* PERF-QA-01 فاز ۲ — مهلت خروج: نوشتن debounce-شدهٔ آخرِ رندرر ممکن است همین لحظه
        در جریان باشد (flush روی pagehide آغاز شده)؛ تا پایان آن چند صدم ثانیه صبر می‌کنیم.
-       نوشتن اتمیک است، پس خطر خرابی فایل نیست — فقط جلوگیری از ازدست‌رفتن آخرین flush */
+       نوشتن اتمیک است، پس خطر خرابی فایل نیست — فقط جلوگیری از ازدست‌رفتن آخرین flush.
+       موج ۱۰ — درس هارنس (بند ۱۲ سند موج): با SQLite/WAL، خروج تمیز باید منتظر apply
+       در جریان بماند، سپس checkpoint کند و اتصال را ببندد. */
     const tryQuit = () => {
-      if (vaultWritesInFlight > 0) { setTimeout(tryQuit, 100); return; }
+      if (vaultWritesInFlight > 0 || dbAppliesInFlight > 0) { setTimeout(tryQuit, 100); return; }
+      try { dbLayer.close(); } catch {}
       app.quit();
     };
     setTimeout(tryQuit, 60);

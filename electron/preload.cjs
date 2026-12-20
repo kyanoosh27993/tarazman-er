@@ -28,3 +28,14 @@ contextBridge.exposeInMainWorld('tarazmanBackup', {
       main فایل را مقید به auto-backups رمزگشایی (safeStorage) و اعتبارسنجی می‌کند */
   read: (name) => ipcRenderer.invoke('backup:read', name),
 });
+
+contextBridge.exposeInMainWorld('tarazmanDB', {
+  /** موج ۱۰ (v8.0.0) — دیتابیس ردیفی SQLite (write-through).
+      مرز ثابت پنج‌تایی: readAll/apply/stamp/status/checkpoint — جزئیات در electron/db.cjs.
+      apply = تراکنش اتمیک upsert/delete ردیفی؛ شکست → ok=false (رندرر کش را commit نمی‌کند) */
+  readAll: () => ipcRenderer.invoke('db:read-all'),
+  apply: (diff) => ipcRenderer.invoke('db:apply', diff),
+  stamp: () => ipcRenderer.invoke('db:stamp'),
+  status: () => ipcRenderer.invoke('db:status'),
+  checkpoint: () => ipcRenderer.invoke('db:checkpoint'),
+});

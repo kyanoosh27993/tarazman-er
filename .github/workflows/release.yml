@@ -65,6 +65,13 @@ jobs:
           if (-not (Select-String -Path smoke-main.log -Pattern 'PASS BACKUP_LINK_GUARD' -Quiet)) { throw 'smoke-test: backup symlink/junction guard failed (S-01)' }
           if (-not (Select-String -Path smoke-main.log -Pattern 'PASS IPC_SENDER_REJECT' -Quiet)) { throw 'smoke-test: IPC sender validation failed' }
           if (-not (Select-String -Path smoke-main.log -Pattern 'PASS VAULT_STATUS' -Quiet)) { throw 'smoke-test: vault status IPC failed' }
+          # ---- موج ۱۰ (v8.0.0) — دیتابیس ردیفی SQLite روی اجرای واقعی ویندوز ----
+          if (-not (Select-String -Path smoke-main.log -Pattern 'PASS PRELOAD_DB_BRIDGE' -Quiet)) { throw 'smoke-test: tarazmanDB preload bridge missing' }
+          if (-not (Select-String -Path smoke-main.log -Pattern 'PASS DB_ACTIVE' -Quiet)) { throw 'smoke-test: SQLite db not active (better-sqlite3 native ABI?)' }
+          if (-not (Select-String -Path smoke-main.log -Pattern 'PASS DB_APPLY' -Quiet)) { throw 'smoke-test: row-level apply failed' }
+          if (-not (Select-String -Path smoke-main.log -Pattern 'PASS DB_READ_ALL' -Quiet)) { throw 'smoke-test: db readAll failed' }
+          if (-not (Select-String -Path smoke-main.log -Pattern 'PASS DB_DELETE' -Quiet)) { throw 'smoke-test: row-level delete failed' }
+          if (-not (Select-String -Path smoke-main.log -Pattern 'PASS DB_CHECKPOINT' -Quiet)) { throw 'smoke-test: WAL checkpoint failed' }
           if (-not (Select-String -Path smoke-main.log -Pattern 'PASS CSP_STYLE_DIRECTIVE' -Quiet)) { throw 'smoke-test: CSP style directive wrong' }
           if (-not (Select-String -Path smoke-main.log -Pattern 'PASS STYLE_ATTR_APPLIED' -Quiet)) { throw 'smoke-test: inline style blocked by CSP (P1-05 regression)' }
           if (Select-String -Path smoke-main.log -Pattern '^FAIL' -Quiet) { throw 'smoke-test: at least one step FAILED' }

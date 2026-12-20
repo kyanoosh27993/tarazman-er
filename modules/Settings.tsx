@@ -381,6 +381,8 @@ function AutoBackupStatus() {
   type BackupFile = { name: string; bytes: number; at: string; encrypted: boolean };
   const [list, setList] = useState<{ dir: string; files: BackupFile[]; status: any } | null>(null);
   const [vault, setVault] = useState<{ ok: boolean; hasData?: boolean; encrypted?: boolean; dpapi?: boolean; error?: string } | null>(null);
+  /* موج ۱۰ (v8.0.0) — وضعیت دیتابیس ردیفی: نوع ذخیره‌ساز + وضعیت مهاجرت، صادقانه */
+  const [db, setDb] = useState<{ active?: boolean; path?: string; bytes?: number; walBytes?: number; reason?: string; migratedFromVault?: { at?: string; renamed?: boolean } | null } | null>(null);
   const [busyName, setBusyName] = useState<string | null>(null);
   const [restoring, setRestoring] = useState(false);
 
@@ -395,6 +397,10 @@ function AutoBackupStatus() {
     const vb = (globalThis as any).window?.tarazmanVault;
     if (vb?.status) {
       try { const s = await vb.status(); setVault(s); } catch { setVault({ ok: false, error: 'خطای IPC' }); }
+    }
+    const dbb = (globalThis as any).window?.tarazmanDB;
+    if (dbb?.status) {
+      try { const s = await dbb.status(); setDb(s); } catch { setDb({ active: false, reason: 'خطای IPC' }); }
     }
   }, []);
   useEffect(() => { void load(); }, [load]);
@@ -437,6 +443,30 @@ function AutoBackupStatus() {
 
   return (
     <div style={{ marginTop: 10, display: 'flex', flexDirection: 'column', gap: 8 }}>
+      {/* ---------- موج ۱۰ — نوع ذخیره‌ساز + وضعیت مهاجرت (بند ۶ سند موج) ---------- */}
+      {db && (
+        <div className="hint-box" style={{ borderColor: db.active ? 'var(--ok)' : 'var(--danger)' }}>
+          <b>نوع ذخیره‌ساز</b>
+          <div style={{ marginTop: 6, lineHeight: 2 }}>
+            {db.active ? (
+              <>
+                <span style={{ color: 'var(--ok)' }}><b>SQLite (WAL) — ثبت ردیفی write-through ✓</b></span>
+                {' '}- هزینهٔ ثبت هر رکورد ثابت است و به اندازهٔ داده وابسته نیست.
+                <br />
+                مهاجرت از حامل JSON: {db.migratedFromVault
+                  ? <span style={{ color: 'var(--ok)' }}>انجام شد ✓ (حامل قبلی با پسوند .migrated-v7 حفظ شده — بازگشت ممکن است)</span>
+                  : 'بدون نیاز (دیتابیس از قبل موجود بود)'}
+                <br />
+                حجم پایگاه‌داده: {Math.max(1, Math.round((db.bytes || 0) / 1024))}KB{db.walBytes ? ` + WAL ${Math.max(1, Math.round(db.walBytes / 1024))}KB` : ''}
+              </>
+            ) : (
+              <span style={{ color: 'var(--danger)' }}>
+                <b>JSON vault (مسیر قدیمی)</b> — SQLite فعال نشد: {db.reason || 'پل دیتابیس در دسترس نیست'} — این وضعیت پنهان نمی‌شود؛ داده از حامل قدیمی امن است
+              </span>
+            )}
+          </div>
+        </div>
+      )}
       {/* ---------- P1-03 — وضعیت رمزنگاری، صادقانه ---------- */}
       <div className="hint-box" style={{ borderColor: 'var(--ok)' }}>
         <b>وضعیت رمزنگاری ذخیره‌سازی</b>

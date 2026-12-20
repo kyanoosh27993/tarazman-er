@@ -68,6 +68,36 @@ app.whenReady().then(async () => {
     } catch {}
     step('VAULT_STATUS', vstatOk, `res=${String(vstat).slice(0, 80)}`);
 
+    /* ---------- موج ۱۰ (v8.0.0) — دیتابیس ردیفی SQLite روی اجرای واقعی ---------- */
+    const dbBridgeOk = await wc.executeJavaScript('typeof window.tarazmanDB === "object" && ["readAll","apply","stamp","status","checkpoint"].every(k => typeof window.tarazmanDB[k] === "function") ? 1 : 0');
+    step('PRELOAD_DB_BRIDGE', dbBridgeOk === 1, `tarazmanDB=${dbBridgeOk}`);
+    const dbStatRaw = await wc.executeJavaScript('window.tarazmanDB.status().then(r => JSON.stringify(r)).catch(e => "ERR:" + e)');
+    let dbStat = null;
+    try { dbStat = JSON.parse(dbStatRaw); } catch {}
+    step('DB_ACTIVE', !!dbStat && dbStat.active === true, `path=${(dbStat?.path || '').split(/[\\/]/).pop()} reason=${dbStat?.reason || '-'}`);
+    const DB_DIFF = JSON.stringify({
+      upserts: { partners: [
+        { id: 'smoke-db-1', ord: 0, payload: JSON.stringify({ id: 'smoke-db-1', code: 'SMOKE-1', title: 'smoke', type: 'customer', nationalId: '6260000000001', phone: '', address: '' }), proj: { date: null, kind: 'customer', no: 'SMOKE-1', ref1: '6260000000001', ref2: null } },
+        { id: 'smoke-db-2', ord: 1, payload: JSON.stringify({ id: 'smoke-db-2', code: 'SMOKE-2', title: 'smoke2', type: 'supplier', nationalId: '6260000000002', phone: '', address: '' }), proj: { date: null, kind: 'supplier', no: 'SMOKE-2', ref1: '6260000000002', ref2: null } },
+      ] }, deletes: {}, objs: {}, stamp: { appVersion: 'smoke', schemaVersion: 7, savedAt: new Date().toISOString(), instanceId: 'smoke' },
+    });
+    const dbApplyRes = await wc.executeJavaScript(`window.tarazmanDB.apply(${DB_DIFF}).then(r => JSON.stringify(r)).catch(e => "ERR:" + e)`);
+    let dbApply = null;
+    try { dbApply = JSON.parse(dbApplyRes); } catch {}
+    step('DB_APPLY', !!dbApply && dbApply.ok === true, `err=${dbApply?.error || '-'}`);
+    const dbReadRes = await wc.executeJavaScript('window.tarazmanDB.readAll().then(r => JSON.stringify({ ok: r.ok, partners: r.counts && r.counts.partners, seeded: r.seeded })).catch(e => "ERR:" + e)');
+    let dbRead = null;
+    try { dbRead = JSON.parse(dbReadRes); } catch {}
+    step('DB_READ_ALL', !!dbRead && dbRead.ok === true && dbRead.partners >= 2, `partners=${dbRead?.partners} seeded=${dbRead?.seeded}`);
+    const dbCleanRes = await wc.executeJavaScript(`window.tarazmanDB.apply(${JSON.stringify({ upserts: {}, deletes: { partners: ['smoke-db-1', 'smoke-db-2'] }, objs: {}, stamp: { appVersion: 'smoke', schemaVersion: 7, savedAt: new Date().toISOString(), instanceId: 'smoke' } })}).then(r => JSON.stringify(r)).catch(e => "ERR:" + e)`);
+    let dbClean = null;
+    try { dbClean = JSON.parse(dbCleanRes); } catch {}
+    step('DB_DELETE', !!dbClean && dbClean.ok === true, `err=${dbClean?.error || '-'}`);
+    const dbChkRes = await wc.executeJavaScript('window.tarazmanDB.checkpoint().then(r => JSON.stringify(r)).catch(e => "ERR:" + e)');
+    let dbChk = null;
+    try { dbChk = JSON.parse(dbChkRes); } catch {}
+    step('DB_CHECKPOINT', !!dbChk && dbChk.ok === true, `err=${dbChk?.error || '-'}`);
+
     // CSP در DOM اعمال شده؟ + دستورالعمل style-src (P1-05)
     const cspContent = await wc.executeJavaScript('(document.querySelector(\'meta[name="Content-Security-Policy"]\') || document.querySelector(\'meta[http-equiv="Content-Security-Policy"]\'))?.getAttribute(\'content\') || ""');
     step('CSP_META', !!cspContent, `len=${(cspContent || '').length}`);
@@ -216,8 +246,9 @@ app.whenReady().then(async () => {
     await new Promise(r => setTimeout(r, 800));
     const rej1 = await win2.webContents.executeJavaScript('window.tarazmanBackup.read("x.json").then(r => JSON.stringify(r)).catch(e => "ERR:" + e)');
     const rej2 = await win2.webContents.executeJavaScript('window.tarazmanVault.status().then(r => JSON.stringify(r)).catch(e => "ERR:" + e)');
+    const rej3 = await win2.webContents.executeJavaScript('window.tarazmanDB.apply({}).then(r => JSON.stringify(r)).catch(e => "ERR:" + e)');
     const isRejected = (s) => { try { const p = JSON.parse(s); return p.ok === false && String(p.error).includes('sender'); } catch { return false; } };
-    step('IPC_SENDER_REJECT', isRejected(rej1) && isRejected(rej2), `backup:read=${isRejected(rej1)} vault:status=${isRejected(rej2)}`);
+    step('IPC_SENDER_REJECT', isRejected(rej1) && isRejected(rej2) && isRejected(rej3), `backup:read=${isRejected(rej1)} vault:status=${isRejected(rej2)} db:apply=${isRejected(rej3)}`);
 
     done(failed ? 1 : 0);
   } catch (e) {

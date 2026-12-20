@@ -2,6 +2,29 @@
 
 <p dir="rtl">تمام تغییرات هر نسخه، مو به مو — به‌همراه فایل‌های ساخته‌شده/تغییریافته و نقطه ادامه کار.</p>
 
+## نسخه ۸.۰.۰ — موج ۱۰: مهاجرت لایه ذخیره‌سازی به SQLite (ریشه‌کن‌کردن PERF-QA-01) (۱۴۰۵/۱۰/۰۱)
+
+### تغییر معماری (طرح: docs/roadmap/wave-10-sqlite.md — گزارش: docs/reports/WAVE-10-REPORT.md)
+- **حامل JSON یکپارچه → SQLite (better-sqlite3، Main، WAL) با ثبت ردیفی write-through**: هزینهٔ هر ثبت از O(اندازهٔ کل داده) به O(همان رکورد) — ریشهٔ PERF-QA-01 برای همیشه حذف شد. Zustand حالت حافظه می‌ماند؛ hydrate از `db:read-all`؛ مسیر قدیمی vault فقط fallback/مهاجرت است.
+- **مهاجرت یک‌باره و خودکار**: اولین اجرای v8، vault موجود را می‌خواند، در یک تراکنش به ۳۳ جدول می‌ریزد، آن را به `vault-store.txt.migrated-v7` تغییرنام می‌دهد (حذف نمی‌شود — بازگشت ممکن) و DB را می‌سازد. شکست هر گام → ادامهٔ صادقانه با مسیر قدیمی (هیچ سکوتی نیست).
+- **مرز ثابت IPC (Rust-ready)**: فقط پنج endpoint — `db:read-all / db:apply / db:stamp / db:status / db:checkpoint` — با همان validateSender و سقف payload. اگر روزی بایندینگ Rust لازم شد فقط `electron/db.cjs` عوض می‌شود.
+- **مهر داده روی جدول meta** با همان معنای dataStamp (ضدتضاد دو نمونه — T-R01-01)؛ خروج تمیز با checkpoint (درس هارنس بند ۱۲).
+- **UI تنظیمات**: نمایش «نوع ذخیره‌ساز: SQLite (WAL)» + وضعیت مهاجرت + حجم DB/WAL — صادقانه در هر دو حالت.
+
+### سنجه‌های پذیرش — همه سبز (شواهد واقعی در WAVE-10-REPORT)
+- هم‌ارزی بایت‌یکسان خروجی JSON قبل/بعد از مهاجرت روی **فیکسچر واقعی ۸.۶MB مأموریت QA** (کل شیء + تک‌تک موجودیت‌ها) · بازرس یکپارچگی: **صفر خرابی**
+- ثبت انبوه در نقاط ۱۰/۵۰/۱۰۰٪ اندازهٔ داده: هر دستهٔ ۱۵۰تایی ۶-۱۴ms ⇒ **~۰.۰۴-۰.۰۹ms/رکورد** (v7.4.0: ~۳-۴s/رکورد) — مستقل از اندازهٔ داده
+- مهاجرت واقعی ۸.۶MB / ۱۷٬۴۴۵ ردیف / ۳۳ جدول: **۲۲۸ms** — شمارش‌ها == حقیقت نهایی UI (۵٬۵۰۹/۵٬۲۴۸/۳٬۰۰۰/۲٬۱۰۲/۶۰۰/۶۲/۲۰)
+- بوت واقعی الکترون با vault واقعی: migration OK + active:true + آزمون زندهٔ CDP (خواندن/نوشتن/حذف از رندرر واقعی) + خروج تمیز با checkpoint
+- ۲۳۸/۲۳۸ تست سبز (۲۱۱ قبلی + ۲۷ جدید) + ۴ تست فیکسچر واقعی + tsc=0 + build=0
+
+### فایل‌ها
+- جدید: `lib/dbSchema.ts`، `electron/db.cjs`، `tests/db-schema.test.ts`، `tests/db-migrate.test.ts`، `tests/db-real-fixture.test.ts`، `scripts/db-perf-check.cjs`، `scripts/qa/db-live-verify.cjs`، `docs/reports/WAVE-10-REPORT.md`
+- تغییر: `lib/store.ts` (write-through + hydrate DB)، `lib/persistDebounce.ts` (generic)، `electron/main.cjs`، `electron/preload.cjs`، `modules/Settings.tsx`، `package.json` (v8.0.0 + پکیجینگ native)، `.github/workflows/release.yml` + `scripts/smoke-main.cjs` (۶ گام DB روی ویندوز)
+
+### یافته‌ها
+- PERF-QA-01 **بسته شد به‌صورت ریشه‌ای** (فاز ۳ = موج ۱۰): فاکتور بهبود ثبت انبوه در اندازهٔ کامل داده ~۴۰,۰۰۰× (۳-۴s → ~۰.۰۶ms/رکورد)
+- ماژول native ویندوز: باینری N-API با `asarUnpack` و rebuild الکترون‌بیلدر؛ gate انتشار با smoke واقعی ویندوز بسته می‌شود
 ## نسخه ۷.۵.۰ — انتشار تجاری (۱۴۰۵/۱۰/۰۱) — چرخهٔ کامل ۹ فاز با شواهد
 
 این نسخه بر پایهٔ مأموریت جامع اصلاح/تکمیل/QA/انتشار اجرا شد — همهٔ فازها با تست واقعی، هارنس UI و CI بسته شدند:

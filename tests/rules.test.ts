@@ -687,7 +687,7 @@ describe('موج ۲ — زیرساخت dataStamp / partialize / پشتیبان (
 
   it('decideStampConflict: داده از نسخهٔ جدیدتر → newer-version', () => {
     const lastKnown = makeDataStamp('inst-A', '2026-01-01T10:00:00.000Z');
-    const stored = { ...makeDataStamp('inst-B', '2026-01-01T10:00:00.000Z'), appVersion: '8.0.0' };
+    const stored = { ...makeDataStamp('inst-B', '2026-01-01T10:00:00.000Z'), appVersion: '9.0.0' };
     expect(decideStampConflict(stored, lastKnown)).toBe('newer-version');
     // نسخهٔ قدیمی‌تر نمونهٔ دیگر → فقط external-write (نه newer)
     const older = { ...makeDataStamp('inst-B', '2026-01-01T11:00:00.000Z'), appVersion: '6.1.0' };

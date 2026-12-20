@@ -18,8 +18,9 @@ import {
 import { todayStr, todayJ, fmtJ } from './jalali';
 import {
   APP_VERSION, DataStamp, makeDataStamp, extractStamp, decideStampConflict,
-  injectStamp, semverGreater, persistPartialize, PERSIST_UI_KEYS, StampVerdict,
+  injectStamp, semverGreater, persistPartialize, PERSIST_UI_KEYS, StampVerdict, SCHEMA_VERSION,
 } from './dataStamp';
+import { EntityCache, buildDataFromRows } from './dbSchema';
 
 export type Settings = {
   openMode: 'mdi' | 'single';
@@ -671,8 +672,78 @@ const writeRawVaultNow = async (name: string, value: string) => {
    + visibilitychange(hidden) + مهلت خروج در Main تا نوشتن در جریان تمام شود. */
 const persistWriter = createDebouncedWriter(writeRawVaultNow, PERSIST_DEBOUNCE_MS);
 
+/* ---------- موج ۱۰ (v8.0.0) — write-through ردیفی روی SQLite ----------
+   هدف ریشه‌کن‌کردن PERF-QA-01: ثبت هر رکورد O(همان رکورد) است، نه O(اندازهٔ کل داده).
+   حالت اجرا همچنان در Zustand حافظه است؛ هر تغییر state در flush با diff مرجع‌محور
+   (lib/dbSchema.ts) فقط رکوردهای واقعاً تغییرکرده با یک IPC (db:apply) و یک تراکنش
+   اتمیک در Main نوشته می‌شوند. حامل JSON فقط برای مرورگر/دیو (بدون پل) باقی است.
+   مرز IPC ثابت (Rust-ready — تصمیم کارفرما): read-all / apply / stamp / status / checkpoint.
+   هم‌ارزی: خروجی پشتیبان پس از hydrate از DB بایت‌یکسان با مسیر vault است (تست واقعی
+   روی فیکسچر ۸.۶MB در tests/db-migrate.test.ts قفل شده است). */
+type DbReadAllResult = {
+  ok: boolean; error?: string; seeded?: boolean; schemaDbVersion?: number;
+  entities?: Record<string, { ord: number; payload: string }[]>;
+  objs?: Record<string, unknown>;
+  counts?: Record<string, number>;
+  stamp?: DataStamp | null;
+};
+type DbBridge = {
+  readAll: () => Promise<DbReadAllResult>;
+  apply: (diff: unknown) => Promise<{ ok: boolean; error?: string }>;
+  stamp: () => Promise<{ ok: boolean; stamp?: DataStamp | null }>;
+  status: () => Promise<{ active?: boolean; reason?: string; path?: string; bytes?: number; walBytes?: number }>;
+  checkpoint: () => Promise<{ ok: boolean }>;
+};
+const dbBridge = (): DbBridge | null => (globalThis as any).window?.tarazmanDB || null;
+
+let dbMode = false; /* true پس از hydrate موفق از دیتابیس */
+let dbCache: EntityCache | null = null;
+let dbLastSettings: unknown = null;
+
+/** نوشتن ردیفی «همین حالا» — diff مرجع‌محور + apply اتمیک + مهر روی meta:
+ *  معنای مهر دقیقاً همان مسیر vault است (decideStampConflict با meta.dataStamp).
+ *  اگر apply شکست بخورد، کش commit نمی‌شود و flush بعدی همان تغییرها را دوباره می‌فرستد. */
+const writeDbDiffNow = async (_name: string, value: { data: Record<string, unknown>; settings: unknown }) => {
+  const bridge = dbBridge();
+  if (!bridge || !dbCache) return;
+  const { diff, commit } = dbCache.diff(value.data);
+  const settingsChanged = value.settings !== dbLastSettings;
+  if (!diff.stats.upserts && !diff.stats.deletes && !diff.stats.objs && !settingsChanged) return;
+  /* تشخیص نوشتن نمونهٔ دیگر — همان قرارداد vault: مقایسه مهر meta با آخرین مهر شناخته‌شده */
+  let storedStamp: DataStamp | null = null;
+  try {
+    const res = await bridge.stamp();
+    if (res && res.ok) storedStamp = res.stamp || null;
+  } catch { storedStamp = null; }
+  const verdict = decideStampConflict(storedStamp || undefined, lastKnownStamp || undefined, APP_VERSION);
+  if (verdict === 'external-write' || verdict === 'newer-version') raisePersistAlert(verdict);
+  const objs: Record<string, unknown> = {};
+  for (const k of diff.objs) objs[k] = value.data[k];
+  if (settingsChanged) objs.settings = value.settings;
+  const stamp = makeDataStamp(INSTANCE_ID);
+  const res = await bridge.apply({ upserts: diff.upserts, deletes: diff.deletes, objs, stamp });
+  if (!res || !res.ok) {
+    console.error('db apply failed', res && res.error);
+    raisePersistAlert('write');
+    return;
+  }
+  commit();
+  dbLastSettings = value.settings;
+  lastKnownStamp = stamp;
+};
+
+const dbWriter = createDebouncedWriter<{ data: Record<string, unknown>; settings: unknown }>(writeDbDiffNow, PERSIST_DEBOUNCE_MS);
+
 if (typeof window !== 'undefined') {
-  const flushOnExit = () => { void persistWriter.flush(); };
+  const flushOnExit = () => {
+    void persistWriter.flush();
+    if (dbMode) {
+      void dbWriter.flush().then(() => {
+        const b = dbBridge();
+        if (b) { void b.checkpoint().catch(() => {}); }
+      }).catch(() => {});
+    }
+  };
   window.addEventListener('pagehide', flushOnExit);
   window.addEventListener('beforeunload', flushOnExit);
   document.addEventListener('visibilitychange', () => {
@@ -682,6 +753,32 @@ if (typeof window !== 'undefined') {
 
 const objectVaultStorage: PersistStorage<{ settings: Settings; data: Data }> = {
   getItem: async (name) => {
+    /* ---------- موج ۱۰ — مسیر دیتابیس ردیفی (اولویت) ----------
+       hydrate اولیه از db:read-all (فقط payloadهای رکورد — بدون stringify کل حامل).
+       در نبود پل/شکست → مسیر قدیمی vault بدون هیچ تغییر رفتاری ادامه می‌یابد. */
+    const dbb = dbBridge();
+    if (dbb) {
+      try {
+        const res = await dbb.readAll();
+        if (res && res.ok) {
+          dbMode = true;
+          const data = fillMissing(buildDataFromRows(res.entities || {}, res.objs || null) as Partial<Data>) as Data;
+          const stored = (res.objs && (res.objs as Record<string, unknown>).settings) || null;
+          const settings: Settings = stored ? { ...defaultSettings, ...(stored as Settings) } : defaultSettings;
+          lastKnownStamp = (res.stamp as DataStamp | null) || null;
+          /* هشدار نسخه: داده با نسخهٔ جدیدترِ برنامه نوشته شده است (T-R08-01 — همان قرارداد vault) */
+          if (lastKnownStamp && semverGreater(String(lastKnownStamp.appVersion || ''), APP_VERSION)) {
+            raisePersistAlert('newer-version');
+          }
+          dbCache = new EntityCache(data as unknown as Record<string, unknown>);
+          dbLastSettings = settings;
+          return { state: { settings, data }, version: SCHEMA_VERSION } as any;
+        }
+      } catch (e) {
+        console.error('db read-all failed — vault fallback', e);
+        dbMode = false;
+      }
+    }
     const raw = await readRawVault(name);
     lastKnownStamp = extractStamp(raw);
     /* هشدار نسخه: داده با نسخهٔ جدیدترِ برنامه نوشته شده است (T-R08-01) */
@@ -693,11 +790,24 @@ const objectVaultStorage: PersistStorage<{ settings: Settings; data: Data }> = {
     return JSON.parse(raw);
   },
   setItem: (name, value) => {
+    if (dbMode) {
+      /* موج ۱۰ — ثبت ردیفی: diff در لحظه flush محاسبه می‌شود (latest-wins روی مرجع داده)؛
+         خروجی بایت‌یکسان با مسیر vault در پشتیبان‌ها حفظ می‌شود (payload رکورد = stringify دقیق) */
+      dbWriter.schedule(name, { data: (value as any).state.data, settings: (value as any).state.settings });
+      return;
+    }
     /* value = { state: { settings, data }, version } — stringify فقط در flush انجام می‌شود؛
        خروجی دقیقاً همان JSON.stringify({state, version}) مسیر قبلی است (هم‌ارزی بایت‌یکسان) */
     persistWriter.schedule(name, JSON.stringify(value));
   },
   removeItem: async (name) => {
+    if (dbMode) {
+      /* مسیر دیتابیس: پاک‌سازی کامل به معنی خالی‌کردن جدول‌ها در apply بعدی است؛
+         persist.removeItem فقط توسط clearStorage فراخوانی می‌شود که در برنامه استفاده نشده است */
+      dbWriter.cancel();
+      dbCache = new EntityCache(null);
+      return;
+    }
     persistWriter.cancel();
     const bridge = (globalThis as any).window?.tarazmanVault;
     if (!bridge) { try { localStorage.removeItem(name); } catch {} return; }

@@ -1,0 +1,358 @@
+/* ============================================================
+   موج ۱۰ (v8.0.0) — لایهٔ SQLite در Main (write-through ردیفی)
+   ------------------------------------------------------------
+   ریشه‌کن‌کردن PERF-QA-01: حامل JSON هر ذخیره = stringify کل + IPC کل + نوشتن کل فایل
+   (O(اندازهٔ داده))؛ اینجا هر تغییر = INSERT/DELETE همان رکوردها در تراکنش واحد
+   (O(رکوردهای تغییرکرده)) با WAL و ایندکس‌های داغ.
+   مرز ثابت IPC (قرارداد Rust-ready — کارفرما ۱۴۰۵/۱۰/۰۱):
+     db:read-all / db:apply / db:stamp / db:status / db:checkpoint — فقط همین پنج.
+   مهاجرت یک‌باره: اولین اجرای v8 اگر vault موجود باشد آن را می‌خواند، به جدول‌ها
+   می‌ریزد، vault را به vault-store.txt.migrated-v7 تغییرنام می‌دهد (بدون حذف —
+   بازگشت ممکن؛ بند ۱۲ سند موج ۱۰) و meta.seed را می‌نویسد.
+   اگر better-sqlite3 در دسترس نباشد یا هر گام شکست بخورد، برنامه با مسیر قدیمی vault
+   ادامه می‌دهد و db:status صادقانه active=false گزارش می‌کند — هیچ سکوتی نیست.
+   DDL و فهرست موجودیت‌ها آینهٔ lib/dbSchema.ts است؛ تست هم‌ارزی برابری این دو را
+   قفل می‌کند (tests/db-schema.test.ts). */
+
+const fs = require('fs');
+const path = require('path');
+
+/* بارگذاری نرم — نبود ماژول native هرگز Main را نمی‌بندد */
+let Database = null;
+try { Database = require('better-sqlite3'); } catch (e) { Database = null; }
+
+/* آینهٔ lib/dbSchema.ts — تست برابری قفل می‌کند */
+const DATA_ENTITIES = [
+  'accounts', 'sanads', 'treasuries', 'items', 'partners', 'invoices', 'checks', 'petty',
+  'employees', 'payrolls', 'proformas', 'invCounts', 'moadian', 'reminders', 'smsLog',
+  'floatGroups', 'floats', 'verifiers', 'roles', 'users', 'warehouses', 'wareMoves',
+  'currencies', 'guarantees', 'checkbooks', 'productions', 'itemGroups', 'itemSubs',
+  'itemCats', 'auditLog', 'purchaseRequests', 'dayConfirms', 'attendance',
+];
+const APPLY_OBJ_KEYS = ['settings', 'company', 'wooCfg', 'smsCfg', 'counters'];
+const SCHEMA_DB_VERSION = 1;
+
+const tableFor = (e) => `t_${e}`;
+const sOrNull = (v) => {
+  if (v === undefined || v === null) return null;
+  const t = String(v);
+  return t.length ? t.slice(0, 512) : null;
+};
+/* آینهٔ PROJECTIONS در dbSchema.ts — برای مهاجرت (رندرر هنوز بالا نیامده) */
+const PROJ = {
+  accounts: (r) => [null, null, sOrNull(r.code), sOrNull(r.parentId), null],
+  sanads: (r) => [sOrNull(r.date), null, sOrNull(r.no), sOrNull(r.aatf), null],
+  treasuries: (r) => [sOrNull(r.date), sOrNull(r.type), sOrNull(r.no), sOrNull(r.treasuryAccId), sOrNull(r.counterAccId)],
+  items: (r) => [null, null, sOrNull(r.code), sOrNull(r.catId), sOrNull(r.barcode)],
+  partners: (r) => [null, sOrNull(r.type), sOrNull(r.code), sOrNull(r.nationalId), null],
+  invoices: (r) => [sOrNull(r.date), sOrNull(r.kind), sOrNull(r.no), sOrNull(r.partnerId), null],
+  checks: (r) => [sOrNull(r.dueDate), sOrNull(r.kind), sOrNull(r.no), sOrNull(r.partnerId), sOrNull(r.status)],
+  petty: (r) => [sOrNull(r.date), sOrNull(r.type), sOrNull(r.no), sOrNull(r.accountId), null],
+  employees: (r) => [null, null, sOrNull(r.code), sOrNull(r.nationalId), null],
+  payrolls: (r) => [sOrNull(r.date), null, sOrNull(r.yearMonth), null, null],
+  proformas: (r) => [sOrNull(r.date), sOrNull(r.kind), sOrNull(r.no), sOrNull(r.partnerId), null],
+  invCounts: (r) => [sOrNull(r.date), null, sOrNull(r.no), null, null],
+  moadian: (r) => [sOrNull(r.date), sOrNull(r.kind), sOrNull(r.no), sOrNull(r.invoiceId), null],
+  reminders: (r) => [sOrNull(r.date), sOrNull(r.source), null, null, null],
+  smsLog: (r) => [sOrNull(r.date), null, null, sOrNull(r.phone), null],
+  floatGroups: null,
+  floats: (r) => [null, null, sOrNull(r.code), sOrNull(r.groupId), null],
+  verifiers: null,
+  roles: null,
+  users: (r) => [null, r.active ? 'active' : 'off', sOrNull(r.username), sOrNull(r.roleId), null],
+  warehouses: (r) => [null, null, sOrNull(r.code), null, null],
+  wareMoves: (r) => [sOrNull(r.date), sOrNull(r.kind), sOrNull(r.no), sOrNull(r.warehouseId), sOrNull(r.itemId)],
+  currencies: (r) => [sOrNull(r.date), null, sOrNull(r.code), null, null],
+  guarantees: (r) => [sOrNull(r.date), sOrNull(r.type), sOrNull(r.no), sOrNull(r.kind), null],
+  checkbooks: (r) => [sOrNull(r.date), null, sOrNull(r.no), sOrNull(r.bankAccId), null],
+  productions: (r) => [sOrNull(r.date), null, sOrNull(r.no), sOrNull(r.productItemId), null],
+  itemGroups: (r) => [null, null, sOrNull(r.code), sOrNull(r.warehouseId), null],
+  itemSubs: (r) => [null, null, sOrNull(r.code), sOrNull(r.groupId), null],
+  itemCats: (r) => [null, null, sOrNull(r.code), sOrNull(r.subId), null],
+  auditLog: (r) => [sOrNull(r.at), sOrNull(r.action), null, sOrNull(r.entity), null],
+  purchaseRequests: (r) => [sOrNull(r.date), sOrNull(r.status), sOrNull(r.no), sOrNull(r.itemId), null],
+  dayConfirms: (r) => [sOrNull(r.date), sOrNull(r.kind), null, null, null],
+  attendance: (r) => [null, null, sOrNull(r.yearMonth), sOrNull(r.empId), null],
+};
+
+const recIdCjs = (r, entity, ord) => {
+  if (r && typeof r === 'object' && typeof r.id === 'string' && r.id) return r.id;
+  return `idx:${entity}:${ord}`;
+};
+
+function buildDdl() {
+  const stmts = [
+    `CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)`,
+    ...DATA_ENTITIES.map((e) =>
+      `CREATE TABLE IF NOT EXISTS ${tableFor(e)} (id TEXT PRIMARY KEY, ord INTEGER NOT NULL, date TEXT, kind TEXT, no TEXT, ref1 TEXT, ref2 TEXT, payload TEXT NOT NULL)`),
+  ];
+  for (const e of DATA_ENTITIES) {
+    if (!PROJ[e]) continue;
+    stmts.push(`CREATE INDEX IF NOT EXISTS ix_${tableFor(e)}_date ON ${tableFor(e)}(date)`);
+    stmts.push(`CREATE INDEX IF NOT EXISTS ix_${tableFor(e)}_kind ON ${tableFor(e)}(kind)`);
+    stmts.push(`CREATE INDEX IF NOT EXISTS ix_${tableFor(e)}_no ON ${tableFor(e)}(no)`);
+    stmts.push(`CREATE INDEX IF NOT EXISTS ix_${tableFor(e)}_ref1 ON ${tableFor(e)}(ref1)`);
+    stmts.push(`CREATE INDEX IF NOT EXISTS ix_${tableFor(e)}_ref2 ON ${tableFor(e)}(ref2)`);
+  }
+  stmts.push(`CREATE INDEX IF NOT EXISTS ix_t_sanads_aatf ON t_sanads(ref1)`);
+  return stmts;
+}
+
+/* ---------------- وضعیت لایه ---------------- */
+let db = null;
+let dbPath = '';
+let status = { active: false, reason: 'init نشده', path: '', bytes: 0, walBytes: 0, schemaDbVersion: 0, migratedFromVault: null };
+let stmtCache = new Map();
+
+function logErr(scope, err) {
+  try { console.error('[db]', scope, err && err.message || err); } catch {}
+}
+
+function prep(sql) {
+  let st = stmtCache.get(sql);
+  if (!st) { st = db.prepare(sql); stmtCache.set(sql, st); }
+  return st;
+}
+
+function metaGet(key) {
+  const row = prep('SELECT value FROM meta WHERE key = ?').get(key);
+  return row ? row.value : null;
+}
+function metaSet(key, value) {
+  prep('INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(key, value);
+}
+
+/* ---------------- مهاجرت از vault ---------------- */
+function readVaultPlain(vaultFile, safeStorage) {
+  let raw;
+  try { raw = fs.readFileSync(vaultFile, 'utf8'); } catch { return null; }
+  try {
+    if (raw.startsWith('enc:v1:')) {
+      if (!safeStorage || !safeStorage.isEncryptionAvailable()) return { err: 'رمزگشایی vault ممکن نیست — DPAPI در دسترس نیست' };
+      return { plain: safeStorage.decryptString(Buffer.from(raw.slice(7), 'base64')) };
+    }
+    return { plain: raw }; // سازگاری plaintext قدیمی
+  } catch (e) {
+    return { err: String(e && e.message || e) };
+  }
+}
+
+function migrateFromVault(vaultFile, safeStorage) {
+  const r = readVaultPlain(vaultFile, safeStorage);
+  if (r.err || !r.plain) {
+    if (r.err) logErr('migrate:vault-read', r.err);
+    return { migrated: false, reason: r.err || 'vault خوانده نشد' };
+  }
+  let payload;
+  try { payload = JSON.parse(r.plain); } catch (e) { logErr('migrate:parse', e); return { migrated: false, reason: 'JSON vault نامعتبر است' }; }
+  const data = payload && payload.state && payload.state.data;
+  if (!data || typeof data !== 'object') return { migrated: false, reason: 'ساختار vault بدون state.data' };
+
+  const counts = {};
+  const tx = db.transaction(() => {
+    for (const e of DATA_ENTITIES) {
+      const list = Array.isArray(data[e]) ? data[e] : [];
+      const proj = PROJ[e] || (() => [null, null, null, null, null]);
+      const ins = prep(`INSERT INTO ${tableFor(e)} (id, ord, date, kind, no, ref1, ref2, payload) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(id) DO UPDATE SET ord = excluded.ord, date = excluded.date, kind = excluded.kind, no = excluded.no, ref1 = excluded.ref1, ref2 = excluded.ref2, payload = excluded.payload`);
+      for (let i = 0; i < list.length; i++) {
+        const rec = list[i];
+        const [date, kind, no, ref1, ref2] = proj(rec || {});
+        ins.run(recIdCjs(rec, e, i), i, date, kind, no, ref1, ref2, JSON.stringify(rec ?? null));
+      }
+      counts[e] = list.length;
+    }
+    if (payload.state && payload.state.settings) metaSet('obj:settings', JSON.stringify(payload.state.settings));
+    for (const o of ['company', 'wooCfg', 'smsCfg', 'counters']) {
+      if (data[o] !== undefined) metaSet('obj:' + o, JSON.stringify(data[o]));
+    }
+    if (payload.dataStamp && typeof payload.dataStamp === 'object') metaSet('dataStamp', JSON.stringify(payload.dataStamp));
+    metaSet('migratedFromVaultAt', new Date().toISOString());
+    metaSet('migratedCounts', JSON.stringify(counts));
+    metaSet('schemaDbVersion', String(SCHEMA_DB_VERSION));
+    metaSet('seed', '1');
+  });
+  tx();
+  /* بازگشت ممکن — vault حذف نمی‌شود، فقط تغییرنام (بند ۱۲ سند موج ۱۰) */
+  let renamed = false;
+  try { fs.renameSync(vaultFile, vaultFile + '.migrated-v7'); renamed = true; } catch (e) { logErr('migrate:rename', e); }
+  return { migrated: true, counts, renamed };
+}
+
+/* ---------------- راه‌اندازی ---------------- */
+function init({ userData, vaultFile, safeStorage }) {
+  stmtCache = new Map();
+  dbPath = path.join(userData, 'tarazman-er.db');
+  status = { active: false, reason: '', path: dbPath, bytes: 0, walBytes: 0, schemaDbVersion: 0, migratedFromVault: null };
+  if (!Database) {
+    status.reason = 'ماژول better-sqlite3 در دسترس نیست — ادامه با حامل JSON (مسیر قدیمی)';
+    logErr('init', status.reason);
+    return status;
+  }
+  try {
+    fs.mkdirSync(userData, { recursive: true });
+    db = new Database(dbPath);
+    db.pragma('journal_mode = WAL');
+    db.pragma('synchronous = NORMAL');
+    for (const st of buildDdl()) db.exec(st);
+    status.schemaDbVersion = SCHEMA_DB_VERSION;
+
+    const seeded = metaGet('seed') === '1';
+    if (!seeded) {
+      const existsVault = vaultFile && fs.existsSync(vaultFile);
+      if (existsVault) {
+        const m = migrateFromVault(vaultFile, safeStorage);
+        if (m.migrated) {
+          status.migratedFromVault = { at: metaGet('migratedFromVaultAt'), counts: m.counts, renamed: m.renamed };
+          try { console.log('[db] migration OK —', JSON.stringify({ tables: Object.keys(m.counts).length, rows: Object.values(m.counts).reduce((a, b) => a + b, 0), renamed: m.renamed })); } catch {}
+        } else {
+          /* مهاجرت شکست خورد — vault دست‌نخورده می‌ماند و مسیر قدیمی کار می‌کند */
+          status.reason = 'مهاجرت vault شکست خورد: ' + (m.reason || 'نامعلوم');
+          try { db.close(); } catch {}
+          db = null;
+          return status;
+        }
+      }
+    }
+    metaSet('schemaDbVersion', String(SCHEMA_DB_VERSION));
+    status.active = true;
+    status.reason = '';
+    refreshSizes();
+    return status;
+  } catch (e) {
+    logErr('init', e);
+    status.reason = 'بازکردن دیتابیس ناموفق بود: ' + String(e && e.message || e);
+    try { db && db.close(); } catch {}
+    db = null;
+    return status;
+  }
+}
+
+function refreshSizes() {
+  try {
+    status.bytes = fs.existsSync(dbPath) ? fs.statSync(dbPath).size : 0;
+    const wal = dbPath + '-wal';
+    status.walBytes = fs.existsSync(wal) ? fs.statSync(wal).size : 0;
+  } catch {}
+}
+
+/* ---------------- عملیات ---------------- */
+function applyDiff(diff) {
+  if (!db) return { ok: false, error: 'db غیرفعال است' };
+  try {
+    const up = diff && diff.upserts || {};
+    const del = diff && diff.deletes || {};
+    const objs = diff && diff.objs || null; /* {settings?/company?/...: مقدار} — فقط تغییرکرده‌ها */
+    const run = db.transaction(() => {
+      for (const e of Object.keys(up)) {
+        if (!DATA_ENTITIES.includes(e)) continue;
+        const proj = PROJ[e] || (() => [null, null, null, null, null]);
+        const ins = prep(`INSERT INTO ${tableFor(e)} (id, ord, date, kind, no, ref1, ref2, payload) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+          ON CONFLICT(id) DO UPDATE SET ord = excluded.ord, date = excluded.date, kind = excluded.kind, no = excluded.no, ref1 = excluded.ref1, ref2 = excluded.ref2, payload = excluded.payload`);
+        for (const row of up[e]) {
+          if (!row || typeof row.id !== 'string' || !row.id || typeof row.payload !== 'string') continue;
+          const p = row.proj && typeof row.proj === 'object' && !Array.isArray(row.proj)
+            ? [row.proj.date, row.proj.kind, row.proj.no, row.proj.ref1, row.proj.ref2]
+            : null;
+          const seq = p || proj(safeParse(row.payload) || {});
+          ins.run(row.id, Number(row.ord) || 0, seq[0], seq[1], seq[2], seq[3], seq[4], row.payload);
+        }
+      }
+      for (const e of Object.keys(del)) {
+        if (!DATA_ENTITIES.includes(e)) continue;
+        const d = prep(`DELETE FROM ${tableFor(e)} WHERE id = ?`);
+        for (const id of del[e]) if (typeof id === 'string') d.run(id);
+      }
+      if (objs && typeof objs === 'object') {
+        for (const k of Object.keys(objs)) {
+          if (!APPLY_OBJ_KEYS.includes(k)) continue;
+          metaSet('obj:' + k, JSON.stringify(objs[k] ?? null));
+        }
+      }
+      if (diff && diff.stamp && typeof diff.stamp === 'object') metaSet('dataStamp', JSON.stringify(diff.stamp));
+    });
+    run();
+    refreshSizes();
+    return { ok: true };
+  } catch (e) {
+    logErr('apply', e);
+    return { ok: false, error: String(e && e.message || e) };
+  }
+}
+
+function safeParse(t) { try { return JSON.parse(t); } catch { return null; } }
+
+function readAll() {
+  if (!db) return { ok: false, error: 'db غیرفعال است' };
+  try {
+    const entities = {};
+    const counts = {};
+    for (const e of DATA_ENTITIES) {
+      const rows = prep(`SELECT ord, payload FROM ${tableFor(e)} ORDER BY ord`).all();
+      entities[e] = rows;
+      counts[e] = rows.length;
+    }
+    const objs = {};
+    for (const k of APPLY_OBJ_KEYS) {
+      const v = metaGet('obj:' + k);
+      if (v !== null) objs[k] = safeParse(v);
+    }
+    const stampRaw = metaGet('dataStamp');
+    return {
+      ok: true,
+      seeded: metaGet('seed') === '1',
+      schemaDbVersion: SCHEMA_DB_VERSION,
+      entities,
+      objs,
+      counts,
+      stamp: stampRaw ? safeParse(stampRaw) : null,
+      migratedFromVault: status.migratedFromVault,
+    };
+  } catch (e) {
+    logErr('readAll', e);
+    return { ok: false, error: String(e && e.message || e) };
+  }
+}
+
+function getStamp() {
+  if (!db) return { ok: false, error: 'db غیرفعال است' };
+  try {
+    const raw = metaGet('dataStamp');
+    return { ok: true, stamp: raw ? safeParse(raw) : null };
+  } catch (e) {
+    return { ok: false, error: String(e && e.message || e) };
+  }
+}
+
+function checkpoint() {
+  if (!db) return { ok: false, error: 'db غیرفعال است' };
+  try { db.pragma('wal_checkpoint(TRUNCATE)'); refreshSizes(); return { ok: true }; }
+  catch (e) { return { ok: false, error: String(e && e.message || e) }; }
+}
+
+function close() {
+  if (!db) return;
+  try { db.pragma('wal_checkpoint(TRUNCATE)'); } catch {}
+  try { db.close(); } catch {}
+  db = null;
+  status.active = false;
+}
+
+function currentStatus() {
+  refreshSizes();
+  return { ...status };
+}
+
+module.exports = {
+  available: !!Database,
+  DATA_ENTITIES,
+  APPLY_OBJ_KEYS,
+  buildDdl,
+  init,
+  applyDiff,
+  readAll,
+  getStamp,
+  checkpoint,
+  close,
+  status: currentStatus,
+};

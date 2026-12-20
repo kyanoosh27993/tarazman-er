@@ -1,6 +1,6 @@
 {
   "name": "tarazman-er",
-  "version": "7.5.0",
+  "version": "8.0.0",
   "private": true,
   "description": "ترازمان_ERP — نرم‌افزار حسابداری و مالی یکپارچه با تقویم هجری شمسی و قوانین مالی ۱۴۰۵ (نسخه دسکتاپ ویندوز)",
   "author": "kyanoosh27993",
@@ -27,7 +27,10 @@
       "out/**/*",
       "electron/**/*",
       "package.json",
-      "!node_modules/**"
+      "!node_modules/**",
+      "node_modules/better-sqlite3/**",
+      "node_modules/bindings/**",
+      "node_modules/file-uri-to-path/**"
     ],
     "win": {
       "target": [
@@ -58,9 +61,13 @@
     },
     "portable": {
       "artifactName": "Tarazman-ER-Portable-${version}.${ext}"
-    }
+    },
+    "asarUnpack": [
+      "**/*.node"
+    ]
   },
   "dependencies": {
+    "better-sqlite3": "^13.2.0",
     "jalaali-js": "^2.0.1",
     "next": "^15",
     "react": "^19",

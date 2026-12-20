@@ -20,9 +20,9 @@
 /** پنجرهٔ بیکاری پیش از نوشتن — کمتر از مهلت ۱.۸ ثانیه‌ای QA-03 (پروتکل آشتی‌دهی) */
 export const PERSIST_DEBOUNCE_MS = 1200;
 
-export type DebouncedWriter = {
+export type DebouncedWriter<T = string> = {
   /** ثبت آخرین مقدار برای نوشتن؛ تایمر بیکاری ریست می‌شود (latest-wins) */
-  schedule(name: string, value: string): void;
+  schedule(name: string, value: T): void;
   /** نوشتن فوری مقدار pending (اگر هست) + انتظار تا پایان نوشتن‌های در جریان */
   flush(): Promise<void>;
   /** دورریختن مقدار pending بدون نوشتن */
@@ -31,20 +31,20 @@ export type DebouncedWriter = {
   busy(): boolean;
 };
 
-export function createDebouncedWriter(
-  write: (name: string, value: string) => Promise<void> | void,
+export function createDebouncedWriter<T = string>(
+  write: (name: string, value: T) => Promise<void> | void,
   debounceMs: number = PERSIST_DEBOUNCE_MS,
   setTimer: (fn: () => void, ms: number) => unknown = (fn, ms) => setTimeout(fn, ms),
   clearTimer: (t: unknown) => void = (t) => clearTimeout(t as ReturnType<typeof setTimeout>),
-): DebouncedWriter {
-  let pendingItem: { name: string; value: string } | null = null;
+): DebouncedWriter<T> {
+  let pendingItem: { name: string; value: T } | null = null;
   let timer: unknown = null;
   /* زنجیرهٔ نوشتن‌ها — ترتیب نوشتن‌ها هرگز جابه‌جا نمی‌شود و flush همیشه
      تا پایان همهٔ نوشتن‌های قبلی منتظر می‌ماند */
   let chain: Promise<void> = Promise.resolve();
   let inflight = 0;
 
-  const enqueue = (item: { name: string; value: string }) => {
+  const enqueue = (item: { name: string; value: T }) => {
     inflight += 1;
     chain = chain
       .then(() => write(item.name, item.value))
