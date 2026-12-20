@@ -567,7 +567,14 @@
       "outgoing": {
         "lastRecordMs": 1084,
         "batchMs": 167170,
-        "createdThisBatch": 150
+        "createdThisBatch": 150,
+        "sessionMs": 501376,
+        "batches": 3,
+        "finalReconcile": {
+          "extracted": 937,
+          "missing": 0,
+          "repaired": 0
+        }
       }
     }
   }
