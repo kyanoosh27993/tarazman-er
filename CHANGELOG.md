@@ -2,6 +2,30 @@
 
 <p dir="rtl">تمام تغییرات هر نسخه، مو به مو — به‌همراه فایل‌های ساخته‌شده/تغییریافته و نقطه ادامه کار.</p>
 
+## نسخه ۷.۳.۰ — موج بهینه‌سازی ذخیره‌سازی (PERF-QA-01 فاز ۲) + دیتابیس آزمون (۱۴۰۵/۰۹/۲۹)
+
+### ریشه‌یابی و رفع
+| تغییر | شرح |
+|---|---|
+| ذخیره‌ساز آبجکتی debounce‌شده | `lib/persistDebounce.ts` (خالص، latest-wins، پنجرهٔ بیکاری ۱۲۰۰ms) — پیش از این هر set-store (حتی toast!) کل حامل را stringify+IPC+نوشتن کامل می‌کرد (~۳ چرخهٔ O(اندازهٔ داده) در هر ثبت) |
+| PersistStorage مستقیم در store | stringify فقط یک بار در لحظهٔ flush — خروجی بایت‌یکسان با مسیر قبلی (۸ تست هم‌ارزی جدید `tests/persist-debounce.test.ts`) |
+| flush اجباری خروج | pagehide/beforeunload + visibilitychange(hidden) + مهلت خروج تمیز در Main (`window-all-closed` تا پایان نوشتن در جریان) |
+| کش مهر vault در Main | `vault:stamp` بر اساس mtime+size — حذف خواندن+رمزگشایی کامل فایل در هر بررسی؛ باطل‌شدن پس از هر نوشتن |
+| اندازه‌گیری واقعی | ثبت رکورد: ۴.۳-۵.۵s → ~۲.۱s در همین حجم؛ دستهٔ ماراتن ۱۵۰تایی میانگین ۲.۹۹s ثابت (قبلاً افت تا ۲۲.۶s) |
+
+### فایل‌ها
+- جدید: `lib/persistDebounce.ts`، `tests/persist-debounce.test.ts`، `scripts/qa/phase3-marathon.cjs`، `scripts/qa/push-evidence.sh`، `scripts/qa/release-backup.cjs`، `docs/roadmap/wave-10-sqlite.md`
+- تغییر: `lib/store.ts`، `electron/main.cjs`، `package.json` + `lib/dataStamp.ts` (نسخه ۷.۳.۰)، `docs/audit/v7.2.0/QA-PROGRESS.md`
+- تست‌ها: ۲۱۱ سبز + tsc=0 + بیلد=0 + بازآزمون واقعی Electron با CDP
+
+### دیتابیس آزمون (ریلیز)
+- ریلیز v7.3.0 با ۶ دارایی: Setup + Portable EXE + پشتیبان JSON واقعی از UI (۱٬۲۹۸ طرف‌حساب = ۵۰۹ تأمین‌کننده + ۷۸۹ خریدار پیوسته) + vault خام + لاگ شواهد + state
+- ادامهٔ فازهای مأموریت QA (خریداران تا ۵٬۰۰۰، گردش انبار، اسناد، چک‌ها، گزارش‌ها) طبق QA-PROGRESS با رانر ماراتن
+
+### نقطه ادامه
+- موج بعدی: مهاجرت SQLite (`docs/roadmap/wave-10-sqlite.md`) برای v8.0.0 — آمادهٔ شروع با فرمان کارفرما
+- ادامهٔ خودکار فازها: رانر ماراتن + پوش شواهد هر دسته (قانون ماندگاری)
+
 ## نسخه ۷.۲.۰ — ممیزی نهایی v7.2.0: بازیابی واقعی پشتیبان‌های رمزنگاری‌شده + اصلاح CSP + زنجیرهٔ ساخت (۱۴۰۵/۰۹/۲۷)
 
 ### P0 — پشتیبان/بازیابی (همه با تست بازتولید)
