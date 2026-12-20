@@ -1447,27 +1447,27 @@
         }
       },
       "E7-check-no-partner": {
-        "pass": false,
+        "pass": true,
         "expect": "الزامی است",
-        "got": "شناسه صیادی باید دقیقاً ۱۶ رقم عددی باشد (بند ۱۷)",
+        "got": "شماره چک، طرف حساب و مبلغ الزامی است",
         "detail": {
-          "toast": "شناسه صیادی باید دقیقاً ۱۶ رقم عددی باشد (بند ۱۷)"
+          "toast": "شماره چک، طرف حساب و مبلغ الزامی است"
         }
       },
       "E6-receive-zero-amount": {
-        "pass": false,
+        "pass": true,
         "expect": "بزرگ‌تر از صفر",
-        "got": "EVAL-ERROR: PAGE_ERROR: TypeError: Cannot read properties of undefined (reading 'length')\n    at <anonymous>:8:30",
+        "got": "مبلغ باید بزرگ‌تر از صفر باشد",
         "detail": {
-          "toast": "EVAL-ERROR: PAGE_ERROR: TypeError: Cannot read properties of undefined (reading 'length')\n    at <anonymous>:8:30"
+          "toast": "مبلغ باید بزرگ‌تر از صفر باشد"
         }
       },
       "E8-pos-settle-over-balance": {
         "pass": false,
         "expect": "حساب واسط POS",
-        "got": "EVAL-ERROR: PAGE_ERROR: Error: btn-not-found: ثبت تسویه و صدور سند\n    at Object.click (<anonymous>:139:21)\n    at <anonymous>:4:16\n    at <",
+        "got": "EVAL-ERROR: PAGE_ERROR: Error: btn-not-found: ثبت تسویه و صدور سند\n    at Object.click (<anonymous>:139:21)\n    at <anonymous>:6:16\n    at <",
         "detail": {
-          "toast": "EVAL-ERROR: PAGE_ERROR: Error: btn-not-found: ثبت تسویه و صدور سند\n    at Object.click (<anonymous>:139:21)\n    at <anonymous>:4:16\n    at <anonymous>:7"
+          "toast": "EVAL-ERROR: PAGE_ERROR: Error: btn-not-found: ثبت تسویه و صدور سند\n    at Object.click (<anonymous>:139:21)\n    at <anonymous>:6:16\n    at <anonymous>:9"
         }
       },
       "E9-petty-over-balance": {
@@ -1496,7 +1496,7 @@
     },
     "doneAt": null,
     "reportsDoneAt": "2026-12-20T16:23:16.117Z",
-    "errorsDoneAt": "2026-12-20T16:41:42.883Z",
-    "errorsPassCount": 7
+    "errorsDoneAt": "2026-12-20T16:43:25.419Z",
+    "errorsPassCount": 9
   }
 }
