@@ -2,7 +2,7 @@
 
 import React, { useMemo, useState } from 'react';
 import { useStore, accMap, addSanadAuto, currentPerms } from '@/lib/store';
-import { sanadRowsCogsReturn, Invoice, InvoiceRow, uid, invoiceTotals, rowCalc, sanadRowsInvoiceSell, sanadRowsInvoiceBuy, sanadRowsCogs, hasPerm, weightedAvgCost, itemVatRate, unit2ToBase, activeItems, catAccResolver, type WareMove, itemChain, movesForInvoiceRows, assertSanadRemovable } from '@/lib/rules';
+import { sanadRowsCogsReturn, Invoice, InvoiceRow, uid, invoiceTotals, rowCalc, sanadRowsInvoiceSell, sanadRowsInvoiceBuy, sanadRowsCogs, hasPerm, weightedAvgCost, itemVatRate, unit2ToBase, activeItems, catAccResolver, type WareMove, itemChain, movesForInvoiceRows, assertSanadRemovable, StockBlockedError, assertInvoicesRemovalAllowed, type StockPolicy } from '@/lib/rules';
 import { faNum, faNumOpt } from '@/lib/format';
 import { todayStr, parseJ, toEnDigits } from '@/lib/jalali';
 import { MetalButton, Panel, Field, TextInput, NumberInput, DateInput, Select, Badge, Modal } from '@/components/ui';
@@ -128,10 +128,26 @@ export default function Invoices({ params }: { params?: any }) {
     /* ---- قانون یکپارچگی ماده ۱ و ۴: حواله‌های متناظر خودکار ----
        موج ۱ (رفع T-R40-1): منطق حواله‌سازی در movesForInvoiceRows مشترک شد تا مسیر مستقیم فاکتور
        و مسیر تبدیل پیش‌فاکتور هر دو یکسان و کامل باشند (بدون زوج نیمه‌کاره). */
-    const built = movesForInvoiceRows(data, valid, {
-      invKind: kind, invNo: no, invDate: form.date, invId: inv.id, sanadId,
-      destWarehouseId: destWh, startNo: data.counters.ware, createdBy: me.userId || undefined, kindLabel: KIND_LABEL[kind],
-    });
+    /* فاز ۱ (P0/QA-04) — گارد ممنوعیت موجودی منفی در لایهٔ دامنه: قبل از هر ثبت،
+       همهٔ ردیف‌های خروجی (فروش/برگشت خرید) با شبیه‌سازی چندردیفی کنترل می‌شوند؛
+       رد عملیات = هیچ سند/حواله/گردشی ذخیره نمی‌شود و فرم دست‌نخورده می‌ماند (بند ۲.۵/۲.۶ فرمان) */
+    const stockPolicy: StockPolicy = { allowNegativeStock: !!settings.allowNegativeStock };
+    let built: ReturnType<typeof movesForInvoiceRows>;
+    try {
+      built = movesForInvoiceRows(data, valid, {
+        invKind: kind, invNo: no, invDate: form.date, invId: inv.id, sanadId,
+        destWarehouseId: destWh, startNo: data.counters.ware, createdBy: me.userId || undefined, kindLabel: KIND_LABEL[kind],
+        policy: stockPolicy,
+      });
+    } catch (e) {
+      if (e instanceof StockBlockedError) { showToast(e.message, 'bad'); return; }
+      throw e;
+    }
+    if (built.negativeLegs > 0) {
+      /* مجوز صریح مدیر فعال است — ثبت هشدار در Audit Log (بند ۲.۳ فرمان) */
+      audit('status', 'انبار', inv.id, `${KIND_LABEL[kind]} شماره ${no} با مجوز موجودی منفی مدیر ثبت شد — ${faNum(built.negativeLegs)} ردیف به زیر صفر رفت`);
+      showToast(`هشدار: ثبت با مجوز موجودی منفی انجام شد (${faNum(built.negativeLegs)} ردیف) — در Audit Log ثبت شد`, 'bad');
+    }
     const newMoves = built.moves;
     const wareNo = built.nextNo;
     setData({
@@ -156,6 +172,16 @@ export default function Invoices({ params }: { params?: any }) {
     if (!gate.ok) { showToast(gate.msg!, 'bad'); return; }
     if (!canDelete) { showToast('پرمیشن حذف فاکتور را ندارید', 'bad'); return; }
     if (!window.confirm(`${KIND_LABEL[kind]} شماره ${inv.no} و سند و حواله‌های وابسته آن حذف شود؟`)) return;
+    /* فاز ۱ (P0) — اثر معکوس حذف سند ورودی: حذف خرید/برگشت فروش موجودی را کم می‌کند؛
+       اگر کالا فروخته شده باشد، حذف موجودی را منفی می‌کرد → مسدود (بند ۲.۳ فرمان) */
+    if (kind === 'buy' || kind === 'sellReturn') {
+      try {
+        assertInvoicesRemovalAllowed(data, [inv], { allowNegativeStock: !!settings.allowNegativeStock }, `حذف ${KIND_LABEL[kind]} شماره ${inv.no}`);
+      } catch (e) {
+        if (e instanceof StockBlockedError) { showToast('حذف ممکن نیست: ' + e.message, 'bad'); return; }
+        throw e;
+      }
+    }
     const linkedIds = new Set(inv.wareMoveIds || []);
     setData({
       invoices: data.invoices.filter(x => x.id !== inv.id),

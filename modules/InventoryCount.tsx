@@ -2,13 +2,13 @@
 
 import React, { useMemo, useState } from 'react';
 import { useStore, accMap, addSanadAuto } from '@/lib/store';
-import { InvCount, InvCountRow, invCountTotals, bookStock, weightedAvgCost, WareMove, sanadRowsWareMove, assertSanadRemovable, uid, type RowDraft } from '@/lib/rules';
+import { InvCount, InvCountRow, invCountTotals, bookStock, weightedAvgCost, WareMove, sanadRowsWareMove, assertSanadRemovable, uid, type RowDraft, assertStockDeltasAllowed, StockBlockedError, type StockPolicy } from '@/lib/rules';
 import { faNum } from '@/lib/format';
 import { todayStr } from '@/lib/jalali';
 import { MetalButton, Panel, Field, TextInput, NumberInput, DateInput, Badge } from '@/components/ui';
 
 export default function InventoryCount() {
-  const { data, setData, showToast, openModule, settings } = useStore();
+  const { data, setData, showToast, openModule, settings, audit } = useStore();
   const am = accMap(data.accounts);
   const sanadById = useMemo(() => new Map(data.sanads.map(s => [s.id, s])), [data.sanads]);
 
@@ -78,6 +78,21 @@ export default function InventoryCount() {
           desc: `اصلاحیه انبارگردانی شماره ${no} — ${d < 0 ? 'کسری' : 'اضافه'} ${Math.abs(d)}`,
         };
       });
+      /* فاز ۱ (P0/QA-04) — اصلاحیه نمی‌تواند موجودی را منفی کند (شمارش منفیِ کارت شمارش هم رد می‌شود):
+         پس از اصلاحیه، تراز انبار = مقدار شمارش‌شده؛ اگر شمارش منفی ثبت شود گارد رد می‌کند */
+      {
+        const _policy: StockPolicy = { allowNegativeStock: !!settings.allowNegativeStock };
+        try {
+          const _legs = assertStockDeltasAllowed(data, corrective.filter(m => m.kind === 'out').map(m => ({ itemId: m.itemId, warehouseId: m.warehouseId, qty: m.qty })), _policy, `اصلاحیه انبارگردانی شماره ${no}`);
+          if (_legs.negativeLegs > 0) {
+            audit('status', 'انبار', String(no), `اصلاحیه انبارگردانی شماره ${no} با مجوز موجودی منفی مدیر ثبت شد`);
+            showToast('هشدار: ثبت با مجوز موجودی منفی انجام شد — در Audit Log ثبت شد', 'bad');
+          }
+        } catch (e) {
+          if (e instanceof StockBlockedError) { showToast(e.message, 'bad'); return; }
+          throw e;
+        }
+      }
       /* سند: از سطرهای خود حواله‌های اصلاحی (خروج → بدهکار ۵۲۰۳ / بستانکار ۱۲۰۱؛ ورود معکوس) */
       let drafts: RowDraft[] = [];
       for (const m of corrective) drafts = [...drafts, ...sanadRowsWareMove(m, am, am.adminExp)];

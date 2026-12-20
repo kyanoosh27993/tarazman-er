@@ -216,6 +216,9 @@ describe('موج ۱ — رگرسیون بحرانی‌ها (مهاجرت به vi
 
   it('T-R40-1: حواله متناظر مشترک — خرید→رسید در انبار تعلق؛ فروش→حواله خروج', () => {
     const d = mkData();
+    /* ممیزی v7.5.0 فاز ۱: گارد ممنوعیت موجودی منفی فعال شد — سناریو باید خریدِ واقعی
+       در انبارِ فروش داشته باشد (رفع QA-04؛ ادعاهای اصلی تست بدون تغییر حفظ شده‌اند) */
+    d.invoices.push({ id: 'i-buy0', no: 1, date: '1405-09-20', kind: 'buy', partnerId: 'p1', rows: [row('i1', 6, 100)], desc: '', destWarehouseId: 'wh-main' });
     const res = R.movesForInvoiceRows(d, [row('i1', 4, 100)], { invKind: 'buy', invNo: 1, invDate: '1405-09-20', invId: 'i-buy', sanadId: 's1', destWarehouseId: 'wh-b', startNo: 1, kindLabel: 'فاکتور خرید' });
     const res2 = R.movesForInvoiceRows(d, [row('i1', 2, 200)], { invKind: 'sell', invNo: 2, invDate: '1405-09-20', invId: 'i-sell', sanadId: 's2', startNo: res.nextNo, kindLabel: 'فاکتور فروش' });
     expect(res.moves.length).toBe(1);

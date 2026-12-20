@@ -1,5 +1,11 @@
 import { todayStr, todayJ, parseJ, fmtJ, fmtJDate, gToJ, jToG, monthLength, MONTHS, JDate, cmpDate, toEnDigits, toFaDigits } from './jalali';
 import { faNum, faNumOpt } from './format';
+import {
+  validateInventoryOperation, formatInsufficientStockMessage,
+  type StockPolicy, type StockBalance, type StockDelta,
+} from './stockPolicy';
+/* ممیزی v7.5.0 — ماژول‌های UI سیاست را از لایهٔ دامنه می‌گیرند (تک‌منبع) */
+export type { StockPolicy } from './stockPolicy';
 
 /* ============================================================
    قوانین مالی و مالیاتی ۱۴۰۵ — با استناد رسمی (موج ۱ — DEC-12/13، رفع T-R28-1 و T-R33-1)
@@ -2556,21 +2562,151 @@ export function storageUsage(key = 'tarazman-er-v1'): { bytes: number; warn: boo
 /* ---------------- حواله‌سازی مشترک فاکتور (رفع T-R40-1 — DEC-08) ----------------
  *  منطق حواله متناظر فاکتور یک‌بار تعریف می‌شود و مسیر مستقیم فاکتور و مسیر تبدیل
  *  پیش‌فاکتور هر دو از آن استفاده می‌کنند تا قانون یکپارچگی ماده ۱ در هر دو مسیر برقرار باشد */
+/* ============================================================
+   ممیزی v7.5.0 (فاز ۱ — رفع P0/QA-04) — گارد ممنوعیت موجودی منفی در لایهٔ دامنه
+   همهٔ مسیرهای خروجی انبار (فاکتور فروش/برگشت خرید، حواله دستی، تولید، انبارگردانی)
+   باید قبل از هر ثبت از این گاردها عبور کنند؛ هیچ فرمی نمی‌تواند آن را دور بزند
+   چون کنترل در rules.ts (لایهٔ دامنه) است نه در کامپوننت UI (بند ۲.۲ فرمان).
+   سیاست پیش‌فرض: allowNegativeStock=false؛ فعال‌کردن فقط با تنظیم صریح مدیر +
+   ثبت Audit Log + هشدار (بند ۲.۳ فرمان). */
+
+/** خطای تایپ‌دار موجودی مسدود — توسط فرم‌ها به showToast ترجمه می‌شود */
+export class StockBlockedError extends Error {
+  code: string;
+  itemId?: string;
+  warehouseId?: string;
+  available: number;
+  requested: number;
+  constructor(code: string, message: string, opts: { itemId?: string; warehouseId?: string; available: number; requested: number }) {
+    super(message);
+    this.name = 'StockBlockedError';
+    this.code = code;
+    this.itemId = opts.itemId;
+    this.warehouseId = opts.warehouseId;
+    this.available = opts.available;
+    this.requested = opts.requested;
+  }
+}
+
+/** پایش پیش از ثبت: پای خروجی منفی از تراز فعلی (بند ۲.۴/۲.۵ فرمان — شبیه‌سازی چنددلتایی)
+ *  policy اجازه ندهد → StockBlockedError پرتاب می‌شود (هیچ ثبتی رخ نداده).
+ *  policy اجازه دهد → تعداد پای‌های منفی برمی‌گردد تا caller با audit ثبت کند.
+ *  deltaها «اثر منفی» هستند: هر ردیف خروج از (کالا، انبار) با علامت منفی. */
+export function assertStockDeltasAllowed(
+  data: { items: Item[]; warehouses: Warehouse[]; invoices: Invoice[]; wareMoves: WareMove[] },
+  deltas: { itemId: string; warehouseId: string; qty: number }[],
+  policy: StockPolicy,
+  opLabel?: string,
+): { negativeLegs: number } {
+  if (!deltas.length) return { negativeLegs: 0 };
+  const itemById = new Map(data.items.map(i => [i.id, i]));
+  const whById = new Map(data.warehouses.map(w => [w.id, w]));
+  /* تراز هر جفت (کالا،انبار) فقط یک‌بار محاسبه می‌شود (هزینه O(deltas×data)) */
+  const pairs = new Set(deltas.map(d => `${d.itemId}:${d.warehouseId}`));
+  const balances: StockBalance[] = [];
+  for (const key of pairs) {
+    const [itemId, warehouseId] = key.split(':');
+    const qty = warehouseStock(data, warehouseId, itemId);
+    balances.push({ itemId, warehouseId, quantity: qty, valueMinor: 0 });
+  }
+  const changes: StockDelta[] = deltas.map(d => ({ itemId: d.itemId, warehouseId: d.warehouseId, quantityDelta: -(Math.abs(d.qty)), valueDeltaMinor: 0 }));
+  const result = validateInventoryOperation(balances, { id: 'stock-gate', changes }, policy);
+  if (result.ok) {
+    return { negativeLegs: result.negativeLegs };
+  }
+  const bad = result as { code: string; message: string; itemId?: string; warehouseId?: string; availableQuantity: number; requestedQuantity: number };
+  const it = bad.itemId ? itemById.get(bad.itemId) : undefined;
+  const wh = bad.warehouseId ? whById.get(bad.warehouseId) : undefined;
+  throw new StockBlockedError(bad.code, formatInsufficientStockMessage({
+    itemName: it?.title || bad.itemId || '؟',
+    warehouseName: wh?.title || bad.warehouseId || '؟',
+    available: bad.availableQuantity,
+    requested: bad.requestedQuantity,
+    opLabel,
+  }), { itemId: bad.itemId, warehouseId: bad.warehouseId, available: bad.availableQuantity, requested: bad.requestedQuantity });
+}
+
+/** اعتبارسنجی معکوس حذف/ابطال اسناد ورودی: حذف رسید خرید/برگشت فروش/رسید محصول
+ *  موجودی را کم می‌کند و نباید تراز را منفی کند (بند ۲.۳ فرمان — اثر معکوس دقیق).
+ *  removedMoves از داده فعلی حذف‌شدنی فرض می‌شوند و ترازِ بدون‌آن‌ها کنترل می‌شود. */
+export function assertMovesRemovalAllowed(
+  data: { warehouses: Warehouse[]; invoices: Invoice[]; wareMoves: WareMove[]; items: Item[] },
+  removedMoves: WareMove[],
+  policy: StockPolicy,
+  opLabel?: string,
+): { negativeLegs: number } {
+  if (!removedMoves.length) return { negativeLegs: 0 };
+  /* شبیه‌سازی روی دادهٔ «قبل از حذف»: تراز فعلی شامل همین اسناد است و دلتای منفیِ حذف
+     باید از همان تراز کم شود (تراز پس از حذف = فعلی − سهم سند حذفی) */
+  const deltas: { itemId: string; warehouseId: string; qty: number }[] = [];
+  for (const m of removedMoves) {
+    if (m.kind === 'in' && m.warehouseId) deltas.push({ itemId: m.itemId, warehouseId: m.warehouseId, qty: m.qty });
+    if (m.kind === 'transfer' && m.toWarehouseId) deltas.push({ itemId: m.itemId, warehouseId: m.toWarehouseId, qty: m.qty });
+    if (m.kind === 'convert' && m.toItemId && m.toQty) deltas.push({ itemId: m.toItemId, warehouseId: m.warehouseId, qty: m.toQty });
+  }
+  return assertStockDeltasAllowed(data, deltas, policy, opLabel);
+}
+
+/** اعتبارسنجی معکوس حذف/ابطال فاکتورهای ورودی (خرید/برگشت فروش): کالای برگشتی
+ *  از موجودی کم می‌شود — اگر کالا فروخته شده باشد و حذف شود، موجودی منفی می‌شد → مسدود
+ *  (بند ۲.۳ فرمان: برگشت از خرید/فروش باید به سند معتبر متصل باشد و اثر معکوس کنترل شود).
+ *  انبار تعلق دقیقاً همان warehouseStock است: destWarehouseId || انبار مرکزی. */
+export function assertInvoicesRemovalAllowed(
+  data: { warehouses: Warehouse[]; invoices: Invoice[]; wareMoves: WareMove[]; items: Item[] },
+  removedInvoices: Invoice[],
+  policy: StockPolicy,
+  opLabel?: string,
+): { negativeLegs: number } {
+  if (!removedInvoices.length) return { negativeLegs: 0 };
+  const mainWh = data.warehouses[0]?.id;
+  /* شبیه‌سازی روی دادهٔ «قبل از حذف» — همان استدلال assertMovesRemovalAllowed */
+  const deltas: { itemId: string; warehouseId: string; qty: number }[] = [];
+  for (const inv of removedInvoices) {
+    if (inv.kind !== 'buy' && inv.kind !== 'sellReturn') continue; // حذف سند خروجی → موجودی زیاد می‌شود، بی‌خطر
+    const home = inv.destWarehouseId || mainWh;
+    if (!home) continue;
+    for (const r of inv.rows) deltas.push({ itemId: r.itemId, warehouseId: home, qty: r.qty });
+  }
+  return assertStockDeltasAllowed(data, deltas, policy, opLabel);
+}
+
 export function movesForInvoiceRows(
-  data: { items: Item[]; itemGroups?: ItemGroup[]; warehouses: Warehouse[] },
+  data: { items: Item[]; itemGroups?: ItemGroup[]; warehouses: Warehouse[]; invoices?: Invoice[]; wareMoves?: WareMove[] },
   rows: { itemId: string; qty: number; price: number }[],
-  opts: { invKind: Invoice['kind']; invNo: number; invDate: string; invId: string; sanadId: string; destWarehouseId?: string; startNo: number; createdBy?: string; kindLabel: string },
-): { moves: WareMove[]; nextNo: number } {
-  const moves: WareMove[] = [];
-  let no = opts.startNo;
+  opts: { invKind: Invoice['kind']; invNo: number; invDate: string; invId: string; sanadId: string; destWarehouseId?: string; startNo: number; createdBy?: string; kindLabel: string; policy?: StockPolicy },
+): { moves: WareMove[]; nextNo: number; negativeLegs: number } {
+  const itemById = new Map(data.items.map(i => [i.id, i]));
+  /* فاز ۱ (P0) — رفع QA-04: کنترل موجودی برای هر ردیف خروجی (فروش/برگشت خرید)
+     قبل از ساخت هیچ حرکتی، با شبیه‌سازی چندردیفی (دو ردیف هم‌زمان از یک تراز)
+     و بر اساس همان انبارِ تعلقی که حرکت واقعی به آن می‌رود (هم‌سانی مطلق).
+     حواله‌سازی بدون data کامل (تست‌های سازه‌ای) → بدون invoices/wareMoves →
+     تراز صفر؛ اما هر مسیر ثبت واقعی data کامل می‌دهد و کنترل فعال است. */
+  const canCheck = Array.isArray(data.invoices) && Array.isArray(data.wareMoves) && data.warehouses.length > 0;
+  const policy: StockPolicy = opts.policy || { allowNegativeStock: false };
+  /* رزولوشن انبار هر ردیف — دقیقاً همان منطق حلقهٔ ساخت حرکت (تک‌منبع حقیقت) */
+  const resolved: { r: { itemId: string; qty: number; price: number }; it: Item | undefined; whId: string | undefined; outKind: boolean }[] = [];
   for (const r of rows) {
-    const it = data.items.find(i => i.id === r.itemId);
-    if (!it) continue;
-    /* انبار تعلق: انبار گروه کالا (بند ۳ پلن ۰۲) → انبار تعلق فاکتور → انبار مرکزی */
+    const it = itemById.get(r.itemId);
+    if (!it) { resolved.push({ r, it: undefined, whId: undefined, outKind: false }); continue; }
     const chain = itemChain(data, it);
     const whId = opts.destWarehouseId
       || (chain.group?.warehouseId && data.warehouses.some(w => w.id === chain.group!.warehouseId) ? chain.group!.warehouseId : '')
       || data.warehouses[0]?.id;
+    const finalKind: WareMove['kind'] = opts.invKind === 'buy' || opts.invKind === 'sellReturn' ? 'in' : 'out';
+    resolved.push({ r, it, whId, outKind: finalKind === 'out' });
+  }
+  let negativeLegs = 0;
+  if (canCheck) {
+    const full = data as { items: Item[]; warehouses: Warehouse[]; invoices: Invoice[]; wareMoves: WareMove[] };
+    const deltas = resolved.filter(x => x.outKind && x.it && x.whId).map(x => ({ itemId: x.r.itemId, warehouseId: x.whId!, qty: x.r.qty }));
+    const gate = assertStockDeltasAllowed(full, deltas, policy, `${opts.kindLabel} شماره ${opts.invNo}`);
+    negativeLegs = gate.negativeLegs;
+  }
+  const moves: WareMove[] = [];
+  let no = opts.startNo;
+  for (const x of resolved) {
+    const { r, it, whId } = x;
+    if (!it) continue;
     if (!whId) continue;
     const finalKind: WareMove['kind'] = opts.invKind === 'buy' || opts.invKind === 'sellReturn' ? 'in' : 'out';
     moves.push({
@@ -2580,7 +2716,7 @@ export function movesForInvoiceRows(
       sanadId: opts.sanadId, fromInvoiceId: opts.invId, createdBy: opts.createdBy,
     });
   }
-  return { moves, nextNo: no };
+  return { moves, nextNo: no, negativeLegs };
 }
 
 /* ============================================================

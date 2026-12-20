@@ -36,6 +36,7 @@ const SETTINGS_WHITELIST: Record<string, 'string' | 'number' | 'boolean'> = {
   accent: 'string',
   currency: 'string',
   cogsMethod: 'string',
+  allowNegativeStock: 'boolean', // ممیزی v7.5.0 فاز ۱ — سیاست موجودی منفی (boolean سخت‌گیرانه)
 };
 
 const ARRAY_KEYS = [

@@ -35,6 +35,7 @@ export type Settings = {
   accent: string;        // رنگ اکستن قابل شخصی‌سازی
   currency: 'ریال' | 'تومان';
   cogsMethod: 'avg' | 'last'; // میانگین موزون یا آخرین بهای خرید
+  allowNegativeStock: boolean; // ممیزی v7.5.0 (فاز ۱ — P0/QA-04): ممنوعیت موجودی منفی — پیش‌فرض امن false؛ فعال‌سازی فقط با مدیر + ثبت Audit (بند ۲.۳ فرمان)
 };
 
 export type WinState = {
@@ -348,7 +349,7 @@ const defaultSettings: Settings = {
   blur: 16, dim: 0.5, animations: true, vatRate: 10, eightLevel: false,
   /* موج ۱ (DEC-07 — رفع T-R24-01 بخش پیش‌فرض): انبار دائمی + میانگین موزون به‌عنوان پیش‌فرض نصب؛
      خاموش‌کردن آن در تنظیمات با هشدار «غیرحسابداری برای کسب‌وکار انباردار» همراه است (رأی D3) */
-  lockSanads: false, perpetual: true, currentUserId: '', accent: '', currency: 'ریال', cogsMethod: 'avg',
+  lockSanads: false, perpetual: true, currentUserId: '', accent: '', currency: 'ریال', cogsMethod: 'avg', allowNegativeStock: false,
 };
 
 const emptyData: Data = { accounts: [], sanads: [], treasuries: [], items: [], partners: [], invoices: [], checks: [], petty: [],
@@ -791,6 +792,10 @@ export const useStore = create<Store>()(
         // نسخه ۷ (موج ۲ — DEC-15): کلیدهای وضعیت UI از حامل داده حذف می‌شوند (partialize)
         if (persisted && typeof persisted === 'object') {
           for (const k of PERSIST_UI_KEYS) delete persisted[k];
+        }
+        /* ممیزی v7.5.0 (فاز ۱): تنظیمات قدیمی فاقد allowNegativeStock → پیش‌فرض امن false */
+        if (persisted?.settings && typeof persisted.settings === 'object') {
+          persisted.settings = { ...persisted.settings, allowNegativeStock: persisted.settings.allowNegativeStock === true };
         }
         if (persisted?.data) {
           persisted.data = fillMissing(persisted.data);

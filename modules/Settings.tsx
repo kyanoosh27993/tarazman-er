@@ -275,6 +275,21 @@ export default function Settings() {
             <Field label="سیستم انبار دائمی (حسابداری معکوس)">
               <button className={`switch${settings.perpetual ? ' on' : ''}`} onClick={() => setSetting({ perpetual: !settings.perpetual })} aria-label="انبار دائمی" />
             </Field>
+            {/* ممیزی v7.5.0 (فاز ۱ — P0/QA-04): ممنوعیت موجودی منفی — پیش‌فرض امن خاموش.
+                فعال‌سازی فقط با تصمیم صریح مدیر سیستم؛ هر ثبت/حذفِ به زیر صفر با این مجوز،
+                هشدار می‌دهد و در Audit Log ثبت می‌شود (بند ۲.۳ فرمان مأموریت). */}
+            <Field label="ممنوعیت موجودی منفی (پیشنهاد: خاموش نگه داشتن)">
+              <button className={`switch${!settings.allowNegativeStock ? ' on' : ''}`} onClick={() => {
+                const next = !settings.allowNegativeStock;
+                setSetting({ allowNegativeStock: next });
+                showToast(next
+                  ? 'هشدار: اجازهٔ موجودی منفی فعال شد — هر ثبت به زیر صفر در Audit Log ثبت می‌شود'
+                  : 'ممنوعیت موجودی منفی فعال است (پیش‌فرض امن)', next ? 'bad' : 'ok');
+              }} aria-label="ممنوعیت موجودی منفی" />
+              <span className="muted" style={{ fontSize: 11 }}>
+                {settings.allowNegativeStock ? '⚠ فعال — فروش/مصرف/انتقال بیش از موجودی با هشدار و ثبت Audit مجاز می‌شود' : '✓ فعال است — فروش، مصرف، انتقال، برگشت خرید و اصلاحیه انبارگردانی بیش از موجودی رد می‌شود'}
+              </span>
+            </Field>
           </div>
           <div className="toolbar">
             <MetalButton icon="save" variant="gold" size="sm" onClick={() => { setSetting({ vatRate: vat }); showToast('نرخ مالیات ذخیره شد'); }}>ذخیره نرخ</MetalButton>

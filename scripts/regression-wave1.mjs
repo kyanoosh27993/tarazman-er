@@ -268,6 +268,9 @@ test('T-R40-1', 'movesForInvoiceRows: خرید → رسید in با ارجاع �
   'in با fromInvoiceId در انبار گروه؛ out برای فروش',
   () => {
     const d = mkData();
+    /* ممیزی v7.5.0 فاز ۱: گارد ممنوعیت موجودی منفی فعال شد (رفع QA-04) — سناریو با خریدِ
+       واقعی در انبار فروش پیش از فروش ادامه می‌یابد؛ همهٔ ادعاهای اصلی تست حفظ شده است */
+    d.invoices.push(inv('i-buy0', 'buy', [row('i1', 6, 100)], { destWarehouseId: 'wh-main' }));
     const res = R.movesForInvoiceRows(d, [row('i1', 4, 100)], { invKind: 'buy', invNo: 1, invDate: '1405-09-20', invId: 'i-buy', sanadId: 's1', destWarehouseId: 'wh-b', startNo: 1, kindLabel: 'فاکتور خرید' });
     const res2 = R.movesForInvoiceRows(d, [row('i1', 2, 200)], { invKind: 'sell', invNo: 2, invDate: '1405-09-20', invId: 'i-sell', sanadId: 's2', startNo: res.nextNo, kindLabel: 'فاکتور فروش' });
     const ok = res.moves.length === 1 && res.moves[0].kind === 'in' && res.moves[0].warehouseId === 'wh-b' && res.moves[0].fromInvoiceId === 'i-buy'
