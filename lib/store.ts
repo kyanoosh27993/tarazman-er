@@ -9,9 +9,11 @@ import {
   FloatGroup, FloatAccount, Verifier, Role, User, CompanyInfo,
   Warehouse, WareMove, CurrencyRate, SmsCfg, GuaranteeDoc, CheckbookDoc, ProductionDoc,
   ItemGroup, ItemSub, ItemCat,
+  FiscalYear,
   uid, newSanadNo, sanadFromDraft, RowDraft, AccMap, DEFAULT_CODES, findAccByCode, AuditEntry, logAudit,
   PurchaseRequest,
   newAatf, ensureAatf, itemChain, nextItemCode, assertSanadBalanced, AttDay, hashPassword,
+  openFiscalYearOfDate,
 } from './rules';
 import { todayStr, todayJ, fmtJ } from './jalali';
 import {
@@ -89,6 +91,9 @@ export type Data = {
   itemCats: ItemCat[];          // دسته‌ها با سرفصل‌های مالی (مثل معین)
   auditLog: AuditEntry[];       // موج ۴ (DEC-18 — رفع T-R21-01): دفتر رخدادها (کی/چه‌زمانی/چه کرد)
   purchaseRequests: PurchaseRequest[]; // موج ۶ (DEC-25): درخواست خرید و استعلام فروشندگان
+  /* ممیزی v7.5.0 فاز ۳ (GAP-01): سال‌های مالی + سال مالی فعال — با fillMissing سازگار */
+  fiscalYears: FiscalYear[];
+  activeFiscalYearId: string;
   /* موج ۸ پلن ۰۲ — تائید روز اسناد تجمیعی */
   dayConfirms: { id: string; date: string; kind: string; sig: string; at: string; by: string }[];
   /* موج ۱ — حضور حداقلی (DEC-33 جزء؛ رفع T-R35-003): مبنای اشتقاق روز کارکرد لیست حقوق */
@@ -337,7 +342,7 @@ export function seedData(): Data {
     employees, payrolls: [], proformas: [], invCounts: [], moadian: [], reminders: [],
     smsLog: [], wooCfg: { url: '', key: '', secret: '', enabled: false, lastSync: '' },
     floatGroups, floats, verifiers, roles, users, company,
-    warehouses, wareMoves: [], currencies, smsCfg: { provider: 'sim', apiKey: '', sender: '', origin: '' },
+    warehouses, wareMoves: [], currencies, fiscalYears: [], activeFiscalYearId: '', smsCfg: { provider: 'sim', apiKey: '', sender: '', origin: '' },
     itemGroups, itemSubs, itemCats,
     guarantees: [], checkbooks: [], productions: [], dayConfirms: [], auditLog: [], purchaseRequests: [],
     attendance: [],
@@ -358,6 +363,8 @@ const emptyData: Data = { accounts: [], sanads: [], treasuries: [], items: [], p
   floatGroups: [], floats: [], verifiers: [], roles: [], users: [],
   company: { title: '', nationalId: '', economicCode: '', address: '', phone: '', moadianSellerId: '' },
   warehouses: [], wareMoves: [], currencies: [], smsCfg: { provider: 'sim', apiKey: '', sender: '', origin: '' },
+  /* ممیزی v7.5.0 فاز ۳ (GAP-01) */
+  fiscalYears: [], activeFiscalYearId: '',
   guarantees: [], checkbooks: [], productions: [], dayConfirms: [],
   itemGroups: [], itemSubs: [], auditLog: [], purchaseRequests: [], itemCats: [],
   attendance: [],
@@ -392,7 +399,9 @@ export function fillMissing(d: Partial<Data> | undefined): Data {
     itemSubs: d.itemSubs || [],
     itemCats: d.itemCats || [],
     attendance: d.attendance || [],       // موج ۱ — حضور حداقلی (DEC-33 جزء)
+    fiscalYears: d.fiscalYears || [],     // ممیزی v7.5.0 فاز ۳ (GAP-01)
   } as Data;
+  out.activeFiscalYearId = d.activeFiscalYearId || '';
   out.accounts = ensureDefaultAccounts(out.accounts);
   out.sanads = ensureAatf(out.sanads || []); // مهاجرت شماره عطف (موج ۲ — بند ۴)
   out.counters = { ...out.counters, production: out.counters?.production || 1 }; // مهاجرت شمارنده تولید (موج ۹)
@@ -879,6 +888,14 @@ export function addSanadAuto(data: Data, drafts: RowDraft[], date: string, desc:
   const bal = assertSanadBalanced(drafts);
   if (!bal.ok) {
     throw new Error(`سند خودکار «${desc}» متوازن نیست و ثبت نشد (ماده ۸ قانون یکپارچگی) — جمع بدهکار: ${bal.bed} — جمع بستانکار: ${bal.bes} — اختلاف: ${bal.bed - bal.bes}`);
+  }
+  /* ممیزی v7.5.0 فاز ۳ (GAP-01) — گارد مرکزی سال مالی: اگر سال مالی تعریف شده باشد،
+     هیچ سندی خارج از سال‌های مالی «باز» ثبت نمی‌شود (کنترل ثبت سند خارج از سال مالی — بند ۴.۱ فرمان).
+     اگر هیچ سال مالی تعریف نشده باشد گارد بی‌اثر است (سازگاری داده‌های قدیمی).
+     داده (data) شامل fiscalYears است — همهٔ مسیرهای سند خودکار از همین تابع می‌گذرند. */
+  const fyGate = openFiscalYearOfDate((data as unknown as { fiscalYears?: FiscalYear[] }).fiscalYears, date);
+  if ((data as unknown as { fiscalYears?: FiscalYear[] }).fiscalYears?.length && !fyGate) {
+    throw new Error(`تاریخ سند «${date}» خارج از همهٔ سال‌های مالی باز است — ابتدا سال مالی مرتبط را ایجاد/فعال کنید یا تاریخ را اصلاح کنید (GAP-01)`);
   }
   const no = newSanadNo(data.sanads);
   /* بخش ۴ پلن (موج ۵): سند خودکار پیش‌نویس صادر می‌شود و در چرخه مرتب‌سازی/تائید قرار می‌گیرد؛

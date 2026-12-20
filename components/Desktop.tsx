@@ -96,6 +96,23 @@ export default function Desktop() {
     return () => onPersistAlert(null);
   }, []);
 
+  /* ---------- ممیزی v7.5.0 فاز ۳ (GAP-01) — گزارش سراسری خطاهای گارد دامنه ----------
+     گارد سال مالی مرکزی است (addSanadAuto در store — هیچ فرمی نمی‌تواند دور بزند)؛
+     خطای آن به‌صورت هم‌زمان از handlerهای onClick پرتاب می‌شود و این reporter
+     همان خطا را به toast قابل‌فهم کاربر تبدیل می‌کند (بدون سرکوب — فقط نمایش). */
+  useEffect(() => {
+    const isDomainErr = (m: string) => m.includes('سال‌های مالی باز');
+    const clean = (m: string) => String(m || '').replace(/^\s*(Uncaught\s+)?(Error:\s*)+/, '');
+    const onErr = (e: ErrorEvent) => { const m = String(e.message || ''); if (isDomainErr(m)) showToast(clean(m), 'bad'); };
+    const onRej = (e: PromiseRejectionEvent) => {
+      const m = String((e.reason && e.reason.message) || e.reason || '');
+      if (isDomainErr(m)) showToast(clean(m), 'bad');
+    };
+    window.addEventListener('error', onErr);
+    window.addEventListener('unhandledrejection', onRej);
+    return () => { window.removeEventListener('error', onErr); window.removeEventListener('unhandledrejection', onRej); };
+  }, [showToast]);
+
   /* ---------- موج ۲ (DEC-10 — رفع T-R50-1) + ممیزی v7.2.0 (P0-02) — پشتیبان خودکار دوره‌ای ----------
      اصلاح v7.2.0: نتیجهٔ bridge.autoSave واقعاً await می‌شود؛ «زمان آخرین موفقیت» فقط با
      result.ok ثبت می‌شود (گزارش موفقیت کاذب حذف شد)؛ اجرای هم‌زمان چند Backup مسدود است؛

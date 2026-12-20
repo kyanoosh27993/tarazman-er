@@ -2,7 +2,7 @@
 
 import React, { useEffect, useRef, useState } from 'react';
 import { useStore, currentPerms, fillMissing, type Store } from '@/lib/store';
-import { RATES_1405, SALARY_EXEMPT_MONTHLY } from '@/lib/rules';
+import { RATES_1405, SALARY_EXEMPT_MONTHLY, validateCompanyLogo } from '@/lib/rules';
 import { useStore as useStoreFull } from '@/lib/store';
 import { buildBackupPayload } from '@/lib/dataStamp';
 import {
@@ -83,6 +83,29 @@ export default function Settings() {
   const impRef = useRef<HTMLInputElement>(null);
   const [vat, setVat] = useState(settings.vatRate);
   const [comp, setComp] = useState(data.company);
+
+  /* ممیزی v7.5.0 فاز ۳ (GAP-02) — انتخاب/اعتبارسنجی لوگو: فرمت whitelist، سقف ۴۰۰KB، ابعاد ≤۲۰۰۰px؛
+     SVG ناشناس هرگز پذیرفته نمی‌شود (فرمان بخش ۴.۲)؛ پیش‌نمایش فوری + ذخیره با «ذخیره مشخصات» */
+  const logoInputRef = useRef<HTMLInputElement | null>(null);
+  const onLogoFile = (f: File | undefined) => {
+    if (!f) return;
+    const r = new FileReader();
+    r.onerror = () => showToast('خواندن فایل لوگو ناموفق بود', 'bad');
+    r.onload = () => {
+      const dataUrl = String(r.result || '');
+      const chk = validateCompanyLogo(dataUrl);
+      if (!chk.ok) { showToast(chk.error!, 'bad'); return; }
+      const img = new Image();
+      img.onload = () => {
+        if (img.width > 2000 || img.height > 2000) { showToast(`ابعاد لوگو بیش از ۲۰۰۰px است (${img.width}×${img.height})`, 'bad'); return; }
+        setComp({ ...comp, logo: dataUrl });
+        showToast('لوگو آماده شد — «ذخیره مشخصات» را بزنید');
+      };
+      img.onerror = () => showToast('فایل انتخابی تصویر معتبر نیست', 'bad');
+      img.src = dataUrl;
+    };
+    r.readAsDataURL(f);
+  };
 
   const pickCustom = (f: File | undefined) => {
     if (!f) return;
@@ -180,6 +203,24 @@ export default function Settings() {
           <Field label="شناسه فروشنده مودیان (اختیاری)"><TextInput value={comp.moadianSellerId} onChange={e => setComp({ ...comp, moadianSellerId: e.target.value })} /></Field>
           <Field label="کدپستی فروشنده (صورتحساب رسمی — بند ۹)"><TextInput className="input mono" value={comp.postalCode || ''} onChange={e => setComp({ ...comp, postalCode: e.target.value })} /></Field>
           <Field label="شناسه یکتای حافظه مالیاتی (۶ کاراکتر — بند ۹)"><TextInput className="input mono" value={comp.taxMemoryId || ''} onChange={e => setComp({ ...comp, taxMemoryId: e.target.value })} placeholder="مثال: B3X7K2" /></Field>
+          {/* ممیزی v7.5.0 فاز ۳ (GAP-02) — لوگوی رسمی: انتخاب فایل + پیش‌نمایش + حذف +
+              اعتبارسنجی فرمت/حجم/ابعاد؛ data-URL در company ذخیره و در سربرگ چاپ استفاده می‌شود */}
+          <Field label="لوگوی رسمی (PNG/JPEG/WebP — تا ۴۰۰KB و ۲۰۰۰px)">
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <input
+                ref={logoInputRef}
+                type="file"
+                accept="image/png,image/jpeg,image/webp"
+                style={{ display: 'none' }}
+                onChange={e => onLogoFile(e.target.files?.[0])}
+              />
+              {comp.logo
+                ? <img src={comp.logo} alt="لوگوی شرکت" style={{ maxHeight: 52, maxWidth: 140, borderRadius: 8, border: '1px solid rgba(255,255,255,.18)' }} />
+                : <span className="muted">لوگو ثبت نشده</span>}
+              <MetalButton size="sm" icon="upload" onClick={() => logoInputRef.current?.click()}>انتخاب تصویر</MetalButton>
+              {comp.logo && <MetalButton size="sm" icon="trash" variant="danger" onClick={() => { setComp({ ...comp, logo: undefined }); showToast('لوگو حذف شد — برای پایداری «ذخیره مشخصات» را بزنید'); }}>حذف</MetalButton>}
+            </div>
+          </Field>
         </div>
         <div className="toolbar" style={{ marginTop: 10 }}>
           <MetalButton icon="save" variant="gold" onClick={() => { setData({ company: comp }); showToast('مشخصات کسب‌وکار ذخیره شد'); }}>ذخیره مشخصات</MetalButton>

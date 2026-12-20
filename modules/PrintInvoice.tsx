@@ -94,6 +94,8 @@ export default function PrintInvoice({ invoiceId, onClose, preFactor = false }: 
       <div id="print-area" className="print-doc" dir="rtl">
         {/* ===== سربرگ رسمی ===== */}
         <div className="print-head">
+          {/* ممیزی v7.5.0 فاز ۳ (GAP-02) — لوگوی رسمی در سربرگ (data-URL — CSP img-src data:) */}
+          {comp.logo && <img src={comp.logo} alt="لوگو" style={{ maxHeight: 64, maxWidth: 180, objectFit: 'contain', verticalAlign: 'middle', marginBottom: 6 }} />}
           <div className="ph-title">{comp.title || 'شرکت —'}</div>
           <div className="ph-doc-line" style={{ fontSize: 16 }}><b>{docTitle}</b></div>
           <div className="ph-sub">صورتحساب صادره بر اساس ماده ۱۶۹ قانون مالیات‌های مستقیم و نظام صورتحساب الکترونیکی</div>

@@ -87,13 +87,13 @@ describe('چک‌لیست ۳.۴ — خواندن امن پشتیبان روی ف
     expect(buf.length).toBe(0);
     const c = validateBackupContent(buf.toString('utf8'));
     expect(c.ok).toBe(false);
-    if (!c.ok) expect(c.error).toContain('JSON معتبر نیست');
+    if (c.ok === false) expect(c.error).toContain('JSON معتبر نیست');
   });
 
   it('۱۰) JSON خراب → validateBackupContent رد می‌کند', () => {
     const c = validateBackupContent('{ "app": "tarazman-er", "data": ');
     expect(c.ok).toBe(false);
-    if (!c.ok) expect(c.error).toContain('JSON معتبر نیست');
+    if (c.ok === false) expect(c.error).toContain('JSON معتبر نیست');
   });
 
   it('۱۲) plaintext قدیمی معتبر → ساختار تأیید می‌شود (سازگاری نسخه‌های قبل)', () => {
@@ -104,7 +104,7 @@ describe('چک‌لیست ۳.۴ — خواندن امن پشتیبان روی ف
   it('۱۵-الف) ساختار ناقص (بدون data) → رد', () => {
     const c = validateBackupContent('{"app":"tarazman-er"}');
     expect(c.ok).toBe(false);
-    if (!c.ok) expect(c.error).toContain('ساختار پشتیبان');
+    if (c.ok === false) expect(c.error).toContain('ساختار پشتیبان');
   });
 
   it('۱۵-ب) data آرایه (نه شیء) → رد', () => {
@@ -115,7 +115,7 @@ describe('چک‌لیست ۳.۴ — خواندن امن پشتیبان روی ف
   it('۱۵-ج) محتوای رمزگشایی‌شده بزرگ‌تر از سقف → رد', () => {
     const c = validateBackupContent('x'.repeat(BACKUP_READ_MAX_BYTES + 1));
     expect(c.ok).toBe(false);
-    if (!c.ok) expect(c.error).toContain('سقف');
+    if (c.ok === false) expect(c.error).toContain('سقف');
   });
 
   it('TOCTOU: جایگزینی واقعی فایل (rename = اینوی جدید) در فراخوانی بعدی اعتبارسنجی تازه می‌گیرد', () => {

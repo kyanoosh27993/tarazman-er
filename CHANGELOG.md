@@ -12,6 +12,11 @@
 - شاهد UI واقعی: `scripts/qa/phase1-negstock.cjs` — ۸/۸ PASS در محیط ایزوله TARAZMAN-QA-7.5.0 از فرم‌های واقعی (خرید واقعی → رد فروش ۱۵>۱۰ با پیام کامل → فروش مجاز ۴ با COGS درست → رد حواله دستی ۲۰>۶)
 - فایل‌های جدید/تغییریافته: lib/stockPolicy.ts، lib/rules.ts، lib/store.ts، lib/restoreValidate.ts، modules/{Invoices,Proforma,Warehouses,Production,InventoryCount,Settings}.tsx، tests/stock-policy-v750.test.ts، scripts/qa/phase1-negstock.cjs، docs/audit/v7.5.0/{INITIAL-BASELINE,PHASE-01-INVENTORY,BUG-REGISTER}.md
 
+- **فاز ۲ — امنیت Backup/Restore:** اعتبارسنجی محتوا به لایهٔ خالص `validateBackupContent` منتقل شد (JSON+ساختار+سقف — تک‌منبع)؛ +۱۴ تست فایل‌سیستم واقعی (symlink/FIFO/پوشه/سقف/خالی/JSON خراب/plaintext سازگار/TOCTOU rename-swap) → vitest ۲۴۸/۲۴۸؛ smoke واقعی لینوکس **۱۸/۱۸** (شامل BACKUP_LINK_GUARD با symlink واقعی)؛ ارزیابی رسمی BUG-750-02 (postcss build-chain — در EXE نیست؛ ریشه‌ای = D-02)
+- **فاز ۳ — GAP-01 سال مالی:** مدل `FiscalYear` + پنل مدیریت در ماژول بستن سال (عنوان/شروع/پایان شمسی/باز-بسته/سال فعال/شمارش اسناد) + **گارد مرکزی ثبت سند در addSanadAuto** (سند خارج از سال‌های مالی باز رد می‌شود — هیچ فرمی نمی‌تواند دور بزند؛ بدون تعریف سال مالی گارد بی‌اثر = سازگاری داده‌های فعلی) + اعتبارسنجی کامل در Restore + reporter سراسری toast خطای گارد
+- **فاز ۳ — GAP-02 لوگوی شرکت:** `CompanyInfo.logo` (PNG/JPEG/WebP data-URL، ≤۴۰۰KB، ≤۲۰۰۰px — SVG ناشناس ممنوع) + فرم انتخاب/پیش‌نمایش/حذف در مشخصات کسب‌وکار + نمایش در سربرگ چاپ فاکتور و سند (PDF) + پایدار در Restart/پشتیبان/بازیابی → vitest **۲۶۱/۲۶۱**
+- شاهد UI واقعی فاز ۳: `scripts/qa/phase3-fy-logo.cjs` — **همه PASS** شامل Restart واقعی دومنشست (سال مالی + لوگو پایدار) و رد سند تاریخ خارج سال با toast فارسی
+
 
 ## نسخه ۷.۴.۰ — پایان کامل مأموریت QA v7.2.0 + دیتابیس آزمون کامل (۱۴۰۵/۱۰/۰۱)
 

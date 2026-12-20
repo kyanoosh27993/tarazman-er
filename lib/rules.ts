@@ -1624,7 +1624,78 @@ export type CompanyInfo = {
   /* موج ۵ پلن ۰۲ — بند ۹ */
   postalCode?: string;      // کدپستی فروشنده
   taxMemoryId?: string;     // شناسه یکتای حافظه مالیاتی (۶ کاراکتر)
+  /* ممیزی v7.5.0 فاز ۳ (GAP-02): لوگوی رسمی شرکت — data-URL تصویر (PNG/JPEG/WebP)
+     در سربرگ چاپ فاکتور/سند استفاده می‌شود؛ با persist/پشتیبان/بازیابی و Restart پایدار است */
+  logo?: string;
 };
+
+/* ============================================================
+   ممیزی v7.5.0 — فاز ۳ (GAP-01): مدیریت سال مالی
+   فرم ثبت سال‌های مالی (عنوان/شروع/پایان شمسی/وضعیت باز یا بسته/سال فعال)
+   + گارد مرکزی ثبت سند در سال مالی باز (بند ۴.۱ فرمان)
+   ============================================================ */
+export type FiscalYear = {
+  id: string;
+  title: string;
+  start: string; // 1405/01/01 (شمسی)
+  end: string;   // 1405/12/29 یا 30 (شمسی — تاریخ پایان واقعی سال)
+  status: 'open' | 'closed';
+  closedAt?: string;
+};
+
+/** اعتبارسنجی سال مالی جدید/ویرایش‌شده در برابر فهرست موجود — خالص:
+ *  شروع<پایان معتبر + بدون هم‌پوشانی غیرمجاز با سال‌های دیگر (بند ۴.۱ فرمان) */
+export function validateFiscalYearsForCreate(
+  list: FiscalYear[],
+  start: string,
+  end: string,
+  excludeId?: string,
+): { ok: boolean; error?: string } {
+  if (!start || !end) return { ok: false, error: 'تاریخ شروع و پایان سال مالی الزامی است' };
+  if (cmpDate(start, end) > 0) return { ok: false, error: 'تاریخ شروع باید قبل از تاریخ پایان باشد' };
+  for (const fy of list) {
+    if (fy.id === excludeId) continue;
+    /* هم‌پوشانی بازه [start,end] با [fy.start,fy.end] */
+    if (cmpDate(start, fy.end) <= 0 && cmpDate(fy.start, end) <= 0) {
+      return { ok: false, error: `هم‌پوشانی با سال مالی «${fy.title}» (${fy.start} تا ${fy.end}) مجاز نیست` };
+    }
+  }
+  return { ok: true };
+}
+
+/** سال مالیِ بازِ شامل تاریخ — اگر هیچ سال مالی تعریف نشده باشد کنترل بی‌اثر است (سازگاری داده‌های قدیمی) */
+export function openFiscalYearOfDate(fys: FiscalYear[] | undefined, dateStr: string): FiscalYear | null {
+  if (!fys || !fys.length) return null; /* بدون تعریف سال مالی → هیچ گاردی فعال نیست */
+  for (const fy of fys) {
+    if (fy.status !== 'open') continue;
+    if (cmpDate(dateStr, fy.start) >= 0 && cmpDate(dateStr, fy.end) <= 0) return fy;
+  }
+  return null;
+}
+
+/** شمارش اسناد هر سال مالی برای گزارش پنل (اسناد/فاکتورها/گردش انبار در بازه) */
+export function fiscalDocCounts(
+  data: { sanads: Sanad[]; invoices: Invoice[]; wareMoves: WareMove[] },
+  fy: FiscalYear,
+): { sanads: number; invoices: number; moves: number } {
+  const inRange = (d: string) => cmpDate(d, fy.start) >= 0 && cmpDate(d, fy.end) <= 0;
+  return {
+    sanads: data.sanads.filter(s => inRange(s.date)).length,
+    invoices: data.invoices.filter(i => inRange(i.date)).length,
+    moves: data.wareMoves.filter(m => inRange(m.date)).length,
+  };
+}
+
+/* ممیزی v7.5.0 — فاز ۳ (GAP-02): اعتبارسنجی لوگو — خالص (فرمت/سقف حجم)؛
+   ابعاد در UI با Image کنترل می‌شود (سقف ۲۰۰۰px هر ضلع) */
+export const LOGO_MAX_BYTES = 400 * 1024;
+export function validateCompanyLogo(dataUrl: string, maxBytes = LOGO_MAX_BYTES): { ok: boolean; error?: string } {
+  const m = /^data:image\/(png|jpe?g|webp);base64,([A-Za-z0-9+/=]+)$/.exec(String(dataUrl || ''));
+  if (!m) return { ok: false, error: 'فرمت لوگو مجاز نیست — فقط PNG/JPEG/WebP به‌صورت data-URL' };
+  const bytes = Math.floor((m[2].length * 3) / 4);
+  if (bytes > maxBytes) return { ok: false, error: `حجم لوگو بیش از سقف مجاز است (${Math.floor(maxBytes / 1024)}KB)` };
+  return { ok: true };
+}
 
 /** موتور hasPerm — مطابق مدل مرجع پرمیشن (docs/15 §9):
  *  codename = action.model  یا  actionOwn.model  یا  action.* (همه‌چیز) یا *.*
