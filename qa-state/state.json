@@ -147,8 +147,13 @@
       },
       "buyer": {
         "lastRecordMs": 3292,
-        "batchMs": 530131,
-        "createdThisBatch": 129
+        "sessionMs": 550935,
+        "batches": 1,
+        "finalReconcile": {
+          "extracted": 3833,
+          "missing": 0,
+          "repaired": 0
+        }
       }
     },
     "repaired": {
