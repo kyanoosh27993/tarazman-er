@@ -16,7 +16,7 @@
 - **Fix:** لایهٔ دامنهٔ `lib/stockPolicy.ts` + گاردهای `assertStockDeltasAllowed` / `assertMovesRemovalAllowed` / `assertInvoicesRemovalAllowed` در rules.ts؛ سیم‌کشی همهٔ ۶ مسیر ثبت + ۳ مسیر حذف؛ سیاست `allowNegativeStock` پیش‌فرض false با فعال‌سازی صریح مدیر + Audit + هشدار؛ پیام فارسی کامل؛ گزارش رسمی: `PHASE-01-INVENTORY.md`
 - **Regression Tests:** `tests/stock-policy-v750.test.ts` — ۲۳ تست (بخش ۲.۷ فرمان کامل) · vitest ۲۳۴/۲۳۴ · رگرسیون ۲۳/۲۳
 - **Evidence:** تست UI واقعی ۸/۸ PASS از فرم‌های برنامه (`scripts/qa/phase1-negstock.cjs`، لاگ qa-750) — toast رد با متن کامل ثبت شده
-- **Commit:** (ثبت پس از پوش فاز ۱)
+- **Commit:** `92f598c` — https://github.com/kyanoosh27993/tarazman-er/commit/92f598c
 - **Status:** ✅ CLOSED
 
 ## باقی‌مانده‌های باز (ورودی فازهای بعد)

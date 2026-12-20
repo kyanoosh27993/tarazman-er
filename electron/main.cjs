@@ -364,13 +364,9 @@ ipcMain.handle('backup:read', async (e, name) => {
     } else {
       plain = raw; // سازگاری با نسخه‌های قدیمی plaintext (بدون DPAPI)
     }
-    if (Buffer.byteLength(plain, 'utf8') > guards.BACKUP_READ_MAX_BYTES) return { ok: false, error: 'محتوای پشتیبان بزرگ‌تر از سقف مجاز است' };
-    /* اعتبارسنجی JSON + ساختار حداقلی پیش از تحویل — محتوای مخرب/ناقص به renderer نمی‌رسد */
-    let j;
-    try { j = JSON.parse(plain); } catch { return { ok: false, error: 'محتوای پشتیبان JSON معتبر نیست' }; }
-    if (!j || typeof j !== 'object' || Array.isArray(j) || !j.data || typeof j.data !== 'object' || Array.isArray(j.data)) {
-      return { ok: false, error: 'ساختار پشتیبان معتبر نیست' };
-    }
+    /* ممیزی v7.5.0 (فاز ۲) — اعتبارسنجی JSON+ساختار+سقف به لایهٔ خالص منتقل شد (تست‌پذیر) */
+    const contentCheck = guards.validateBackupContent(plain);
+    if (!contentCheck.ok) return { ok: false, error: contentCheck.error };
     return { ok: true, json: plain, encrypted };
   } catch (err) {
     return { ok: false, error: String(err && err.message || err) };
