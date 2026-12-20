@@ -213,7 +213,7 @@
       "6": 2865
     },
     "verified": {
-      "at": "2026-12-20T14:45:53.993Z",
+      "at": "2026-12-20T16:15:42.533Z",
       "movesTotal": null,
       "tabUsed": "رسید و حواله انبار",
       "okPhrase": true,
@@ -1110,7 +1110,7 @@
   "phase7": {
     "receive": 300,
     "pay": 300,
-    "petty": 1,
+    "petty": 61,
     "production": 0,
     "failed": [
       {
@@ -1196,6 +1196,12 @@
         "i": 1,
         "msg": "toast not ok: (toast miss)",
         "at": "2026-12-20T16:11:48.297Z"
+      },
+      {
+        "kind": "petty",
+        "i": 61,
+        "msg": "toEn is not defined",
+        "at": "2026-12-20T16:16:32.047Z"
       }
     ],
     "timing": {
@@ -1210,8 +1216,8 @@
         "uiTruth": 300
       },
       "petty": {
-        "batchMs": 3657,
-        "createdThisBatch": 0
+        "batchMs": 38940,
+        "createdThisBatch": 59
       }
     }
   }
