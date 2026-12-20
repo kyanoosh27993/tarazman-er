@@ -1111,7 +1111,7 @@
     "receive": 300,
     "pay": 300,
     "petty": 61,
-    "production": 12,
+    "production": 20,
     "failed": [
       {
         "kind": "petty",
@@ -1340,8 +1340,8 @@
         "createdThisBatch": 0
       },
       "production": {
-        "batchMs": 225909,
-        "createdThisBatch": 11
+        "batchMs": 7567,
+        "createdThisBatch": 8
       }
     }
   },
