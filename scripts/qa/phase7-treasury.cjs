@@ -41,11 +41,11 @@ async function main() {
   await withSession({ qaHome: path.join(QA_ROOT, 'profile'), cdpPort: 9223, repoDir: REPO, label: `phase7-${KIND}`, password: 'TarazmanQA1405' }, async (cdp) => {
     const qa = (expr) => cdp.eval(expr);
 
-    const openWin = (title) => qa(`(async () => {
+    const openWin = (title, menuLabel) => qa(`(async () => {
       const qa = window.__qa;
       const w = qa.win('داشبورد');
       if (w) { const x = [...w.querySelectorAll('button')].find(b => b.title === 'بستن'); if (x) x.click(); await qa.sleep(400); }
-      await qa.openWin(${JSON.stringify(title)}, ${JSON.stringify(title)});
+      await qa.openWin(${JSON.stringify(title)}, ${JSON.stringify(menuLabel || title)});
       return 'win-open';
     })()`);
 
@@ -217,7 +217,7 @@ async function main() {
 
     /* ---------- تولید ---------- */
     if (KIND === 'production') {
-      await openWin('تولید و ریسیپی (بند ۲۲)');
+      await openWin('تولید و ریسیپی (بند ۲۲)', 'تولید و ریسیپی');
       const makeProd = (i, qty) => qa(`(async () => {
         const qa = window.__qa; const w = qa.win('تولید و ریسیپی (بند ۲۲)');
         await qa.pick('محصول (با ریسیپی)', 'محصول نهایی تجهیز آزمون ۸', w);
