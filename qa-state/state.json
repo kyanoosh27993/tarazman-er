@@ -242,7 +242,88 @@
     "books": 40,
     "incoming": {
       "done": 0,
-      "failed": []
+      "failed": [
+        {
+          "i": 0,
+          "msg": "PAGE_ERROR: Error: select-not-found: بانک\n    at Object.selectByText (<anonymous>:91:49)\n    at <anonymous>:4:16\n    at <anonymous>:14:7",
+          "at": "2026-12-20T14:39:31.322Z"
+        },
+        {
+          "i": 0,
+          "msg": "PAGE_ERROR: Error: select-not-found: بانک\n    at Object.selectByText (<anonymous>:91:49)\n    at <anonymous>:4:16\n    at <anonymous>:14:7",
+          "at": "2026-12-20T14:39:31.326Z"
+        },
+        {
+          "i": 0,
+          "msg": "PAGE_ERROR: Error: select-not-found: بانک\n    at Object.selectByText (<anonymous>:91:49)\n    at <anonymous>:4:16\n    at <anonymous>:14:7",
+          "at": "2026-12-20T14:39:31.328Z"
+        },
+        {
+          "i": 0,
+          "msg": "PAGE_ERROR: Error: select-not-found: بانک\n    at Object.selectByText (<anonymous>:91:49)\n    at <anonymous>:4:16\n    at <anonymous>:14:7",
+          "at": "2026-12-20T14:39:31.331Z"
+        },
+        {
+          "i": 0,
+          "msg": "PAGE_ERROR: Error: select-not-found: بانک\n    at Object.selectByText (<anonymous>:91:49)\n    at <anonymous>:4:16\n    at <anonymous>:14:7",
+          "at": "2026-12-20T14:39:31.332Z"
+        },
+        {
+          "i": 0,
+          "msg": "PAGE_ERROR: Error: select-not-found: بانک\n    at Object.selectByText (<anonymous>:91:49)\n    at <anonymous>:4:16\n    at <anonymous>:14:7",
+          "at": "2026-12-20T14:39:31.334Z"
+        },
+        {
+          "i": 0,
+          "msg": "PAGE_ERROR: Error: select-not-found: بانک\n    at Object.selectByText (<anonymous>:91:49)\n    at <anonymous>:4:16\n    at <anonymous>:14:7",
+          "at": "2026-12-20T14:39:31.335Z"
+        },
+        {
+          "i": 0,
+          "msg": "PAGE_ERROR: Error: select-not-found: بانک\n    at Object.selectByText (<anonymous>:91:49)\n    at <anonymous>:4:16\n    at <anonymous>:14:7",
+          "at": "2026-12-20T14:39:31.337Z"
+        },
+        {
+          "i": 0,
+          "msg": "PAGE_ERROR: Error: select-not-found: بانک\n    at Object.selectByText (<anonymous>:91:49)\n    at <anonymous>:4:16\n    at <anonymous>:14:7",
+          "at": "2026-12-20T14:39:31.338Z"
+        },
+        {
+          "i": 0,
+          "msg": "PAGE_ERROR: Error: select-not-found: بانک\n    at Object.selectByText (<anonymous>:91:49)\n    at <anonymous>:4:16\n    at <anonymous>:14:7",
+          "at": "2026-12-20T14:39:31.339Z"
+        },
+        {
+          "i": 0,
+          "msg": "PAGE_ERROR: Error: select-not-found: بانک\n    at Object.selectByText (<anonymous>:91:49)\n    at <anonymous>:4:16\n    at <anonymous>:14:7",
+          "at": "2026-12-20T14:39:31.341Z"
+        },
+        {
+          "i": 0,
+          "msg": "PAGE_ERROR: Error: select-not-found: بانک\n    at Object.selectByText (<anonymous>:91:49)\n    at <anonymous>:4:16\n    at <anonymous>:14:7",
+          "at": "2026-12-20T14:39:31.342Z"
+        },
+        {
+          "i": 0,
+          "msg": "PAGE_ERROR: Error: select-not-found: بانک\n    at Object.selectByText (<anonymous>:91:49)\n    at <anonymous>:4:16\n    at <anonymous>:14:7",
+          "at": "2026-12-20T14:39:31.343Z"
+        },
+        {
+          "i": 0,
+          "msg": "PAGE_ERROR: Error: select-not-found: بانک\n    at Object.selectByText (<anonymous>:91:49)\n    at <anonymous>:4:16\n    at <anonymous>:14:7",
+          "at": "2026-12-20T14:39:31.345Z"
+        },
+        {
+          "i": 0,
+          "msg": "PAGE_ERROR: Error: select-not-found: بانک\n    at Object.selectByText (<anonymous>:91:49)\n    at <anonymous>:4:16\n    at <anonymous>:14:7",
+          "at": "2026-12-20T14:39:31.346Z"
+        },
+        {
+          "i": 0,
+          "msg": "PAGE_ERROR: Error: select-not-found: بانک\n    at Object.selectByText (<anonymous>:91:49)\n    at <anonymous>:4:16\n    at <anonymous>:14:7",
+          "at": "2026-12-20T14:39:31.348Z"
+        }
+      ]
     },
     "outgoing": {
       "done": 0,
@@ -260,6 +341,11 @@
           "missing": 20,
           "repaired": 20
         }
+      },
+      "incoming": {
+        "lastRecordMs": 0,
+        "batchMs": 2233,
+        "createdThisBatch": 0
       }
     }
   }
