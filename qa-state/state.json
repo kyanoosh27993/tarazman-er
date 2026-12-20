@@ -241,7 +241,7 @@
   "phase6": {
     "books": 20,
     "incoming": {
-      "done": 1648,
+      "done": 1798,
       "failed": [
         {
           "i": 0,
@@ -553,16 +553,9 @@
         }
       },
       "incoming": {
-        "lastRecordMs": 1543,
-        "batchMs": 69454,
-        "createdThisBatch": 44,
-        "sessionMs": 508205,
-        "batches": 3,
-        "finalReconcile": {
-          "extracted": 1648,
-          "missing": 0,
-          "repaired": 0
-        }
+        "lastRecordMs": 1615,
+        "batchMs": 235092,
+        "createdThisBatch": 150
       }
     }
   }
