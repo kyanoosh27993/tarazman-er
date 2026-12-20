@@ -136,7 +136,7 @@
       "failed": []
     },
     "buyer": {
-      "done": 172,
+      "done": 208,
       "failed": []
     },
     "timing": {
@@ -146,9 +146,9 @@
         "createdThisBatch": 39
       },
       "buyer": {
-        "lastRecordMs": 8990,
-        "batchMs": 432046,
-        "createdThisBatch": 84
+        "lastRecordMs": 22634,
+        "batchMs": 147081,
+        "createdThisBatch": 10
       }
     },
     "repaired": {
@@ -166,5 +166,12 @@
         "supplier:9"
       ]
     }
-  }
+  },
+  "decisions": [
+    {
+      "id": "perf-settings-1405",
+      "at": "2026-12-20T04:55:11.711Z",
+      "note": "انیمیشن خاموش + بلور ۴ برای فازهای ثبت انبوه — از کنترل واقعی UI (تصمیم عملیاتی مشابه بستن داشبورد)"
+    }
+  ]
 }
