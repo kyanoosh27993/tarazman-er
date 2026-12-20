@@ -136,7 +136,7 @@
       "failed": []
     },
     "buyer": {
-      "done": 231,
+      "done": 243,
       "failed": []
     },
     "timing": {
@@ -146,8 +146,8 @@
         "createdThisBatch": 39
       },
       "buyer": {
-        "lastRecordMs": 27381,
-        "batchMs": 198183,
+        "lastRecordMs": 2188,
+        "batchMs": 36031,
         "createdThisBatch": 12
       }
     },
