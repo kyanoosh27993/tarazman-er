@@ -1110,9 +1110,88 @@
   "phase7": {
     "receive": 300,
     "pay": 300,
-    "petty": 0,
+    "petty": 1,
     "production": 0,
-    "failed": [],
+    "failed": [
+      {
+        "kind": "petty",
+        "i": 1,
+        "msg": "toast not ok: (toast miss)",
+        "at": "2026-12-20T16:11:11.120Z"
+      },
+      {
+        "kind": "petty",
+        "i": 2,
+        "msg": "toast not ok: (toast miss)",
+        "at": "2026-12-20T16:11:12.568Z"
+      },
+      {
+        "kind": "petty",
+        "i": 3,
+        "msg": "toast not ok: (toast miss)",
+        "at": "2026-12-20T16:11:14.018Z"
+      },
+      {
+        "kind": "petty",
+        "i": 4,
+        "msg": "toast not ok: (toast miss)",
+        "at": "2026-12-20T16:11:15.469Z"
+      },
+      {
+        "kind": "petty",
+        "i": 5,
+        "msg": "toast not ok: (toast miss)",
+        "at": "2026-12-20T16:11:16.923Z"
+      },
+      {
+        "kind": "petty",
+        "i": 6,
+        "msg": "toast not ok: (toast miss)",
+        "at": "2026-12-20T16:11:18.374Z"
+      },
+      {
+        "kind": "petty",
+        "i": 7,
+        "msg": "toast not ok: (toast miss)",
+        "at": "2026-12-20T16:11:19.822Z"
+      },
+      {
+        "kind": "petty",
+        "i": 8,
+        "msg": "toast not ok: (toast miss)",
+        "at": "2026-12-20T16:11:21.271Z"
+      },
+      {
+        "kind": "petty",
+        "i": 9,
+        "msg": "toast not ok: (toast miss)",
+        "at": "2026-12-20T16:11:22.724Z"
+      },
+      {
+        "kind": "petty",
+        "i": 10,
+        "msg": "toast not ok: (toast miss)",
+        "at": "2026-12-20T16:11:24.176Z"
+      },
+      {
+        "kind": "petty",
+        "i": 11,
+        "msg": "toast not ok: (toast miss)",
+        "at": "2026-12-20T16:11:25.624Z"
+      },
+      {
+        "kind": "petty",
+        "i": 12,
+        "msg": "toast not ok: (toast miss)",
+        "at": "2026-12-20T16:11:27.072Z"
+      },
+      {
+        "kind": "petty",
+        "i": 13,
+        "msg": "toast not ok: (toast miss)",
+        "at": "2026-12-20T16:11:28.535Z"
+      }
+    ],
     "timing": {
       "receive": {
         "batchMs": 300503,
@@ -1123,6 +1202,10 @@
         "batchMs": 301455,
         "createdThisBatch": 300,
         "uiTruth": 300
+      },
+      "petty": {
+        "batchMs": 21369,
+        "createdThisBatch": 1
       }
     }
   }
