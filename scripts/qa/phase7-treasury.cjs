@@ -8,6 +8,7 @@ const path = require('path');
 const { execSync } = require('child_process');
 const { withSession, qlog } = require('./session.cjs');
 const { loadState, saveState } = require('./cdp.cjs');
+const { toEn } = require('./page-helpers.cjs'); /* QA-07: toEn برای شاخهٔ تسویهٔ تنخواه وارد نشده بود — خطای ReferenceError روی رکورد پایانی */
 const T = require('./testdata.cjs');
 
 const REPO = path.resolve(__dirname, '..', '..');
