@@ -1407,13 +1407,15 @@
     },
     "errors": {
       "E1-unbalanced-sanad": {
-        "pass": false,
+        "pass": true,
         "expect": "سند تراز نیست",
-        "got": "حداقل دو ردیف با حساب و مبلغ لازم است",
+        "got": "سند تراز نیست — اختلاف: ۶۰۰ ریال",
         "detail": {
-          "toast": "حداقل دو ردیف با حساب و مبلغ لازم است",
+          "toast": "سند تراز نیست — اختلاف: ۶۰۰ ریال",
           "a": "ok",
-          "b": "ok"
+          "amt1": "ok",
+          "b": "ok",
+          "amt2": "ok"
         }
       },
       "E2-invalid-date": {
@@ -1423,9 +1425,78 @@
         "detail": {
           "toast": "تاریخ نامعتبر است (نمونه: ۱۴۰۵/۰۹/۲۴)"
         }
+      },
+      "E3-descending-date": {
+        "pass": true,
+        "expect": "داخل بازه مرتب‌شده",
+        "got": "این تاریخ داخل بازه مرتب‌شده اسناد است — سند جدید فقط از تاریخ آخرین سند قطعی به بعد ثبت می‌شود (بند ۵)",
+        "detail": {
+          "toast": "این تاریخ داخل بازه مرتب‌شده اسناد است — سند جدید فقط از تاریخ آخرین سند قطعی به بعد ثبت می‌شود (بند ۵)",
+          "a": "ok",
+          "amt1": "ok",
+          "b": "ok",
+          "amt2": "ok"
+        }
+      },
+      "E5-invalid-sayad": {
+        "pass": true,
+        "expect": "۱۶ رقم",
+        "got": "شناسه صیادی باید دقیقاً ۱۶ رقم عددی باشد (بند ۱۷)",
+        "detail": {
+          "toast": "شناسه صیادی باید دقیقاً ۱۶ رقم عددی باشد (بند ۱۷)"
+        }
+      },
+      "E7-check-no-partner": {
+        "pass": false,
+        "expect": "الزامی است",
+        "got": "شناسه صیادی باید دقیقاً ۱۶ رقم عددی باشد (بند ۱۷)",
+        "detail": {
+          "toast": "شناسه صیادی باید دقیقاً ۱۶ رقم عددی باشد (بند ۱۷)"
+        }
+      },
+      "E6-receive-zero-amount": {
+        "pass": false,
+        "expect": "بزرگ‌تر از صفر",
+        "got": "EVAL-ERROR: PAGE_ERROR: TypeError: Cannot read properties of undefined (reading 'length')\n    at <anonymous>:8:30",
+        "detail": {
+          "toast": "EVAL-ERROR: PAGE_ERROR: TypeError: Cannot read properties of undefined (reading 'length')\n    at <anonymous>:8:30"
+        }
+      },
+      "E8-pos-settle-over-balance": {
+        "pass": false,
+        "expect": "حساب واسط POS",
+        "got": "EVAL-ERROR: PAGE_ERROR: Error: btn-not-found: ثبت تسویه و صدور سند\n    at Object.click (<anonymous>:139:21)\n    at <anonymous>:4:16\n    at <",
+        "detail": {
+          "toast": "EVAL-ERROR: PAGE_ERROR: Error: btn-not-found: ثبت تسویه و صدور سند\n    at Object.click (<anonymous>:139:21)\n    at <anonymous>:4:16\n    at <anonymous>:7"
+        }
+      },
+      "E9-petty-over-balance": {
+        "pass": true,
+        "expect": "خلاف روال تنخواه",
+        "got": "خلاف روال تنخواه: هزینه از تنخواه به مبلغ ۹۹,۹۹۹,۹۹۹,۹۹۹ ریال بیش از مانده تنخواه (۰ ریال) است — ابتدا تخصیص ثبت کنید",
+        "detail": {
+          "toast": "خلاف روال تنخواه: هزینه از تنخواه به مبلغ ۹۹,۹۹۹,۹۹۹,۹۹۹ ریال بیش از مانده تنخواه (۰ ریال) است — ابتدا تخصیص ثبت کنید"
+        }
+      },
+      "E10-single-row-sanad": {
+        "pass": true,
+        "expect": "حداقل دو ردیف",
+        "got": "حداقل دو ردیف با حساب و مبلغ لازم است",
+        "detail": {
+          "toast": "حداقل دو ردیف با حساب و مبلغ لازم است"
+        }
+      },
+      "E4-auto-sanad-protection": {
+        "pass": true,
+        "structural": true,
+        "hasDel": false,
+        "hasEdit": false,
+        "note": "سند خودکار نباید دکمه حذف/ویرایش مستقیم داشته باشد"
       }
     },
     "doneAt": null,
-    "reportsDoneAt": "2026-12-20T16:23:16.117Z"
+    "reportsDoneAt": "2026-12-20T16:23:16.117Z",
+    "errorsDoneAt": "2026-12-20T16:41:42.883Z",
+    "errorsPassCount": 7
   }
 }
