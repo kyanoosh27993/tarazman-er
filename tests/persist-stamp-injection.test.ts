@@ -2,7 +2,7 @@
  * قانون: بهینه‌سازی نباید هیچ رفتاری را عوض کند — خروجی باید بایت‌یکسان و
  * مهر/تشخیص نوشتن نمونهٔ دیگر دقیقاً همان قبلی باشد. */
 import { describe, it, expect, vi } from 'vitest';
-import { injectStamp, extractStamp, decideStampConflict, makeDataStamp, DataStamp } from '../lib/dataStamp';
+import { injectStamp, extractStamp, decideStampConflict, makeDataStamp, APP_VERSION, DataStamp } from '../lib/dataStamp';
 
 const stampOf = (savedAt: string, instanceId = 'inst-test'): DataStamp => ({ ...makeDataStamp(instanceId, savedAt), instanceId });
 
@@ -80,7 +80,7 @@ describe('adapter ذخیره سبک‌شده (شبیه‌سازی bridge.stamp)'
       const res = await bridge.stamp();
       if (res && res.ok) storedStamp = res.stamp || null;
     } catch { storedStamp = null; }
-    const verdict = decideStampConflict(storedStamp || undefined, lastKnown || undefined, '7.2.0');
+    const verdict = decideStampConflict(storedStamp || undefined, lastKnown || undefined, APP_VERSION); /* پین نسخه حذف شد — نسخهٔ واقعی برنامه (درس ارتقای ۷.۴) */
     if (verdict === 'external-write' || verdict === 'newer-version') alert(verdict);
     const stamp = makeDataStamp('inst-light');
     const toWrite = injectStamp(value, stamp);
