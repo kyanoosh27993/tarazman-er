@@ -1,0 +1,23 @@
+{
+  "point": "10",
+  "vaultBytes": 822301,
+  "samples": {
+    "bootToUnlockMs": 1425,
+    "heap": {
+      "usedMB": 30,
+      "totalMB": 31
+    },
+    "vaultAfterBootBytes": 926122,
+    "vaultWriteMs3": [
+      8,
+      16,
+      8
+    ],
+    "vaultFileBytes": 926122,
+    "reports": {
+      "تراز آزمایشی": 667,
+      "دفتر روزنامه": 998,
+      "گزارش کامل چک‌ها": 1721
+    }
+  }
+}
