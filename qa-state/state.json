@@ -1110,7 +1110,7 @@
   "phase7": {
     "receive": 300,
     "pay": 300,
-    "petty": 61,
+    "petty": 62,
     "production": 20,
     "failed": [
       {
@@ -1336,8 +1336,8 @@
         "uiTruth": 300
       },
       "petty": {
-        "batchMs": 2206,
-        "createdThisBatch": 0
+        "batchMs": 2532,
+        "createdThisBatch": 1
       },
       "production": {
         "batchMs": 7567,
