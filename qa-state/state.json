@@ -536,7 +536,7 @@
       ]
     },
     "outgoing": {
-      "done": 787,
+      "done": 937,
       "failed": []
     },
     "timing": {
@@ -565,8 +565,8 @@
         }
       },
       "outgoing": {
-        "lastRecordMs": 1103,
-        "batchMs": 160498,
+        "lastRecordMs": 1084,
+        "batchMs": 167170,
         "createdThisBatch": 150
       }
     }
