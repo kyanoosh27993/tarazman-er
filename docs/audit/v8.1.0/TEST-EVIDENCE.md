@@ -40,6 +40,28 @@
 | REG-001 | کل مجموعه پس از تغییر: `npx vitest run` | A | شاخه fix | **PASS ۳۲۰/۶اسکیپ** (۲۲ تست جدید) | خروجی اجرا: `Test Files 15 passed | 1 skipped · Tests 320 passed | 6 skipped` | ۲۰۲۶-۱۲-۲۱ |
 | REG-002 | فیکسچر واقعی v7.4.0 با کد جدید (سازگاری رو به عقب): ۵/۵ PASS | A | شاخه fix | PASS (۶۴۳ms) | `TARAZ_REAL_VAULT=… npx vitest run tests/db-real-fixture.test.ts` | ۲۰۲۶-۱۲-۲۱ |
 | REG-003 | `npx tsc --noEmit` | A | شاخه fix | PASS (صفر خطا) | خروجی اجرا | ۲۰۲۶-۱۲-۲۱ |
-| CI-001 | GitHub Actions (`ci.yml`) روی PR فاز ۱ — ubuntu (tsc+vitest+build) + windows (vitest+S-01) | B | **SHA نهایی merge — پس از PR ثبت می‌شود** | در انتظار اجرای CI | لینک اجرای PR در گزارش فاز | ۲۰۲۶-۱۲-۲۱ |
+
+---
+
+## راستی‌آزمایی مستقل (نشست دوم — بازبینی از صفر، بند ۱.۱ سند مالک)
+
+نشست دوم بدون اعتماد به نشست اول شروع شد: وضعیت مخزن fetch و کامیت `cef966c` بایت‌به‌بایت و اجرایی بازبینی شد.
+
+| Test ID | Test Name | Environment | Commit | Result | Evidence | Date |
+|---|---|---|---|---|---|---|
+| RE-001 | بازبینی مستقل کل تغییرات کامیت فاز ۱ (dbSchema/db.cjs/main.cjs/تست‌ها/فیکسچر/مستندات) | A | cef966c | تایید — تغییرات با بندهای ۲.۲ تا ۲.۵ سند مالک منطبق | `git diff origin/main..HEAD` + خوانش کامل فایل‌ها | ۲۰۲۶-۱۲-۲۱ |
+| RE-002 | `npm test` — کل مجموعه | A | cef966c | **PASS ۳۲۰/۷اسکیپ** | خروجی اجرا: `Test Files 15 passed \| 1 skipped · Tests 320 passed \| 7 skipped (327)` — Node 24.23، vitest 5.1.2 | ۲۰۲۶-۱۲-۲۱ |
+| RE-003 | فیکسچر واقعی v7.4.0 (۸.۶MB) با کد فاز ۱ | A | cef966c | PASS ۵/۵ (۶۹۰ms) | `TARAZ_REAL_VAULT=qa-state/… npx vitest run tests/db-real-fixture.test.ts` | ۲۰۲۶-۱۲-۲۱ |
+| RE-004 | `npx tsc --noEmit` | A | cef966c | PASS (صفر خطا) | خروجی اجرا | ۲۰۲۶-۱۲-۲۱ |
+| RE-005 | `npm audit` از صفر | A | cef966c | ۱۵ مورد: ۲ High / ۱۳ Moderate / ۰ Critical — هر دو High فقط زنجیره Build (postcss←next@15.5.29 برای build؛ tar@7.5.24←electron-builder برای ساخت نصب‌کننده) — هیچ‌کدام در Runtime محصول توزیع نمی‌شوند | خروجی JSON کامل npm audit | ۲۰۲۶-۱۲-۲۱ |
+| RE-006 | اعتبار `ci.yml` بایت‌به‌بایت (ردیابی CI-001) | A | cef966c | تایید — `branches: [main, 'audit/**']` معتبر (dump کاراکتربه‌کاراکتر + PyYAML: push=[main, audit/**]، PR=[main]) | «branches: ain…» فقط آرتیفکت نمایش لایه خروجی بود؛ `git show HEAD:` همان md5 | ۲۰۲۶-۱۲-۲۱ |
+
+> تفاوت شمارش اسکیپ RE-002 (۷) با REG-001 (۶) نشست اول: در اجرای نشست دوم ۲ اسکیپ ویندوزی (backup-path-hardening) + ۵ اسکیپ env-محور (db-real-fixture بدون TARAZ_REAL_VAULT) شمرده شد — با اجرای مستقل RE-003 هر ۵ مورد واقعی پاس شدند؛ هیچ تستی گم نشده است.
+
+## CI-001 — گیت CI (پس از Push/PR این فاز)
+
+| Test ID | Test Name | Environment | Commit | Result | Evidence | Date |
+|---|---|---|---|---|---|---|
+| CI-001 | GitHub Actions (`ci.yml`) روی PR فاز ۱ — ubuntu (tsc+vitest+build) + windows (vitest+S-01) | B | SHA نهایی PR — پس از ثبت لینک | در انتظار اجرا | لینک اجرای PR در گزارش فاز | ۲۰۲۶-۱۲-۲۱ |
 
 > نکته صادقانه: تست‌های GUI واقعی (Electron) و ویندوز دستی در این فاز اجرا نشده‌اند — آن‌ها NOT VERIFIED محسوب می‌شوند و در فازهای ۸/۱۰ تعیین تکلیف می‌شوند. مهاجرت و رفت‌وبرگشت SQLite با کتابخانه native واقعی (`better-sqlite3`) در فرایند Node واقعی اجرا شده‌اند — صوری نیستند.
