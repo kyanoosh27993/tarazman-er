@@ -62,7 +62,11 @@
 
 | Test ID | Test Name | Environment | Commit | Result | Evidence | Date |
 |---|---|---|---|---|---|---|
-| CI-001 | GitHub Actions (`ci.yml`) روی PR فاز ۱ — ubuntu (tsc+vitest+build) + windows (vitest+S-01) | B | SHA نهایی PR — پس از ثبت لینک | در انتظار اجرا | لینک اجرای PR در گزارش فاز | ۲۰۲۶-۱۲-۲۱ |
+| CI-001 | GitHub Actions روی PR #1 (فاز ۰+۱) — ubuntu (tsc+vitest+build) + windows (vitest+S-01) | B | c6108b2 | **PASS هر دو Job** | check-runs API: build-test=success، unit-tests-windows=success | ۲۰۲۶-۱۲-۲۱ |
+| CI-002 | CI فاز ۲ (سناریوهای مهاجرت) | B | c0bee20 | **PASS هر دو Job** | همان روش | ۲۰۲۶-۱۲-۲۱ |
+| CI-003 | CI فاز ۳ (Backup/Restore) | B | 6f753a0 | **PASS هر دو Job** | همان روش | ۲۰۲۶-۱۲-۲۱ |
+| CI-004 | CI فاز ۴ (تراکنش/Persistence) | B | 482a791 | **PASS هر دو Job** | همان روش | ۲۰۲۶-۱۲-۲۱ |
+| CI-005 | CI فاز ۵ (مستندات/نگاشت) | B | 3accc32 | **PASS هر دو Job** | همان روش | ۲۰۲۶-۱۲-۲۱ |
 
 > نکته صادقانه: تست‌های GUI واقعی (Electron) و ویندوز دستی در این فاز اجرا نشده‌اند — آن‌ها NOT VERIFIED محسوب می‌شوند و در فازهای ۸/۱۰ تعیین تکلیف می‌شوند. مهاجرت و رفت‌وبرگشت SQLite با کتابخانه native واقعی (`better-sqlite3`) در فرایند Node واقعی اجرا شده‌اند — صوری نیستند.
 
@@ -95,7 +99,6 @@
 | BR-001 | دایرهٔ کامل: Create→Insert→Backup→Modify(تخریب)→Restore→Restart→بایت‌یکسان snapshot + audit صفر | A | شاخه fix (فاز۳) | PASS | `tests/backup-restore-fiscal-v810.test.ts` | ۲۰۲۶-۱۲-۲۱ |
 | BR-002 | Restore دوم متوالی — دلتای خالی (idempotent)؛ سال فعال پایدار | A | شاخه fix (فاز۳) | PASS | همان فایل | ۲۰۲۶-۱۲-۲۱ |
 | REG-P3 | Regression کل پس از فاز ۳ | A | شاخه fix (فاز۳) | **PASS ۳۳۲/۷اسکیپ** | `Test Files 17 passed \| 1 skipped · Tests 332 passed \| 7 skipped` | ۲۰۲۶-۱۲-۲۱ |
-| CI-P2/P3 | CI روی c0bee20 (فاز ۲) — در زمان نگارش این سند queued؛ نتیجه در گزارش فاز ۴ ثبت می‌شود | B | c0bee20 | در انتظار | GitHub Actions | ۲۰۲۶-۱۲-۲۱ |
 
 ---
 
