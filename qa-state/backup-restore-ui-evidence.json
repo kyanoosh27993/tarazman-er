@@ -1,0 +1,240 @@
+{
+ "at": "2026-12-21T05:03:48.960Z",
+ "backup": {
+  "bytes": 8651782,
+  "sha256": "5dace69e4ce3c10711e61191ed94916760fdbe8521581a64b2e5956b621b98f7",
+  "appVersion": "7.5.0",
+  "schemaVersion": 7
+ },
+ "restoreSignal": "locked-after-restore",
+ "ui": {
+  "checksRows": 2000,
+  "auditRows": 10,
+  "fyText": "found",
+  "itemSearch": "found-by-real-scan"
+ },
+ "invoiceLink": "partner-linked",
+ "vaultSectorReport": {
+  "accounts": {
+   "file": 79,
+   "restored": 79,
+   "violations": 0,
+   "pass": true
+  },
+  "sanads": {
+   "file": 5255,
+   "restored": 5255,
+   "violations": 0,
+   "pass": true
+  },
+  "treasuries": {
+   "file": 600,
+   "restored": 600,
+   "violations": 0,
+   "pass": true
+  },
+  "items": {
+   "file": 17,
+   "restored": 17,
+   "violations": 0,
+   "pass": true
+  },
+  "partners": {
+   "file": 5521,
+   "restored": 5521,
+   "violations": 0,
+   "pass": true
+  },
+  "invoices": {
+   "file": 72,
+   "restored": 72,
+   "violations": 0,
+   "pass": true
+  },
+  "checks": {
+   "file": 3000,
+   "restored": 3000,
+   "violations": 0,
+   "pass": true
+  },
+  "petty": {
+   "file": 62,
+   "restored": 62,
+   "violations": 0,
+   "pass": true
+  },
+  "employees": {
+   "file": 2,
+   "restored": 2,
+   "violations": 0,
+   "pass": true
+  },
+  "payrolls": {
+   "file": 0,
+   "restored": 0,
+   "violations": 0,
+   "pass": true
+  },
+  "proformas": {
+   "file": 0,
+   "restored": 0,
+   "violations": 0,
+   "pass": true
+  },
+  "invCounts": {
+   "file": 0,
+   "restored": 0,
+   "violations": 0,
+   "pass": true
+  },
+  "moadian": {
+   "file": 0,
+   "restored": 0,
+   "violations": 0,
+   "pass": true
+  },
+  "reminders": {
+   "file": 0,
+   "restored": 0,
+   "violations": 0,
+   "pass": true
+  },
+  "smsLog": {
+   "file": 0,
+   "restored": 0,
+   "violations": 0,
+   "pass": true
+  },
+  "floatGroups": {
+   "file": 2,
+   "restored": 2,
+   "violations": 0,
+   "pass": true
+  },
+  "floats": {
+   "file": 5,
+   "restored": 5,
+   "violations": 0,
+   "pass": true
+  },
+  "verifiers": {
+   "file": 4,
+   "restored": 4,
+   "violations": 0,
+   "pass": true
+  },
+  "roles": {
+   "file": 3,
+   "restored": 3,
+   "violations": 0,
+   "pass": true
+  },
+  "users": {
+   "file": 2,
+   "restored": 2,
+   "violations": 0,
+   "pass": true
+  },
+  "warehouses": {
+   "file": 3,
+   "restored": 3,
+   "violations": 0,
+   "pass": true
+  },
+  "wareMoves": {
+   "file": 2109,
+   "restored": 2109,
+   "violations": 0,
+   "pass": true
+  },
+  "currencies": {
+   "file": 3,
+   "restored": 3,
+   "violations": 0,
+   "pass": true
+  },
+  "guarantees": {
+   "file": 0,
+   "restored": 0,
+   "violations": 0,
+   "pass": true
+  },
+  "checkbooks": {
+   "file": 20,
+   "restored": 20,
+   "violations": 0,
+   "pass": true
+  },
+  "productions": {
+   "file": 20,
+   "restored": 20,
+   "violations": 0,
+   "pass": true
+  },
+  "itemGroups": {
+   "file": 4,
+   "restored": 4,
+   "violations": 0,
+   "pass": true
+  },
+  "itemSubs": {
+   "file": 7,
+   "restored": 7,
+   "violations": 0,
+   "pass": true
+  },
+  "itemCats": {
+   "file": 7,
+   "restored": 7,
+   "violations": 0,
+   "pass": true
+  },
+  "auditLog": {
+   "file": 694,
+   "restored": 695,
+   "violations": 0,
+   "pass": true
+  },
+  "purchaseRequests": {
+   "file": 0,
+   "restored": 0,
+   "violations": 0,
+   "pass": true
+  },
+  "dayConfirms": {
+   "file": 0,
+   "restored": 0,
+   "violations": 0,
+   "pass": true
+  },
+  "attendance": {
+   "file": 0,
+   "restored": 0,
+   "violations": 0,
+   "pass": true
+  },
+  "fiscalYears": {
+   "file": 1,
+   "restored": 1,
+   "violations": 0,
+   "pass": true
+  },
+  "counters": {
+   "missing": [],
+   "pass": true
+  },
+  "wooCfg": {
+   "missing": [],
+   "pass": true
+  },
+  "company": {
+   "missing": [],
+   "pass": true
+  },
+  "smsCfg": {
+   "missing": [],
+   "pass": true
+  }
+ },
+ "verdict": "PASS"
+}
