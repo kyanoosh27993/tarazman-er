@@ -8,19 +8,21 @@
 
 import React, { useMemo, useState } from 'react';
 import { useStore } from '@/lib/store';
-import { cmpSanadBook, Sanad } from '@/lib/rules';
+import { cmpSanadBook, Sanad, FiscalYear } from '@/lib/rules';
 import { downloadCsv } from '@/lib/export';
 import { saveTablePdf } from '@/lib/pdf';
 import { faNum } from '@/lib/format';
 import { cmpDate, todayJ } from '@/lib/jalali';
-import { MetalButton, Panel, Badge } from '@/components/ui';
+import { MetalButton, Panel, Badge, Select } from '@/components/ui';
 import DataList, { DataCol } from '@/components/DataList';
 import SearchableSelect from '@/components/SearchableSelect';
 
 type Range = { fromDate: string; toDate: string; fromNo: string; toNo: string; onlyFinal: boolean };
 
-function passRange(s: Sanad, f: Range): boolean {
+/* مأموریت v8.2.0 — محدودیت سال مالی گردش حساب (کنترل در لایه فیلتر) */
+function passRange(s: Sanad, f: Range, fy: FiscalYear | null): boolean {
   if (f.onlyFinal && s.status === 'draft') return false;
+  if (fy && (cmpDate(s.date, fy.start) < 0 || cmpDate(s.date, fy.end) > 0)) return false;
   if (f.fromDate && cmpDate(s.date, f.fromDate) < 0) return false;
   if (f.toDate && cmpDate(s.date, f.toDate) > 0) return false;
   const fromNo = parseInt(f.fromNo, 10), toNo = parseInt(f.toNo, 10);
@@ -35,8 +37,19 @@ export default function Ledger({ params }: { params?: any }) {
   const [rng, setRng] = useState<Range>({ fromDate: '', toDate: '', fromNo: '', toNo: '', onlyFinal: false });
   const setF = (fn: (v: Range) => Range) => setRng(v => fn(v));
 
+  /* مأموریت v8.2.0 — سال مالی گردش: پیش‌فرض سال مالی فعال */
+  const fys: FiscalYear[] = data.fiscalYears || [];
+  const activeFyDefault = fys.find(x => x.id === data.activeFiscalYearId) || null;
+  const [fyScope, setFyScope] = useState<string>(activeFyDefault?.id || '');
+  const fy: FiscalYear | null = fys.find(x => x.id === fyScope) || null;
+  const onFy = (id: string) => {
+    setFyScope(id);
+    const f = fys.find(x => x.id === id);
+    if (f) setRng(v => ({ ...v, fromDate: f.start, toDate: f.end }));
+  };
+
   const accById = useMemo(() => new Map(data.accounts.map(a => [a.id, a])), [data.accounts]);
-  const rangedSanads = useMemo(() => data.sanads.filter(s => passRange(s, rng)), [data.sanads, rng]);
+  const rangedSanads = useMemo(() => data.sanads.filter(s => passRange(s, rng, fy)), [data.sanads, rng, fy]);
   const sortedSanads = useMemo(() => [...rangedSanads].sort(cmpSanadBook), [rangedSanads]);
 
   /* گردش حساب یک حساب: ردیف‌های کتاب با مانده پس از هر ردیف */
@@ -105,6 +118,10 @@ export default function Ledger({ params }: { params?: any }) {
               options={data.accounts.filter(a => a.isLeaf).map(a => ({ value: a.id, label: `${a.code} — ${a.title}`, keywords: [a.code, a.title] }))}
               placeholder="جستجوی حساب تفصیلی (کد یا عنوان)…" />
           </div>
+          {fys.length > 0 && (
+            <Select value={fyScope} onChange={onFy} placeholder="سال مالی"
+              options={fys.map(x => ({ value: x.id, label: `سال مالی: ${x.title}` }))} />
+          )}
           <input className="input" style={{ width: 110 }} placeholder="از تاریخ — ۱۴۰۵/۰۱/۰۱" value={rng.fromDate} onChange={e => setF(v => ({ ...v, fromDate: e.target.value }))} />
           <input className="input" style={{ width: 110 }} placeholder="تا تاریخ — ۱۴۰۵/۱۲/۲۹" value={rng.toDate} onChange={e => setF(v => ({ ...v, toDate: e.target.value }))} />
           <input className="input" style={{ width: 90 }} placeholder="از سند #" value={rng.fromNo} onChange={e => setF(v => ({ ...v, fromNo: e.target.value.replace(/[^\d]/g, '') }))} />

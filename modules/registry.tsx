@@ -25,6 +25,7 @@ import Warehouses from './Warehouses';
 import Production from './Production';
 import Currencies from './Currencies';
 import YearEnd from './YearEnd';
+import YearCompare from './YearCompare';
 import AccountReview from './AccountReview';
 import Ledger from './Ledger';
 import FloatReport from './FloatReport';
@@ -79,6 +80,7 @@ export const MODULES: Record<string, ModuleComp> = {
   production: (p) => <Production params={p?.params} />,
   currencies: () => <Currencies />,
   yearend: () => <YearEnd />,
+  yearcompare: () => <YearCompare />,
   settings: () => <Settings />,
   soon: (p) => <ComingSoon params={p?.params} />,
 };
@@ -106,7 +108,8 @@ export const MENU: MenuGroup[] = [
       { label: 'دفتر روزنامه', module: 'reports', title: 'دفتر روزنامه', icon: 'journal', params: { tab: 'journal' } },
       { label: 'تراز آزمایشی', module: 'reports', title: 'تراز آزمایشی', icon: 'scale', params: { tab: 'trial' } },
       { label: 'صورت‌های مالی (ترازنامه/سود و زیان)', module: 'financials', title: 'صورت‌های مالی استاندارد', icon: 'chart' },
-      { label: 'بستن سال مالی', module: 'yearend', title: 'بستن سال مالی', icon: 'exchange' },
+      { label: 'بستن سال مالی', module: 'yearend', title: 'بستن سال مالی — زنجیرهٔ سود و زیان/اختتامیه/افتتاحیه', icon: 'exchange' },
+      { label: 'مقایسه سال‌های مالی', module: 'yearcompare', title: 'گزارش مقایسه‌ای بین سال‌های مالی', icon: 'chart' },
       { label: 'مرکز مالیات', module: 'tax', title: 'مرکز مالیات — چک‌لیست/۱۰۴/جرایم', icon: 'stamp' },
       { label: 'مغایرت‌گیری بانکی', module: 'bankrecon', title: 'مغایرت‌گیری بانکی', icon: 'bank' },
       { label: 'خرید و تدارکات', module: 'purchasing', title: 'درخواست خرید و مقایسه فروشندگان', icon: 'cart' },

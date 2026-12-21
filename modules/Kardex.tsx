@@ -10,11 +10,11 @@
 import React, { useMemo, useState } from 'react';
 import { useStore } from '@/lib/store';
 import { cmpDate, todayJ } from '@/lib/jalali';
-import { weightedAvgCost } from '@/lib/rules';
+import { weightedAvgCost, FiscalYear } from '@/lib/rules';
 import { faNum, faNumOpt } from '@/lib/format';
 import { downloadCsv } from '@/lib/export';
 import { saveTablePdf } from '@/lib/pdf';
-import { MetalButton, Badge } from '@/components/ui';
+import { MetalButton, Badge, Select } from '@/components/ui';
 import DataList, { DataCol } from '@/components/DataList';
 
 const INV_LABELS: Record<string, string> = { sell: 'فاکتور فروش', buy: 'فاکتور خرید', sellReturn: 'برگشت از فروش', buyReturn: 'برگشت از خرید' };
@@ -30,6 +30,17 @@ export default function Kardex({ itemId, onClose }: { itemId: string; onClose: (
   const { data, openModule, showToast } = useStore();
   const [fromDate, setFromDate] = useState('');
   const [toDate, setToDate] = useState('');
+
+  /* مأموریت v8.2.0 — سال مالی کاردکس: پیش‌فرض سال مالی فعال؛ حرکات خارج از سال مالی نمایش داده نمی‌شوند */
+  const fys: FiscalYear[] = data.fiscalYears || [];
+  const activeFyDefault = fys.find(x => x.id === data.activeFiscalYearId) || null;
+  const [fyScope, setFyScope] = useState<string>(activeFyDefault?.id || '');
+  const fy: FiscalYear | null = fys.find(x => x.id === fyScope) || null;
+  const onFy = (id: string) => {
+    setFyScope(id);
+    const f = fys.find(x => x.id === id);
+    if (f) { setFromDate(f.start); setToDate(f.end); }
+  };
 
   const item = data.items.find(i => i.id === itemId);
   const partnerById = useMemo(() => new Map(data.partners.map(p => [p.id, p])), [data.partners]);
@@ -103,10 +114,11 @@ export default function Kardex({ itemId, onClose }: { itemId: string; onClose: (
 
   /* نمایش با بازه تاریخ — مانده پس از ردیف از کل خط زمانی محاسبه می‌شود */
   const rows = useMemo(() => timeline.filter(r => {
+    if (fy && (cmpDate(r.date, fy.start) < 0 || cmpDate(r.date, fy.end) > 0)) return false;
     if (fromDate && cmpDate(r.date, fromDate) < 0) return false;
     if (toDate && cmpDate(r.date, toDate) > 0) return false;
     return true;
-  }), [timeline, fromDate, toDate]);
+  }), [timeline, fromDate, toDate, fy]);
 
   const totals = rows.reduce((s, r) => ({ in: s.in + (r.side === 'in' ? r.qty : 0), out: s.out + (r.side === 'out' ? r.qty : 0) }), { in: 0, out: 0 });
   const lastBal = timeline.length ? timeline[timeline.length - 1].bal : 0;
@@ -155,6 +167,10 @@ export default function Kardex({ itemId, onClose }: { itemId: string; onClose: (
         <MetalButton size="sm" icon="x" variant="dark" onClick={onClose}>بستن</MetalButton>
       </div>
       <div className="toolbar" style={{ flexWrap: 'wrap', gap: 8 }}>
+        {fys.length > 0 && (
+          <Select value={fyScope} onChange={onFy} placeholder="سال مالی"
+            options={fys.map(x => ({ value: x.id, label: `سال مالی: ${x.title}` }))} />
+        )}
         <input className="input" style={{ width: 110 }} placeholder="از تاریخ — ۱۴۰۵/۰۱/۰۱" value={fromDate} onChange={e => setFromDate(e.target.value)} />
         <input className="input" style={{ width: 110 }} placeholder="تا تاریخ — ۱۴۰۵/۱۲/۲۹" value={toDate} onChange={e => setToDate(e.target.value)} />
         <span className="muted">جمع ورود: {faNum(totals.in)} — جمع خروج: {faNum(totals.out)} — مانده نهایی کل دفتر: <b>{faNum(lastBal)}</b> {item.unit}</span>
