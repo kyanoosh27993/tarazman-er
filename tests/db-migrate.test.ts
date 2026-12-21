@@ -55,6 +55,13 @@ function makeData(): Record<string, unknown> {
     purchaseRequests: [{ id: 'pu1', no: 1, date: '1405/09/11', itemId: 'i1', qty: 5, quotes: [], status: 'draft' }],
     dayConfirms: [{ id: 'dc1', date: '1405/09/03', kind: 'dailyConsolidated', sig: 'abc', at: '2026-12-20T10:00:00.000Z', by: 'u1' }],
     attendance: [{ id: 'at1', empId: 'e1', yearMonth: '1405-09', present: 20, leavePaid: 2, leaveSick: 0, leaveUnpaid: 0, mission: 1, absent: 0 }],
+    /* v8.1.0 (DB-001/DB-002) — سکتورهای سال مالی در مهاجرت vault→SQLite هم باید حفظ شوند */
+    fiscalYears: [
+      { id: 'fy1', title: 'سال مالی ۱۴۰۳', start: '1403/01/01', end: '1403/12/29', status: 'closed', closedAt: '2025-03-20T10:00:00.000Z' },
+      { id: 'fy2', title: 'سال مالی ۱۴۰۴', start: '1404/01/01', end: '1404/12/30', status: 'closed', closedAt: '2026-03-20T10:00:00.000Z' },
+      { id: 'fy3', title: 'سال مالی ۱۴۰۵', start: '1405/01/01', end: '1405/12/29', status: 'open' },
+    ],
+    activeFiscalYearId: 'fy3',
     counters, wooCfg, company, smsCfg,
   };
   /* ترتیب کلیدها مثل خروجی واقعی store (emptyData) — پیش‌شرط بایت‌یکسانی کل شیء */
@@ -96,6 +103,16 @@ describe('مهاجرت vault→SQLite (بند ۱۲ — روی دادهٔ سنت�
     const res = dbLayer.readAll();
     const rebuilt = buildDataFromRows(res.entities, res.objs);
     expect(JSON.stringify(rebuilt)).toBe(JSON.stringify(data));
+  });
+
+  it('سکتورهای سال مالی (DB-001/DB-002): شمارش، بایت‌یکسانی و کلید فعال', () => {
+    const res = dbLayer.readAll();
+    expect(res.counts.fiscalYears).toBe(3);
+    const rebuilt = buildDataFromRows(res.entities, res.objs) as Record<string, unknown>;
+    expect(JSON.stringify(rebuilt.fiscalYears)).toBe(JSON.stringify(data.fiscalYears));
+    expect(rebuilt.activeFiscalYearId).toBe('fy3');
+    /* پرچم بازیابی ارتقا در این مسیر (مهاجرت تازه) نباید فعال باشد — سکتورها خودِ مهاجرت آورده است */
+    expect(dbLayer.status().fiscalRecovery).toBeNull();
   });
 
   it('مهر داده از vault به meta منتقل شده است', () => {

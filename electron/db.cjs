@@ -1,5 +1,9 @@
 /* ============================================================
    موج ۱۰ (v8.0.0) — لایهٔ SQLite در Main (write-through ردیفی)
+   v8.1.0 (ممیزی DB-001/DB-002) — ارتقای نسخه‌دار schema v1→v2:
+     «fiscalYears» به DATA_ENTITIES و «activeFiscalYearId» به کلیدهای kv اضافه شدند؛
+     upgradeFiscalSectors سکتورهای سال مالی جاافتاده در DBهای v8.0.0 را از
+     vault تغییرنام‌یافته (vault-store.txt.migrated-v7) به‌صورت idempotent بازیابی می‌کند.
    ------------------------------------------------------------
    ریشه‌کن‌کردن PERF-QA-01: حامل JSON هر ذخیره = stringify کل + IPC کل + نوشتن کل فایل
    (O(اندازهٔ داده))؛ اینجا هر تغییر = INSERT/DELETE همان رکوردها در تراکنش واحد
@@ -27,10 +31,11 @@ const DATA_ENTITIES = [
   'employees', 'payrolls', 'proformas', 'invCounts', 'moadian', 'reminders', 'smsLog',
   'floatGroups', 'floats', 'verifiers', 'roles', 'users', 'warehouses', 'wareMoves',
   'currencies', 'guarantees', 'checkbooks', 'productions', 'itemGroups', 'itemSubs',
-  'itemCats', 'auditLog', 'purchaseRequests', 'dayConfirms', 'attendance',
+  'itemCats', 'auditLog', 'purchaseRequests', 'dayConfirms', 'attendance', 'fiscalYears',
 ];
-const APPLY_OBJ_KEYS = ['settings', 'company', 'wooCfg', 'smsCfg', 'counters'];
-const SCHEMA_DB_VERSION = 1;
+/* v8.1.0 — «activeFiscalYearId» کلید kv سطح‌بالا (DB-002)؛ settings جداگانه از state.settings می‌آید */
+const APPLY_OBJ_KEYS = ['settings', 'company', 'wooCfg', 'smsCfg', 'counters', 'activeFiscalYearId'];
+const SCHEMA_DB_VERSION = 2;
 
 const tableFor = (e) => `t_${e}`;
 const sOrNull = (v) => {
@@ -73,6 +78,8 @@ const PROJ = {
   purchaseRequests: (r) => [sOrNull(r.date), sOrNull(r.status), sOrNull(r.no), sOrNull(r.itemId), null],
   dayConfirms: (r) => [sOrNull(r.date), sOrNull(r.kind), null, null, null],
   attendance: (r) => [null, null, sOrNull(r.yearMonth), sOrNull(r.empId), null],
+  /* v8.1.0 (DB-001) — سال مالی: date=شروع، kind=وضعیت باز/بسته */
+  fiscalYears: (r) => [sOrNull(r.start), sOrNull(r.status), null, null, null],
 };
 
 const recIdCjs = (r, entity, ord) => {
@@ -163,8 +170,11 @@ function migrateFromVault(vaultFile, safeStorage) {
       counts[e] = list.length;
     }
     if (payload.state && payload.state.settings) metaSet('obj:settings', JSON.stringify(payload.state.settings));
-    for (const o of ['company', 'wooCfg', 'smsCfg', 'counters']) {
-      if (data[o] !== undefined) metaSet('obj:' + o, JSON.stringify(data[o]));
+    /* v8.1.0 — همهٔ کلیدهای kv (شامل activeFiscalYearId) از خودِ فهرست آینه می‌آیند؛
+       settings جداگانه است چون از state.settings می‌آید نه data */
+    for (const o of APPLY_OBJ_KEYS) {
+      if (o === 'settings') continue;
+      if (data[o] !== undefined) metaSet('obj:' + o, JSON.stringify(data[o] ?? null));
     }
     if (payload.dataStamp && typeof payload.dataStamp === 'object') metaSet('dataStamp', JSON.stringify(payload.dataStamp));
     metaSet('migratedFromVaultAt', new Date().toISOString());
@@ -183,7 +193,7 @@ function migrateFromVault(vaultFile, safeStorage) {
 function init({ userData, vaultFile, safeStorage }) {
   stmtCache = new Map();
   dbPath = path.join(userData, 'tarazman-er.db');
-  status = { active: false, reason: '', path: dbPath, bytes: 0, walBytes: 0, schemaDbVersion: 0, migratedFromVault: null };
+  status = { active: false, reason: '', path: dbPath, bytes: 0, walBytes: 0, schemaDbVersion: 0, migratedFromVault: null, fiscalRecovery: null };
   if (!Database) {
     status.reason = 'ماژول better-sqlite3 در دسترس نیست — ادامه با حامل JSON (مسیر قدیمی)';
     logErr('init', status.reason);
@@ -194,8 +204,7 @@ function init({ userData, vaultFile, safeStorage }) {
     db = new Database(dbPath);
     db.pragma('journal_mode = WAL');
     db.pragma('synchronous = NORMAL');
-    for (const st of buildDdl()) db.exec(st);
-    status.schemaDbVersion = SCHEMA_DB_VERSION;
+    for (const st of buildDdl()) db.exec(st); /* DDL idempotent — جدول t_fiscalYears در DBهای قدیمی هم اینجا ساخته می‌شود */
 
     const seeded = metaGet('seed') === '1';
     if (!seeded) {
@@ -214,7 +223,21 @@ function init({ userData, vaultFile, safeStorage }) {
         }
       }
     }
-    metaSet('schemaDbVersion', String(SCHEMA_DB_VERSION));
+
+    /* v8.1.0 — ارتقای نسخه‌دار (v1→v2): DBهای v8.0.0 سکتورهای سال مالی را ندارند؛
+       upgradeFiscalSectors آن‌ها را از vault تغییرنام‌یافته بازیابی می‌کند (idempotent).
+       نسخه schema فقط وقتی بالا می‌رود که ارتقا بدون خطا تمام شده باشد. */
+    const storedVerRaw = metaGet('schemaDbVersion');
+    const storedVer = storedVerRaw === null ? 0 : (parseInt(storedVerRaw, 10) || 0);
+    if (storedVer < SCHEMA_DB_VERSION) {
+      const up = upgradeFiscalSectors(vaultFile, safeStorage);
+      status.fiscalRecovery = up;
+      if (up.error) { try { console.error('[db] fiscal upgrade deferred:', up.error); } catch {} }
+      else metaSet('schemaDbVersion', String(SCHEMA_DB_VERSION));
+    } else if (storedVerRaw === null) {
+      metaSet('schemaDbVersion', String(SCHEMA_DB_VERSION));
+    }
+    status.schemaDbVersion = parseInt(String(metaGet('schemaDbVersion') || '0'), 10) || SCHEMA_DB_VERSION;
     status.active = true;
     status.reason = '';
     refreshSizes();
@@ -330,6 +353,54 @@ function checkpoint() {
   catch (e) { return { ok: false, error: String(e && e.message || e) }; }
 }
 
+/* ---------------- v8.1.0 — ارتقای نسخه‌دار v1→v2 (DB-001/DB-002) ----------------
+   بازیابی سکتورهای سال مالی از vault تغییرنام‌یافتهٔ v8.0.0:
+   مهاجرت v8.0.0 چون fiscalYears/activeFiscalYearId را در فهرست‌ها نداشت، این دو سکتور
+   را در SQLite نمی‌نوشت؛ دادهٔ اصلی در فایل vault-store.txt.migrated-v7 دست‌نخورده مانده
+   است. این تابع (فقط وقتی DB فاقد سکتور است) آن را بازیابی می‌کند:
+   • idempotent — اجرای مجدد هیچ داده‌ای را بازنویسی/تکرار نمی‌کند (گارد: سکتور موجود؟)
+   • اتمیک — همهٔ درج‌ها + مهر بازیابی در یک تراکنش؛ شکست = rollback کامل
+   • بدون پرتاب — خطا فقط در خروجی ثبت می‌شود تا init و برنامه هرگز به‌خاطر ارتقا نماند
+   • سکوت صفر — نتیجه در status.fiscalRecovery و لاگ گزارش می‌شود */
+function upgradeFiscalSectors(vaultFile, safeStorage) {
+  const out = { ran: true, recovered: false, fiscalYears: 0, activeFiscalYearId: null, source: null, error: null };
+  if (!db) { out.ran = false; out.error = 'db غیرفعال است'; return out; }
+  try {
+    const tx = db.transaction(() => {
+      const hasRows = prep('SELECT COUNT(*) AS c FROM t_fiscalYears').get().c > 0;
+      const hasActive = metaGet('obj:activeFiscalYearId') !== null;
+      if (hasRows || hasActive) return; /* سکتور موجود — بازنویسی ممنوع (idempotence) */
+      const legacy = vaultFile ? vaultFile + '.migrated-v7' : '';
+      if (!legacy || !fs.existsSync(legacy)) return; /* DB تازه یا vault قدیمی حذف شده — no-op */
+      const r = readVaultPlain(legacy, safeStorage);
+      if (r.err || !r.plain) { out.error = 'بازیابی vault قدیمی ممکن نشد: ' + (r.err || 'خوانده نشد'); return; }
+      let payload;
+      try { payload = JSON.parse(r.plain); } catch (e) { out.error = 'JSON vault قدیمی نامعتبر است'; return; }
+      const data = payload && payload.state && payload.state.data;
+      if (!data || typeof data !== 'object') { out.error = 'ساختار vault قدیمی بدون state.data'; return; }
+      const fys = Array.isArray(data.fiscalYears) ? data.fiscalYears : [];
+      const act = typeof data.activeFiscalYearId === 'string' ? data.activeFiscalYearId : '';
+      const proj = PROJ.fiscalYears || (() => [null, null, null, null, null]);
+      const ins = prep(`INSERT INTO t_fiscalYears (id, ord, date, kind, no, ref1, ref2, payload) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(id) DO UPDATE SET ord = excluded.ord, date = excluded.date, kind = excluded.kind, no = excluded.no, ref1 = excluded.ref1, ref2 = excluded.ref2, payload = excluded.payload`);
+      for (let i = 0; i < fys.length; i++) {
+        const rec = fys[i];
+        const [date, kind, no, ref1, ref2] = proj(rec || {});
+        ins.run(recIdCjs(rec, 'fiscalYears', i), i, date, kind, no, ref1, ref2, JSON.stringify(rec ?? null));
+      }
+      metaSet('obj:activeFiscalYearId', JSON.stringify(act)); /* رشته هم در kv meta ذخیره می‌شود (JSON رفت‌وبرگشت دقیق) */
+      metaSet('fiscalRecoveryAt', new Date().toISOString());
+      metaSet('fiscalRecoveryCounts', JSON.stringify({ fiscalYears: fys.length, activeFiscalYearId: act }));
+      out.recovered = true; out.fiscalYears = fys.length; out.activeFiscalYearId = act; out.source = legacy;
+    });
+    tx();
+  } catch (e) {
+    out.error = String(e && e.message || e);
+    logErr('upgrade:fiscal', e);
+  }
+  return out;
+}
+
 function close() {
   if (!db) return;
   try { db.pragma('wal_checkpoint(TRUNCATE)'); } catch {}
@@ -347,6 +418,7 @@ module.exports = {
   available: !!Database,
   DATA_ENTITIES,
   APPLY_OBJ_KEYS,
+  SCHEMA_DB_VERSION,
   buildDdl,
   init,
   applyDiff,

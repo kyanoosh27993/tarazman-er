@@ -499,7 +499,8 @@ app.whenReady().then(() => {
      در شکست، همه‌چیز مثل نسخهٔ ۷ ادامه می‌یابد (vault دست‌نخورده می‌ماند) */
   try {
     const st = dbLayer.init({ userData: app.getPath('userData'), vaultFile: VAULT_FILE(), safeStorage });
-    console.log('[db] init:', JSON.stringify({ active: st.active, reason: st.reason || '-', migrated: !!st.migratedFromVault }));
+    /* v8.1.0 — fiscalRecovery: نتیجهٔ بازیابی سکتورهای سال مالی از vault تغییرنام‌یافتهٔ v8.0.0 (DB-001/DB-002) */
+    console.log('[db] init:', JSON.stringify({ active: st.active, reason: st.reason || '-', migrated: !!st.migratedFromVault, fiscalRecovery: st.fiscalRecovery ? { recovered: st.fiscalRecovery.recovered, fiscalYears: st.fiscalRecovery.fiscalYears } : null }));
   } catch (e0) {
     console.error('[db] init crashed:', e0 && e0.message);
   }
