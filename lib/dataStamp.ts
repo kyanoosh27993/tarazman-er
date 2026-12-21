@@ -102,7 +102,9 @@ export function buildBackupPayload(
     schemaVersion: SCHEMA_VERSION,
     exportedAt: now || new Date().toISOString(),
     autoBackup: true,
-    settings,
+    /* گواهی سکتورها v7.5.0 — هویت کاربر فعال هرگز وارد فایل بکاپ نمی‌شود (حذف از مبدأ —
+       هم‌راستا با A-07/P1-04؛ دفاع مرز بازیابی نیز در sanitizeRestoredSettings پابرجاست) */
+    settings: { ...(settings as Record<string, unknown> || {}), currentUserId: undefined },
     data: stripSecrets(data),
   };
   return { json: JSON.stringify(payload), payload };

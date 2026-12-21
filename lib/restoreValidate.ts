@@ -40,12 +40,13 @@ const SETTINGS_WHITELIST: Record<string, 'string' | 'number' | 'boolean'> = {
   allowNegativeStock: 'boolean', // ممیزی v7.5.0 فاز ۱ — سیاست موجودی منفی (boolean سخت‌گیرانه)
 };
 
-const ARRAY_KEYS = [
+export const ARRAY_KEYS = [
   'accounts', 'sanads', 'treasuries', 'items', 'partners', 'invoices', 'checks', 'petty',
   'employees', 'payrolls', 'proformas', 'invCounts', 'moadian', 'reminders', 'smsLog',
   'floatGroups', 'floats', 'verifiers', 'roles', 'users', 'warehouses', 'wareMoves',
   'currencies', 'guarantees', 'checkbooks', 'productions', 'itemGroups', 'itemSubs',
   'itemCats', 'auditLog', 'purchaseRequests', 'dayConfirms', 'attendance',
+  'fiscalYears', // ممیزی v7.5.0 گواهی سکتورها — پوشش اعتبارسنجی سکتور فاز ۳
 ] as const;
 
 const ID_ARRAY_KEYS = [
@@ -131,7 +132,9 @@ export function validateRestorePayload(parsed: unknown): RestoreValidationOk | R
   if (!isArrayOf(d.roles, (r) => isPlainObject(r) && typeof (r as any).id === 'string' && typeof (r as any).title === 'string')) {
     if (d.roles !== undefined) errors.push('نقش‌ها ساختار معتبر ندارند');
   }
-  if (!isArrayOf(d.roles, (r) => isPlainObject(r) && Array.isArray((r as any).perms) && (r as any).perms.every((p: unknown) => typeof p === 'string'))) {
+  /* گواهی سکتورها — باگ: بدون گارد undefined، فایل قدیمیِ بدون roles به‌اشتباه رد می‌شد
+     (roles سکتور اختیاری است — fillMissing آن را [] می‌کند) */
+  if (d.roles !== undefined && !isArrayOf(d.roles, (r) => isPlainObject(r) && Array.isArray((r as any).perms) && (r as any).perms.every((p: unknown) => typeof p === 'string'))) {
     errors.push('مجوزهای نقش‌ها نامعتبر است (perms باید آرایهٔ رشته باشد) — ورود نقش یا مجوز غیرمجاز مسدود شد');
   }
   for (const k of ['counters', 'company', 'wooCfg', 'smsCfg'] as const) {

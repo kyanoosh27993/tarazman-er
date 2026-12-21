@@ -1,0 +1,406 @@
+{
+ "at": "2026-12-21T04:53:15",
+ "fixture_sha256": "db0fdbc9a11eb581e8e4d34436ca3aec6fffd33b494fbe2b2ec22e7c7a5bf66f",
+ "fixture_bytes": 8632098,
+ "fixture_app_version": "7.4.0",
+ "fixture_schema_version": 7,
+ "sector_counts_file": {
+  "accounts": 79,
+  "sanads": 5248,
+  "treasuries": 600,
+  "items": 16,
+  "partners": 5509,
+  "invoices": 65,
+  "checks": 3000,
+  "petty": 62,
+  "employees": 2,
+  "payrolls": 0,
+  "proformas": 0,
+  "invCounts": 0,
+  "moadian": 0,
+  "reminders": 0,
+  "smsLog": 0,
+  "floatGroups": 2,
+  "floats": 5,
+  "verifiers": 4,
+  "roles": 3,
+  "users": 2,
+  "warehouses": 3,
+  "wareMoves": 2102,
+  "currencies": 3,
+  "guarantees": 0,
+  "checkbooks": 20,
+  "productions": 20,
+  "itemGroups": 3,
+  "itemSubs": 6,
+  "itemCats": 6,
+  "auditLog": 685,
+  "purchaseRequests": 0,
+  "dayConfirms": 0,
+  "attendance": 0
+ },
+ "restore_zero_loss": {
+  "accounts": {
+   "file": 79,
+   "restored": 79,
+   "identical": 79,
+   "documented_migration": 0,
+   "violations": 0,
+   "post_restore_growth": 0
+  },
+  "sanads": {
+   "file": 5248,
+   "restored": 5255,
+   "identical": 5248,
+   "documented_migration": 0,
+   "violations": 0,
+   "post_restore_growth": 7
+  },
+  "treasuries": {
+   "file": 600,
+   "restored": 600,
+   "identical": 600,
+   "documented_migration": 0,
+   "violations": 0,
+   "post_restore_growth": 0
+  },
+  "items": {
+   "file": 16,
+   "restored": 17,
+   "identical": 16,
+   "documented_migration": 0,
+   "violations": 0,
+   "post_restore_growth": 1
+  },
+  "partners": {
+   "file": 5509,
+   "restored": 5521,
+   "identical": 5509,
+   "documented_migration": 0,
+   "violations": 0,
+   "post_restore_growth": 12
+  },
+  "invoices": {
+   "file": 65,
+   "restored": 72,
+   "identical": 65,
+   "documented_migration": 0,
+   "violations": 0,
+   "post_restore_growth": 7
+  },
+  "checks": {
+   "file": 3000,
+   "restored": 3000,
+   "identical": 3000,
+   "documented_migration": 0,
+   "violations": 0,
+   "post_restore_growth": 0
+  },
+  "petty": {
+   "file": 62,
+   "restored": 62,
+   "identical": 62,
+   "documented_migration": 0,
+   "violations": 0,
+   "post_restore_growth": 0
+  },
+  "employees": {
+   "file": 2,
+   "restored": 2,
+   "identical": 2,
+   "documented_migration": 0,
+   "violations": 0,
+   "post_restore_growth": 0
+  },
+  "payrolls": {
+   "file": 0,
+   "restored": 0,
+   "identical": 0,
+   "documented_migration": 0,
+   "violations": 0,
+   "post_restore_growth": 0
+  },
+  "proformas": {
+   "file": 0,
+   "restored": 0,
+   "identical": 0,
+   "documented_migration": 0,
+   "violations": 0,
+   "post_restore_growth": 0
+  },
+  "invCounts": {
+   "file": 0,
+   "restored": 0,
+   "identical": 0,
+   "documented_migration": 0,
+   "violations": 0,
+   "post_restore_growth": 0
+  },
+  "moadian": {
+   "file": 0,
+   "restored": 0,
+   "identical": 0,
+   "documented_migration": 0,
+   "violations": 0,
+   "post_restore_growth": 0
+  },
+  "reminders": {
+   "file": 0,
+   "restored": 0,
+   "identical": 0,
+   "documented_migration": 0,
+   "violations": 0,
+   "post_restore_growth": 0
+  },
+  "smsLog": {
+   "file": 0,
+   "restored": 0,
+   "identical": 0,
+   "documented_migration": 0,
+   "violations": 0,
+   "post_restore_growth": 0
+  },
+  "floatGroups": {
+   "file": 2,
+   "restored": 2,
+   "identical": 2,
+   "documented_migration": 0,
+   "violations": 0,
+   "post_restore_growth": 0
+  },
+  "floats": {
+   "file": 5,
+   "restored": 5,
+   "identical": 5,
+   "documented_migration": 0,
+   "violations": 0,
+   "post_restore_growth": 0
+  },
+  "verifiers": {
+   "file": 4,
+   "restored": 4,
+   "identical": 4,
+   "documented_migration": 0,
+   "violations": 0,
+   "post_restore_growth": 0
+  },
+  "roles": {
+   "file": 3,
+   "restored": 3,
+   "identical": 3,
+   "documented_migration": 0,
+   "violations": 0,
+   "post_restore_growth": 0
+  },
+  "users": {
+   "file": 2,
+   "restored": 2,
+   "identical": 2,
+   "documented_migration": 0,
+   "violations": 0,
+   "post_restore_growth": 0
+  },
+  "warehouses": {
+   "file": 3,
+   "restored": 3,
+   "identical": 3,
+   "documented_migration": 0,
+   "violations": 0,
+   "post_restore_growth": 0
+  },
+  "wareMoves": {
+   "file": 2102,
+   "restored": 2109,
+   "identical": 2102,
+   "documented_migration": 0,
+   "violations": 0,
+   "post_restore_growth": 7
+  },
+  "currencies": {
+   "file": 3,
+   "restored": 3,
+   "identical": 3,
+   "documented_migration": 0,
+   "violations": 0,
+   "post_restore_growth": 0
+  },
+  "guarantees": {
+   "file": 0,
+   "restored": 0,
+   "identical": 0,
+   "documented_migration": 0,
+   "violations": 0,
+   "post_restore_growth": 0
+  },
+  "checkbooks": {
+   "file": 20,
+   "restored": 20,
+   "identical": 20,
+   "documented_migration": 0,
+   "violations": 0,
+   "post_restore_growth": 0
+  },
+  "productions": {
+   "file": 20,
+   "restored": 20,
+   "identical": 20,
+   "documented_migration": 0,
+   "violations": 0,
+   "post_restore_growth": 0
+  },
+  "itemGroups": {
+   "file": 3,
+   "restored": 4,
+   "identical": 3,
+   "documented_migration": 0,
+   "violations": 0,
+   "post_restore_growth": 1
+  },
+  "itemSubs": {
+   "file": 6,
+   "restored": 7,
+   "identical": 6,
+   "documented_migration": 0,
+   "violations": 0,
+   "post_restore_growth": 1
+  },
+  "itemCats": {
+   "file": 6,
+   "restored": 7,
+   "identical": 6,
+   "documented_migration": 0,
+   "violations": 0,
+   "post_restore_growth": 1
+  },
+  "auditLog": {
+   "file": 685,
+   "restored": 693,
+   "identical": 685,
+   "documented_migration": 0,
+   "violations": 0,
+   "post_restore_growth": 8
+  },
+  "purchaseRequests": {
+   "file": 0,
+   "restored": 0,
+   "identical": 0,
+   "documented_migration": 0,
+   "violations": 0,
+   "post_restore_growth": 0
+  },
+  "dayConfirms": {
+   "file": 0,
+   "restored": 0,
+   "identical": 0,
+   "documented_migration": 0,
+   "violations": 0,
+   "post_restore_growth": 0
+  },
+  "attendance": {
+   "file": 0,
+   "restored": 0,
+   "identical": 0,
+   "documented_migration": 0,
+   "violations": 0,
+   "post_restore_growth": 0
+  },
+  "fiscalYears": {
+   "file": null,
+   "restored": 0
+  },
+  "counters": {
+   "file_keys": [
+    "buy",
+    "buyRet",
+    "checkbook",
+    "guar",
+    "invCount",
+    "moadian",
+    "petty",
+    "production",
+    "proforma",
+    "sanad",
+    "sell",
+    "sellRet",
+    "sms",
+    "treasury",
+    "ware"
+   ],
+   "restored_keys": [
+    "buy",
+    "buyRet",
+    "checkbook",
+    "guar",
+    "invCount",
+    "moadian",
+    "petty",
+    "production",
+    "proforma",
+    "sanad",
+    "sell",
+    "sellRet",
+    "sms",
+    "treasury",
+    "ware"
+   ],
+   "violations": []
+  },
+  "wooCfg": {
+   "file_keys": [
+    "enabled",
+    "key",
+    "lastSync",
+    "secret",
+    "url"
+   ],
+   "restored_keys": [
+    "enabled",
+    "key",
+    "lastSync",
+    "secret",
+    "url"
+   ],
+   "violations": []
+  },
+  "company": {
+   "file_keys": [
+    "address",
+    "economicCode",
+    "moadianSellerId",
+    "nationalId",
+    "phone",
+    "postalCode",
+    "taxMemoryId",
+    "title"
+   ],
+   "restored_keys": [
+    "address",
+    "economicCode",
+    "moadianSellerId",
+    "nationalId",
+    "phone",
+    "postalCode",
+    "taxMemoryId",
+    "title"
+   ],
+   "violations": []
+  },
+  "smsCfg": {
+   "file_keys": [
+    "apiKey",
+    "origin",
+    "provider",
+    "sender"
+   ],
+   "restored_keys": [
+    "apiKey",
+    "origin",
+    "provider",
+    "sender"
+   ],
+   "violations": []
+  }
+ },
+ "verdict": "PASS",
+ "failures": []
+}
