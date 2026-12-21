@@ -33,13 +33,13 @@
 - [x] DB بزرگ‌تر از فیکسچر (S20 — ۶۰۰۰+ ردیف)
 - معیار عبور: **برقرار** — `tests/db-migration-scenarios.test.ts` (۱۰ تست) + Regression ۳۳۰/۰ — گزارش در `02-MIGRATION-REPORT.md` §۷.
 
-## فاز سه — Backup و Restore — **NEXT**
+## فاز سه — Backup و Restore — **DONE** (۲۰۲۶-۱۲-۲۱، نشست دوم)
 - [ ] امنیت فایل (Symlink/Junction/Reparse/TOCTOU/Path Traversal) + O_NOFOLLOW/fstat
 - [ ] اعتبارسنجی کامل Restore + Hash + نسخه Schema/برنامه + فایل ناقص/مخرب/جعلی
 - [ ] چرخه کامل: Create→Insert→Backup→Modify→Restore→Restart→Compare→Audit
 - معیار عبور: Backup/Restore قابل اعتماد و قابل تکرار. (پایه cert v7.5.1 موجود — بازبینی روی مسیر SQLite الزامی)
 
-## فاز چهار — Transaction و Persistence
+## فاز چهار — Transaction و Persistence — **NEXT**
 - [ ] اتمیک بودن عملیات مالی چندجدولی (سند/فاکتور/حواله/چک/دریافت-پرداخت)
 - [ ] مدیریت خطا + Retry + Flush/Shutdown + Crash Recovery + WAL/Checkpoint
 - [ ] سناریوهای بند ۵.۴ (شکست Write/Commit، هم‌زمانی، قطع برق شبیه‌سازی‌شده)

@@ -85,3 +85,14 @@
 | REG-P2 | Regression کل مجموعه پس از فاز ۲ | A | شاخه fix (فاز۲) | **PASS ۳۳۰/۷اسکیپ** | `Test Files 16 passed \| 1 skipped · Tests 330 passed \| 7 skipped` | ۲۰۲۶-۱۲-۲۱ |
 
 > S1/S2/S4/S8..S10/S12 در فاز ۱ با شواهد FY/MIG/REG پوشش و ثبت شده‌اند؛ S14 (Restore رسمی) در فاز ۳ با چرخه کامل Backup/Restore تعیین تکلیف می‌شود.
+
+---
+
+## شواهد فاز ۳ — Backup/Restore دایرهٔ کامل (نشست دوم)
+
+| Test ID | Test Name | Environment | Commit | Result | Evidence | Date |
+|---|---|---|---|---|---|---|
+| BR-001 | دایرهٔ کامل: Create→Insert→Backup→Modify(تخریب)→Restore→Restart→بایت‌یکسان snapshot + audit صفر | A | شاخه fix (فاز۳) | PASS | `tests/backup-restore-fiscal-v810.test.ts` | ۲۰۲۶-۱۲-۲۱ |
+| BR-002 | Restore دوم متوالی — دلتای خالی (idempotent)؛ سال فعال پایدار | A | شاخه fix (فاز۳) | PASS | همان فایل | ۲۰۲۶-۱۲-۲۱ |
+| REG-P3 | Regression کل پس از فاز ۳ | A | شاخه fix (فاز۳) | **PASS ۳۳۲/۷اسکیپ** | `Test Files 17 passed \| 1 skipped · Tests 332 passed \| 7 skipped` | ۲۰۲۶-۱۲-۲۱ |
+| CI-P2/P3 | CI روی c0bee20 (فاز ۲) — در زمان نگارش این سند queued؛ نتیجه در گزارش فاز ۴ ثبت می‌شود | B | c0bee20 | در انتظار | GitHub Actions | ۲۰۲۶-۱۲-۲۱ |
