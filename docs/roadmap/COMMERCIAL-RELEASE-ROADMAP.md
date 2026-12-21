@@ -24,15 +24,16 @@
 - [x] تست رفت‌وبرگشت کامل + hash کانونی + Audit روی داده بازیابی‌شده
 - معیار عبور: تست رفت‌وبرگشت کامل اطلاعات سال مالی — **برآورده شد** (گزارش: `01-SQLITE-SCHEMA-AUDIT.md`، `02-MIGRATION-REPORT.md`)
 
-## فاز دو — Migration Compatibility — **NEXT**
+## فاز دو — Migration Compatibility — **DONE** (۲۰۲۶-۱۲-۲۱، نشست دوم)
 - [x↗ فاز۱] Fixture v7.5.1 + ارتقا از v7.5.1 (سبز شد)
-- [ ] Fixture نسخه‌های قدیمی‌تر (v7.4/v7.5.0) به‌صورت صریح
-- [ ] سناریوهای شکست: مهاجرت ناقص، داده قدیمی فاقد فیلد، آرایه خالی، شکست میانه، اجرای مجدد، Restart حین عملیات
-- [ ] Restore پس از Migration / Backup پس از Migration / مهاجرت مجدد از همان Backup
-- [ ] باز کردن برنامه با DB نسخه جدیدتر (رفتار هشدار — بند ۲.۵)
-- معیار عبور: عدم از دست رفتن داده در تمام سناریوهای پشتیبانی‌شده.
+- [x] نسخه‌های قدیمی‌تر: v7.4.0 (REG-002) + v7.5.0 (فاز۲-S3) صریح سبز
+- [x] سناریوهای شکست: DB ناقص (S5)، داده فاقد فیلد (S6)، آرایه خالی (S7)، شکست/خرابی (S11/S18)، اجرای مجدد (S12 — فاز ۱)، Restart حین عملیات (S13)، truncate (S19)
+- [x] Backup پس از Migration + مهاجرت مجدد از همان خروجی (S15/S16 — دایره بایت‌یکسان)؛ Restore رسمی → فاز ۳
+- [x] DB نسخه جدیدتر از برنامه (S17 — نسخه بازنویسی نمی‌شود؛ داده محفوظ؛ هشدار UI → DB-008/P3 فاز ۴)
+- [x] DB بزرگ‌تر از فیکسچر (S20 — ۶۰۰۰+ ردیف)
+- معیار عبور: **برقرار** — `tests/db-migration-scenarios.test.ts` (۱۰ تست) + Regression ۳۳۰/۰ — گزارش در `02-MIGRATION-REPORT.md` §۷.
 
-## فاز سه — Backup و Restore
+## فاز سه — Backup و Restore — **NEXT**
 - [ ] امنیت فایل (Symlink/Junction/Reparse/TOCTOU/Path Traversal) + O_NOFOLLOW/fstat
 - [ ] اعتبارسنجی کامل Restore + Hash + نسخه Schema/برنامه + فایل ناقص/مخرب/جعلی
 - [ ] چرخه کامل: Create→Insert→Backup→Modify→Restore→Restart→Compare→Audit
