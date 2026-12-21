@@ -2,6 +2,26 @@
 
 <p dir="rtl">تمام تغییرات هر نسخه، مو به مو — به‌همراه فایل‌های ساخته‌شده/تغییریافته و نقطه ادامه کار.</p>
 
+## نسخه ۸.۲.۰ — زنجیرهٔ اجباری پایان سال مالی + گزارش‌های سال‌محدود + مقایسهٔ بین‌سال‌ها (۱۴۰۵/۱۰/۰۱)
+
+### زنجیرهٔ بستن سال مالی (مأموریت سال مالی — پرامپت مالک ۲۰۲۶-۱۲-۲۱؛ پیاده‌سازی: PR #2)
+- **ترتیب اجباری:** ثبت سال قبل ← بستن حساب‌های موقت + سند سود و زیان ← بستن حساب‌های دائم + سند اختتامیه (`sanadRowsClosingPermanent` — صفرشدن کامل ترازنامه شامل 3102) ← سند افتتاحیه فقط از آینهٔ اختتامیهٔ سال قبل (`sanadRowsOpeningFromClosing`)
+- کنترل ترتیب با `fiscalWorkflowState` — هیچ گامی قابل پرش نیست؛ پیش‌نویس و سال بسته مانع زنجیره؛ هر سه سند قفل‌شده
+
+### گزارش‌های سال‌محدود
+- انتخابگر سال مالی (پیش‌فرض: سال فعال) + گارد فیلتر در Reports/Financials/Ledger/Kardex — اسناد خارج از سال رد می‌شوند
+
+### مقایسهٔ بین تمام سال‌های مالی
+- ماژول جدید **YearCompare** + موتور خالص `comparisonMatrix`/`comparePeriods`/`shiftJalaliYear` — ماهانه/فصلی/نیم‌سالانه/سالانه/بازهٔ دلخواه نسبی؛ ۱۱ سنجهٔ مالی و عملکردی؛ اسناد ماشین‌کاری بستن سال از سنجه‌ها حذف
+
+### تست عمیق
+- ۳۶ تست جدید (`tests/fiscal-workflow-v820.test.ts` + `tests/year-compare-v820.test.ts`)
+- چرخهٔ چهارآزمونی: tsc 0 · vitest 372/372 (0 fail) · build سبز
+
+### فایل‌ها
+- جدید: `modules/YearCompare.tsx`، `tests/fiscal-workflow-v820.test.ts`، `tests/year-compare-v820.test.ts`، `docs/audit/v8.1.0/07-FISCAL-WORKFLOW-REPORTS.md`
+- تغییر: `lib/rules.ts`، `modules/Financials.tsx`، `modules/Kardex.tsx`، `modules/Ledger.tsx`، `modules/Reports.tsx`، `modules/YearEnd.tsx`، `modules/registry.tsx`، `docs/audit/v8.1.0/TEST-EVIDENCE.md`، `PROGRESS.md`
+
 ## نسخه ۸.۱.۰ — ممیزی P0: ریشه‌کن‌کردن گم‌شدگی سکتورهای سال مالی در SQLite (DB-001/DB-002) (۱۴۰۵/۱۰/۰۱)
 
 ### مشکل ریشه‌ای (ممیزی v8.1.0 — docs/audit/v8.1.0/)
