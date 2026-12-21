@@ -96,3 +96,15 @@
 | BR-002 | Restore دوم متوالی — دلتای خالی (idempotent)؛ سال فعال پایدار | A | شاخه fix (فاز۳) | PASS | همان فایل | ۲۰۲۶-۱۲-۲۱ |
 | REG-P3 | Regression کل پس از فاز ۳ | A | شاخه fix (فاز۳) | **PASS ۳۳۲/۷اسکیپ** | `Test Files 17 passed \| 1 skipped · Tests 332 passed \| 7 skipped` | ۲۰۲۶-۱۲-۲۱ |
 | CI-P2/P3 | CI روی c0bee20 (فاز ۲) — در زمان نگارش این سند queued؛ نتیجه در گزارش فاز ۴ ثبت می‌شود | B | c0bee20 | در انتظار | GitHub Actions | ۲۰۲۶-۱۲-۲۱ |
+
+---
+
+## شواهد فاز ۴ — تراکنش و Persistence (نشست دوم)
+
+| Test ID | Test Name | Environment | Commit | Result | Evidence | Date |
+|---|---|---|---|---|---|---|
+| T-01 | شکست واقعی: قفل EXCLUSIVE → applyDiff ok:false → rollback → Retry موفق | A | شاخه fix (فاز۴) | PASS (۵.۰s — قفل واقعی) | `tests/db-transaction-persistence-v810.test.ts` | ۲۰۲۶-۱۲-۲۱ |
+| T-02 | دو تغییر غیرهم‌پوشان — دو تراکنش اتمیک؛ بدون تداخل | A | شاخه fix (فاز۴) | PASS | همان فایل | ۲۰۲۶-۱۲-۲۱ |
+| T-03 | Crash recovery: کپی خام db+wal → بازگشایی → WAL داده‌های commit شده را بازمی‌گرداند | A | شاخه fix (فاز۴) | PASS | همان فایل | ۲۰۲۶-۱۲-۲۱ |
+| T-04 | checkpoint موفق + status اندازه‌ها + دوام close/reopen | A | شاخه fix (فاز۴) | PASS | همان فایل | ۲۰۲۶-۱۲-۲۱ |
+| REG-P4 | Regression کل | A | شاخه fix (فاز۴) | **PASS ۳۳۶/۷اسکیپ** | `Test Files 18 passed \| 1 skipped · Tests 336 passed \| 7 skipped` + tsc صفر | ۲۰۲۶-۱۲-۲۱ |
