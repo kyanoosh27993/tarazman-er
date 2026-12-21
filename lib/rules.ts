@@ -1641,10 +1641,23 @@ export type FiscalYear = {
   end: string;   // 1405/12/29 یا 30 (شمسی — تاریخ پایان واقعی سال)
   status: 'open' | 'closed';
   closedAt?: string;
+  /* v8.1.1 — گردش کار بستن سال مالی (فرمان کارفرما):
+     none=در جریان | temporary=حساب‌های موقت بسته و سند سود و زیان صادر شده |
+     final=حساب‌های دائم بسته و سند اختتامیه صادر شده — سال کامل بسته است.
+     فیلدهای اختیاری‌اند تا داده‌های نسخه‌های قبل (fillMissing) بدون مهاجرت کار کنند */
+  closeStage?: 'none' | 'temporary' | 'final';
+  /** سند بستن حساب‌های موقت (سود و زیان دوره) */
+  plSanadId?: string;
+  /** سند اختتامیه — مبنای صدور سند افتتاحیه سال بعد */
+  closeSanadId?: string;
+  /** سند افتتاحیه این سال (اگر از روی اختتامیه سال قبل صادر شده باشد) */
+  openingSanadId?: string;
 };
 
 /** اعتبارسنجی سال مالی جدید/ویرایش‌شده در برابر فهرست موجود — خالص:
- *  شروع<پایان معتبر + بدون هم‌پوشانی غیرمجاز با سال‌های دیگر (بند ۴.۱ فرمان) */
+ *  شروع<پایان معتبر + بدون هم‌پوشانی غیرمجاز با سال‌های دیگر (بند ۴.۱ فرمان)
+ *  v8.1.1 — اعتبارسنجی تقویمی هم اضافه شد: تاریخ نامعتبر (مثل 1404/12/30 در سال غیرکبیسه)
+ *  باعث می‌شد موتور گزارش‌های سنواتی آن سال را بی‌صدا خالی کند — از مبدأ مسدود می‌شود */
 export function validateFiscalYearsForCreate(
   list: FiscalYear[],
   start: string,
@@ -1652,6 +1665,8 @@ export function validateFiscalYearsForCreate(
   excludeId?: string,
 ): { ok: boolean; error?: string } {
   if (!start || !end) return { ok: false, error: 'تاریخ شروع و پایان سال مالی الزامی است' };
+  if (!parseJ(start)) return { ok: false, error: `تاریخ شروع «${start}» تاریخ شمسی معتبری نیست` };
+  if (!parseJ(end)) return { ok: false, error: `تاریخ پایان «${end}» تاریخ شمسی معتبری نیست` };
   if (cmpDate(start, end) > 0) return { ok: false, error: 'تاریخ شروع باید قبل از تاریخ پایان باشد' };
   for (const fy of list) {
     if (fy.id === excludeId) continue;
@@ -2482,14 +2497,18 @@ export function netProfit(sanads: Sanad[], accounts: Account[]): number {
   return income - expense;
 }
 
-/** سند بستن حساب‌های موقت: بستن درآمدها (بدهکار) و هزینه‌ها (بستانکار) در برابر 3102 */
-export function sanadRowsCloseYear(sanads: Sanad[], accounts: Account[], closeAccId: string, untilDate?: string): RowDraft[] {
+/** سند بستن حساب‌های موقت: بستن درآمدها (بدهکار) و هزینه‌ها (بستانکار) در برابر 3102.
+ *  v8.1.1 — محدودسازی به بازه سال مالی [fromDate..untilDate]: بدون مرز پایین،
+ *  درآمد/هزینه سال‌های قبلِ بسته‌نشده هم بسته می‌شد (نشت بین‌سال — فرمان: هر سال مختص خودش) */
+export function sanadRowsCloseYear(sanads: Sanad[], accounts: Account[], closeAccId: string, untilDate?: string, fromDate?: string): RowDraft[] {
   const byId = new Map(accounts.map(a => [a.id, a]));
   const bal = new Map<string, number>();
   for (const s of sanads) {
     if (s.status !== 'final' && s.status !== 'locked') continue;
-    /* موج ۴ (رفع T-R26-03): مرز دوره بستن — فقط درآمد/هزینه تا این تاریخ بسته می‌شود */
+    /* موج ۴ (رفع T-R26-03): مرز دوره بستن — فقط درآمد/هزینه تا این تاریخ بسته می‌شود
+       v8.1.1: مرز پایین هم — فقط اسناد داخل بازه سال مالی جاری */
     if (untilDate && cmpDate(s.date, untilDate) > 0) continue;
+    if (fromDate && cmpDate(s.date, fromDate) < 0) continue;
     for (const r of s.rows) {
       const a = byId.get(r.accountId);
       if (!a || (a.group !== 'income' && a.group !== 'expense')) continue;

@@ -18,6 +18,7 @@ import Reminders from './Reminders';
 import Sms from './Sms';
 import Woo from './Woo';
 import Reports from './Reports';
+import MultiYear from './MultiYear';
 import Settings from './Settings';
 import Verifiers from './Verifiers';
 import UsersRoles from './UsersRoles';
@@ -61,6 +62,7 @@ export const MODULES: Record<string, ModuleComp> = {
   sms: () => <Sms />,
   woo: () => <Woo />,
   reports: (p) => <Reports params={p?.params} />,
+  multiyear: () => <MultiYear />,
   financials: () => <Financials />,
   auditlog: () => <AuditLog />,
   tax: () => <TaxCenter />,
@@ -142,6 +144,7 @@ export const MENU: MenuGroup[] = [
     label: 'گزارش‌ها', icon: 'chart',
     items: [
       { label: 'گردش حساب', module: 'ledger', title: 'گردش حساب', icon: 'tree' },
+      { label: 'گزارش سنواتی و مقایسه دوره‌ای', module: 'multiyear', title: 'گزارش سنواتی — مقایسه ماهانه/فصلی/نیم‌سال/سالانه/بازه دلخواه', icon: 'chart' },
       { label: 'تراز تفصیلی دوگانه', module: 'floatrep', title: 'تراز تفصیلی دوگانه', icon: 'layers' },
       { label: 'گزارش کامل چک‌ها', module: 'checkbooks', title: 'گزارش کامل چک‌ها', icon: 'check', params: { tab: 'report' } },
     ],

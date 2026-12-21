@@ -185,6 +185,8 @@ export function seedAccounts(): Account[] {
   const m2107 = m('m2107', '2107', 'سایر کسورات پرداختنی (مساعده/وام کارکنان)', 'k21', 'liability', 'creditor');
   const m3101 = m('m3101', '3101', 'سرمایه', 'k31', 'equity', 'creditor');
   const m3102 = m('m3102', '3102', 'سود و زیان انباشته', 'k31', 'equity', 'creditor');
+  /* v8.1.1 — حساب اختتامیه: طرف حساب سند بستن حساب‌های دائم؛ مبنای صدور افتتاحیه سال بعد */
+  const m3103 = m('m3103', '3103', 'حساب اختتامیه', 'k31', 'equity', 'creditor');
   const m4101 = m('m4101', '4101', 'فروش کالا و خدمات', 'k41', 'income', 'creditor');
   const m5101 = m('m5101', '5101', 'خرید کالا', 'k51', 'expense', 'debtor');
   const m5102 = m('m5102', '5102', 'بهای تمام شده کالای فروش رفته', 'k51', 'expense', 'debtor');
@@ -223,6 +225,7 @@ export function seedAccounts(): Account[] {
     leaf('l2107', '210701', 'سایر کسورات پرداختنی (مساعده/وام کارکنان)', 'm2107', 'liability', 'creditor'),
     leaf('l3101', '310101', 'سرمایه ثبت شده', 'm3101', 'equity', 'creditor'),
     leaf('l3102', '310201', 'سود و زیان انباشته', 'm3102', 'equity', 'creditor'),
+    leaf('l3103', '310301', 'حساب اختتامیه سال مالی', 'm3103', 'equity', 'creditor'),
     leaf('l4101', '410101', 'فروش کالا', 'm4101', 'income', 'creditor'),
     leaf('l5101', '510101', 'خرید کالا', 'm5101', 'expense', 'debtor'),
     leaf('l5102', '510201', 'بهای تمام شده کالای فروش رفته و خدمات ارائه شده', 'm5102', 'expense', 'debtor'),
@@ -239,7 +242,7 @@ export function seedAccounts(): Account[] {
     leaf('l8103', '810301', 'طرف حساب انتظامی تضمین‌ها', 'm8103', 'memo', 'both'),
   ];
   return [g1, g2, g3, g4, g5, k11, k12, k21, k31, k41, k51, g8, k81,
-    m1101, m1102, m1103, m1104, m1105, m1106, m1201, m2101, m2102, m2103, m2104, m2105, m2106, m2107, m3101, m3102, m4101, m5101, m5102, m5201, m5202, m5203, m8101, m8102, m8103, m8104, m8105, m8106, m5206, m5207, ...L];
+    m1101, m1102, m1103, m1104, m1105, m1106, m1201, m2101, m2102, m2103, m2104, m2105, m2106, m2107, m3101, m3102, m3103, m4101, m5101, m5102, m5201, m5202, m5203, m8101, m8102, m8103, m8104, m8105, m8106, m5206, m5207, ...L];
 }
 
 export function seedData(): Data {
@@ -459,6 +462,17 @@ function ensureDefaultAccounts(accounts: Account[]): Account[] {
       out.push(
         { id: 'm3102', code: '3102', title: 'سود و زیان انباشته', level: 3, parentId: k31.id, group: 'equity', kind: 'creditor', isLeaf: false },
         { id: 'l3102', code: '310201', title: 'سود و زیان انباشته', level: 4, parentId: 'm3102', group: 'equity', kind: 'creditor', isLeaf: true },
+      );
+    }
+  }
+  /* v8.1.1 — حساب اختتامیه 3103 (گروه سرمایه): طرف حساب سند بستن دائم‌ها و
+     مبنای صدور سند افتتاحیه سال بعد از روی اختتامیه */
+  if (!has('3103')) {
+    const k31 = out.find(a => a.code === '31');
+    if (k31) {
+      out.push(
+        { id: 'm3103', code: '3103', title: 'حساب اختتامیه', level: 3, parentId: k31.id, group: 'equity', kind: 'creditor', isLeaf: false },
+        { id: 'l3103', code: '310301', title: 'حساب اختتامیه سال مالی', level: 4, parentId: 'm3103', group: 'equity', kind: 'creditor', isLeaf: true },
       );
     }
   }
