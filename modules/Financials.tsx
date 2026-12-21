@@ -8,10 +8,10 @@
 
 import React, { useMemo, useState } from 'react';
 import { useStore } from '@/lib/store';
-import { balanceSheet, incomeStatement, overheadVariance } from '@/lib/rules';
+import { balanceSheet, incomeStatement, overheadVariance, FiscalYear } from '@/lib/rules';
 import { faNum } from '@/lib/format';
 import { todayStr, cmpDate } from '@/lib/jalali';
-import { MetalButton, Panel, Badge, DateInput, DateRangeInput } from '@/components/ui';
+import { MetalButton, Panel, Badge, DateInput, DateRangeInput, Select } from '@/components/ui';
 import DataList, { DataCol } from '@/components/DataList';
 import { saveTablePdf } from '@/lib/pdf';
 import { downloadCsv } from '@/lib/export';
@@ -35,8 +35,30 @@ export default function Financials() {
   const [untilDate, setUntilDate] = useState(todayStr());
   const [rng, setRng] = useState({ fromDate: '', toDate: todayStr() });
 
-  const bs = useMemo(() => balanceSheet(data.sanads, data.accounts, untilDate), [data.sanads, data.accounts, untilDate]);
-  const pl = useMemo(() => incomeStatement(data.sanads, data.accounts, rng.fromDate, rng.toDate), [data.sanads, data.accounts, rng.fromDate, rng.toDate]);
+  /* مأموریت v8.2.0 — سال مالی صورت‌های مالی: پیش‌فرض سال مالی فعال؛
+     ترازنامه فقط تا پایان سال مالی و سود و زیان فقط در بازهٔ همان سال (بریده‌شده در لایه فیلتر) */
+  const fys: FiscalYear[] = data.fiscalYears || [];
+  const activeFyDefault = fys.find(x => x.id === data.activeFiscalYearId) || null;
+  const [fyScope, setFyScope] = useState<string>(activeFyDefault?.id || '');
+  const fy: FiscalYear | null = fys.find(x => x.id === fyScope) || null;
+  const onFy = (id: string) => {
+    setFyScope(id);
+    const f = fys.find(x => x.id === id);
+    if (f) {
+      setUntilDate(prev => (cmpDate(prev, f.end) > 0 ? f.end : prev));
+      setRng(v => ({
+        fromDate: v.fromDate && cmpDate(v.fromDate, f.start) < 0 ? f.start : v.fromDate,
+        toDate: v.toDate && cmpDate(v.toDate, f.end) > 0 ? f.end : v.toDate,
+      }));
+    }
+  };
+  /* بریدن به بازهٔ سال مالی — حتی اگر کاربر دستی خارج از سال وارد کند */
+  const bsUntil = fy && cmpDate(untilDate, fy.end) > 0 ? fy.end : untilDate;
+  const plFrom = fy && rng.fromDate && cmpDate(rng.fromDate, fy.start) < 0 ? fy.start : rng.fromDate;
+  const plTo = fy && (cmpDate(rng.toDate, fy.end) > 0 || !rng.toDate) ? fy.end : rng.toDate;
+
+  const bs = useMemo(() => balanceSheet(data.sanads, data.accounts, bsUntil), [data.sanads, data.accounts, bsUntil]);
+  const pl = useMemo(() => incomeStatement(data.sanads, data.accounts, plFrom, plTo), [data.sanads, data.accounts, plFrom, plTo]);
   const ovh = useMemo(() => overheadVariance(data.sanads, data.accounts), [data.sanads, data.accounts]);
 
   const exportBs = () => {
@@ -45,7 +67,7 @@ export default function Financials() {
       ...bs.liabilities.map(r => ['بدهی', r.code, r.title, r.amount]),
       ...bs.equity.map(r => ['حقوق صاحبان سرمایه', r.code, r.title, r.amount]),
     ];
-    saveTablePdf({ title: `ترازنامه تا ${untilDate}`, subtitle: `ترازمان_ERP — واحد: ${settings.currency} — تطبیق با تراز آزمایشی`, headers: ['طبقه', 'کد', 'عنوان', 'مبلغ (ریال)'], rows, foot: [{ label: 'جمع دارایی‌ها', value: faNum(bs.totalAssets) }, { label: 'جمع بدهی + سرمایه + سود', value: faNum(bs.totalLiabEquity) }], filename: `ترازنامه-${untilDate}` }).catch(() => {});
+    saveTablePdf({ title: `ترازنامه تا ${bsUntil}`, subtitle: `ترازمان_ERP — واحد: ${settings.currency} — تطبیق با تراز آزمایشی${fy ? ` — سال مالی: ${fy.title}` : ''}`, headers: ['طبقه', 'کد', 'عنوان', 'مبلغ (ریال)'], rows, foot: [{ label: 'جمع دارایی‌ها', value: faNum(bs.totalAssets) }, { label: 'جمع بدهی + سرمایه + سود', value: faNum(bs.totalLiabEquity) }], filename: `ترازنامه-${bsUntil}` }).catch(() => {});
     showToast('PDF ترازنامه ساخته شد');
   };
   const exportPl = () => {
@@ -53,7 +75,7 @@ export default function Financials() {
       ...pl.revenues.map(r => ['درآمد', r.code, r.title, r.amount]),
       ...pl.expenses.map(r => ['هزینه', r.code, r.title, r.amount]),
     ];
-    saveTablePdf({ title: `صورت سود و زیان ${rng.fromDate || 'ابتدای سال'} تا ${rng.toDate || 'امروز'}`, subtitle: `ترازمان_ERP — واحد: ${settings.currency}`, headers: ['طبقه', 'کد', 'عنوان', 'مبلغ (ریال)'], rows, foot: [{ label: 'سود (زیان) خالص', value: faNum(pl.net) }], filename: 'سود-و-زیان' }).catch(() => {});
+    saveTablePdf({ title: `صورت سود و زیان ${plFrom || 'ابتدای سال'} تا ${plTo || 'امروز'}`, subtitle: `ترازمان_ERP — واحد: ${settings.currency}${fy ? ` — سال مالی: ${fy.title}` : ''}`, headers: ['طبقه', 'کد', 'عنوان', 'مبلغ (ریال)'], rows, foot: [{ label: 'سود (زیان) خالص', value: faNum(pl.net) }], filename: 'سود-و-زیان' }).catch(() => {});
     showToast('PDF سود و زیان ساخته شد');
   };
 
@@ -66,9 +88,13 @@ export default function Financials() {
       </div>
 
       {tab === 'bs' && (
-        <Panel icon="scale" title={`ترازنامه تا ${untilDate} — مستقل از کدینگ (گروه ساختاری حساب ملاک است)`}
+        <Panel icon="scale" title={`ترازنامه تا ${bsUntil} — مستقل از کدینگ (گروه ساختاری حساب ملاک است)`}
           actions={<MetalButton icon="save" onClick={exportBs}>PDF</MetalButton>}>
-          <div className="toolbar" style={{ alignItems: 'flex-start' }}>
+          <div className="toolbar" style={{ alignItems: 'flex-start', flexWrap: 'wrap' }}>
+            {fys.length > 0 && (
+              <Select value={fyScope} onChange={onFy}
+                options={fys.map(x => ({ value: x.id, label: `سال مالی: ${x.title} (${x.start} تا ${x.end})` }))} />
+            )}
             <Field2 label="تاریخ ترازنامه"><DateInput value={untilDate} onChange={setUntilDate} ariaLabel="تاریخ ترازنامه" /></Field2>
             <Badge kind={bs.balanced ? 'ok' : 'bad'}>{bs.balanced ? 'ترازنامه متوازن است — تطبیق با تراز آزمایشی ✓' : 'ناتراز — اسناد قطعی را بررسی کنید'}</Badge>
           </div>
@@ -85,9 +111,13 @@ export default function Financials() {
       )}
 
       {tab === 'pl' && (
-        <Panel icon="chart" title={`صورت سود و زیان ${rng.fromDate || 'ابتدای سال'} تا ${rng.toDate || 'امروز'}`}
+        <Panel icon="chart" title={`صورت سود و زیان ${plFrom || 'ابتدای سال'} تا ${plTo || 'امروز'}`}
           actions={<MetalButton icon="save" onClick={exportPl}>PDF</MetalButton>}>
-          <div className="toolbar" style={{ alignItems: 'flex-start' }}>
+          <div className="toolbar" style={{ alignItems: 'flex-start', flexWrap: 'wrap' }}>
+            {fys.length > 0 && (
+              <Select value={fyScope} onChange={onFy}
+                options={fys.map(x => ({ value: x.id, label: `سال مالی: ${x.title} (${x.start} تا ${x.end})` }))} />
+            )}
             <DateRangeInput from={rng.fromDate} to={rng.toDate} onChange={r => setRng(r)} />
           </div>
           <div className="grid-2" style={{ marginTop: 10 }}>

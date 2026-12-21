@@ -2531,6 +2531,339 @@ export function sanadRowsOpening(sanads: Sanad[], accounts: Account[]): RowDraft
   return rows;
 }
 
+/* ============================================================
+   مأموریت سال مالی v8.2.0 — زنجیرهٔ سخت‌گیرانهٔ پایان سال (پرامپت مالک ۲۰۲۶-۱۲-۲۱):
+   ۱) بستن حساب‌های موقت → صدور سند سود و زیان سال قبل (sanadRowsCloseYear — موجود)
+   ۲) بستن حساب‌های دائم → صدور سند اختتامیه سال قبل (sanadRowsClosingPermanent — جدید)
+   ۳) صدور سند افتتاحیه سال جدید فقط بر اساس سند اختتامیه سال قبل
+      (sanadRowsOpeningFromClosing — آینهٔ دقیق اختتامیه)
+   ترتیب با fiscalWorkflowState کنترل می‌شود؛ هیچ گامی قابل پرش نیست.
+   ============================================================ */
+
+/** مرجع سندهای چرخهٔ پایان سال — کلید یافتن سندهای زنجیره در دفتر */
+export const FY_REF_PL = 'بستن سال مالی';          // سند سود و زیان (بستن حساب‌های موقت) — مرجع تاریخی حفظ شد
+export const FY_REF_CLOSING = 'اختتامیه سال مالی'; // سند اختتامیه (بستن حساب‌های دائم)
+export const FY_REF_OPENING = 'افتتاحیه سال جدید'; // سند افتتاحیه — مرجع تاریخی حفظ شد
+
+/** سند اختتامیه — بستن حساب‌های دائم (دارایی/بدهی/سرمایه): مانده هر حساب ترازنامه صفر و
+ *  خالص آن در برابر حساب اختتامیه (سود و زیان انباشته 3102) تسویه می‌شود.
+ *  حساب‌های موقت (درآمد/هزینه) و انتظامی (memo) بسته نمی‌شوند — موقت‌ها در سند سود و زیان بسته شده‌اند.
+ *  سند متوازن است (گارد assertSanadBalanced در addSanadAuto نیز پشتیبان است)؛
+ *  پس از ثبت، همهٔ حساب‌های دائم شامل خود 3102 صفر می‌شوند و دفتر سال قابل اختتام است. */
+export function sanadRowsClosingPermanent(sanads: Sanad[], accounts: Account[], closeAccId: string, untilDate?: string): RowDraft[] {
+  const byId = new Map(accounts.map(a => [a.id, a]));
+  const bal = new Map<string, number>();
+  for (const s of sanads) {
+    if (s.status !== 'final' && s.status !== 'locked') continue;
+    /* مرز دوره بستن — هم‌راستا با sanadRowsCloseYear (رفع T-R26-03) */
+    if (untilDate && cmpDate(s.date, untilDate) > 0) continue;
+    for (const r of s.rows) {
+      const a = byId.get(r.accountId);
+      if (!a) continue;
+      if (a.group === 'income' || a.group === 'expense' || a.group === 'memo') continue; /* فقط حساب‌های دائم */
+      if (r.accountId === closeAccId) continue; /* خود حساب اختتامیه به‌عنوان طرف بسته‌شده نمی‌آید */
+      bal.set(r.accountId, (bal.get(r.accountId) || 0) + r.bed - r.bes);
+    }
+  }
+  const rows: RowDraft[] = [];
+  let netBed = 0, netBes = 0; /* جمع مانده‌های بدهکار/بستانکار حساب‌های دائم */
+  for (const [accId, b] of bal) {
+    const a = byId.get(accId)!;
+    if (b > 0) { /* مانده بدهکار → بستانکار می‌شود؛ طرف: حساب اختتامیه (بدهکار) */
+      rows.push({ accountId: accId, desc: `بستن حساب دائم (مانده بدهکار) — ${a.title}`, bes: b });
+      netBed += b;
+    } else if (b < 0) { /* مانده بستانکار → بدهکار می‌شود؛ طرف: حساب اختتامیه (بستانکار) */
+      rows.push({ accountId: accId, desc: `بستن حساب دائم (مانده بستانکار) — ${a.title}`, bed: -b });
+      netBes += -b;
+    }
+  }
+  if (!rows.length) return rows;
+  /* ردیف خالص طرف اختتامیه — صفرکردن ماندهٔ حساب اختتامیه (سود/زیان انتقال‌یافته از سند سود و زیان) */
+  if (netBed > netBes) rows.push({ accountId: closeAccId, desc: 'اختتامیه — بدهکار خالص در برابر حساب‌های دائم', bed: netBed - netBes });
+  else if (netBes > netBed) rows.push({ accountId: closeAccId, desc: 'اختتامیه — بستانکار خالص در برابر حساب‌های دائم', bes: netBes - netBed });
+  return rows;
+}
+
+/** سند افتتاحیه سال جدید بر اساس سند اختتامیه سال قبل — آینهٔ دقیق ردیف‌های اختتامیه
+ *  (جابجایی بدهکار/بستانکار) — مطابق پرامپت مالک: افتتاحیه فقط از اختتامیهٔ سال قبل تولید می‌شود.
+ *  شناسه‌های تفصیلی دوگانه (float1/float2) هر ردیف حفظ می‌شود. */
+export function sanadRowsOpeningFromClosing(closing: Sanad): RowDraft[] {
+  return (closing.rows || []).map(r => ({
+    accountId: r.accountId,
+    desc: `افتتاحیه — بازگشایی ${r.desc.replace(/^بستن حساب دائم\s*\(/, '(').replace(/^اختتامیه\s*—\s*/, '')}`,
+    bed: r.bes, /* آینه: بستانکار اختتامیه → بدهکار افتتاحیه */
+    bes: r.bed, /* آینه: بدهکار اختتامیه → بستانکار افتتاحیه */
+    float1Id: r.float1Id,
+    float2Id: r.float2Id,
+  }));
+}
+
+/** سال مالی قبلِ سال داده‌شده — نزدیک‌ترین سالی که پایانش قبل از شروع سال جدید است؛ بدون آن زنجیره شروع نمی‌شود */
+export function prevFiscalYearOf(fys: FiscalYear[], fy: FiscalYear): FiscalYear | null {
+  const cands = (fys || []).filter(f => f.id !== fy.id && cmpDate(f.end, fy.start) < 0);
+  if (!cands.length) return null;
+  return cands.reduce((best, f) => (cmpDate(f.end, best.end) > 0 ? f : best));
+}
+
+/** سند قطعی/قفلِ یک مرجع مشخص در بازهٔ سال مالی (سند زنجیره باید قطعی/قفل باشد؛ پیش‌نویس شمرده نمی‌شود) */
+export function finalVoucherOfRef(sanads: Sanad[], ref: string, fy: FiscalYear): Sanad | null {
+  const hit = sanads.filter(s => s.ref === ref && (s.status === 'final' || s.status === 'locked')
+    && cmpDate(s.date, fy.start) >= 0 && cmpDate(s.date, fy.end) <= 0);
+  if (!hit.length) return null;
+  return hit.reduce((best, s) => (cmpDate(s.date, best.date) >= 0 ? s : best));
+}
+
+/** سند پیش‌نویس یک مرجع در بازهٔ سال مالی — مانع ادامهٔ زنجیره تا قطعی/حذف */
+export function draftVoucherOfRef(sanads: Sanad[], ref: string, fy: FiscalYear): Sanad | null {
+  return sanads.find(s => s.ref === ref && s.status === 'draft'
+    && cmpDate(s.date, fy.start) >= 0 && cmpDate(s.date, fy.end) <= 0) || null;
+}
+
+export type FiscalWorkflowState = {
+  prevFy: FiscalYear | null;      /* سال مالی قبل — ثبت‌شدنش پیش‌نیاز زنجیره است */
+  newFy: FiscalYear | null;       /* سال مالی جدید (که افتتاحیه برای آن صادر می‌شود) */
+  plVoucher: Sanad | null;        /* سند سود و زیان سال قبل (بستن حساب‌های موقت) */
+  closingVoucher: Sanad | null;   /* سند اختتامیه سال قبل (بستن حساب‌های دائم) */
+  openingVoucher: Sanad | null;   /* سند افتتاحیه سال جدید */
+  plDraft: Sanad | null;
+  closingDraft: Sanad | null;
+  canCloseTemp: boolean; canCloseTempReason?: string;
+  canClosePermanent: boolean; canClosePermanentReason?: string;
+  canPostOpening: boolean; canPostOpeningReason?: string;
+};
+
+/** وضعیت زنجیرهٔ پایان سال برای «سال مالی جدید» — قلب کنترل ترتیب گام‌ها:
+ *  ثبت سال قبل ← بستن موقت‌ها + سند سود و زیان ← بستن دائم‌ها + سند اختتامیه ← افتتاحیه از اختتامیه */
+export function fiscalWorkflowState(args: {
+  sanads: Sanad[];
+  fys: FiscalYear[];
+  newFy: FiscalYear | null;
+}): FiscalWorkflowState {
+  const { sanads, fys, newFy } = args;
+  const prevFy = newFy ? prevFiscalYearOf(fys, newFy) : null;
+  const plVoucher = prevFy ? finalVoucherOfRef(sanads, FY_REF_PL, prevFy) : null;
+  const closingVoucher = prevFy ? finalVoucherOfRef(sanads, FY_REF_CLOSING, prevFy) : null;
+  const openingVoucher = newFy ? finalVoucherOfRef(sanads, FY_REF_OPENING, newFy) : null;
+  const plDraft = prevFy ? draftVoucherOfRef(sanads, FY_REF_PL, prevFy) : null;
+  const closingDraft = prevFy ? draftVoucherOfRef(sanads, FY_REF_CLOSING, prevFy) : null;
+
+  /* گام ۲ — سند سود و زیان (بستن حساب‌های موقت): سال قبل باید ثبت و «باز» باشد (ثبت سند در سال بسته گارد دارد) */
+  let canCloseTemp = false, canCloseTempReason: string | undefined;
+  if (!prevFy) canCloseTempReason = 'سال مالی سال قبل در سیستم ثبت نشده است — زنجیرهٔ بستن از ثبت سال قبل شروع می‌شود';
+  else if (prevFy.status !== 'open') canCloseTempReason = `سال مالی «${prevFy.title}» بسته است — بستن حساب‌ها باید پیش از بستن سال انجام شود`;
+  else if (openingVoucher) canCloseTempReason = 'سند افتتاحیه سال جدید صادر شده — چرخهٔ این سال کامل است';
+  else if (plVoucher) canCloseTempReason = 'سند سود و زیان قبلاً صادر شده — گام بعدی: سند اختتامیه';
+  else if (plDraft) canCloseTempReason = 'سند پیش‌نویس بستن موجود است — ابتدا آن را قطعی یا حذف کنید';
+  else canCloseTemp = true;
+
+  /* گام ۳ — سند اختتامیه (بستن حساب‌های دائم): فقط پس از قطعی‌شدن سند سود و زیان */
+  let canClosePermanent = false, canClosePermanentReason: string | undefined;
+  if (!prevFy) canClosePermanentReason = 'سال مالی سال قبل در سیستم ثبت نشده است';
+  else if (prevFy.status !== 'open') canClosePermanentReason = `سال مالی «${prevFy.title}» بسته است`;
+  else if (openingVoucher) canClosePermanentReason = 'سند افتتاحیه سال جدید صادر شده — چرخهٔ این سال کامل است';
+  else if (plDraft) canClosePermanentReason = 'ابتدا سند پیش‌نویس بستن حساب‌های موقت را قطعی/حذف کنید';
+  else if (!plVoucher) canClosePermanentReason = 'ابتدا بستن حساب‌های موقت و صدور سند سود و زیان انجام شود';
+  else if (closingVoucher) canClosePermanentReason = 'سند اختتامیه قبلاً صادر شده — گام بعدی: سند افتتاحیه سال جدید';
+  else if (closingDraft) canClosePermanentReason = 'سند پیش‌نویس اختتامیه موجود است — ابتدا آن را قطعی یا حذف کنید';
+  else canClosePermanent = true;
+
+  /* گام ۴ — سند افتتاحیه: فقط پس از ثبت سال جدید + قطعی‌بودن هر دو سند سال قبل؛ از اختتامیه تولید می‌شود */
+  let canPostOpening = false, canPostOpeningReason: string | undefined;
+  if (!newFy) canPostOpeningReason = 'ابتدا سال مالی جدید را ثبت کنید';
+  else if (!prevFy) canPostOpeningReason = 'سال مالی سال قبل در سیستم ثبت نشده است — صدور افتتاحیه ممکن نیست';
+  else if (plDraft) canPostOpeningReason = 'ابتدا سند پیش‌نویس بستن حساب‌های موقت را قطعی/حذف کنید';
+  else if (!plVoucher) canPostOpeningReason = 'بستن حساب‌های موقت و صدور سند سود و زیان سال قبل انجام نشده است';
+  else if (closingDraft) canPostOpeningReason = 'ابتدا سند پیش‌نویس اختتامیه را قطعی/حذف کنید';
+  else if (!closingVoucher) canPostOpeningReason = 'بستن حساب‌های دائم و صدور سند اختتامیه سال قبل انجام نشده است — افتتاحیه فقط بر اساس اختتامیه صادر می‌شود';
+  else if (openingVoucher) canPostOpeningReason = 'سند افتتاحیه قبلاً صادر شده است';
+  else canPostOpening = true;
+
+  return { prevFy, newFy, plVoucher, closingVoucher, openingVoucher, plDraft, closingDraft, canCloseTemp, canCloseTempReason, canClosePermanent, canClosePermanentReason, canPostOpening, canPostOpeningReason };
+}
+
+/* ============================================================
+   مأموریت سال مالی v8.2.0 — گزارش مقایسه‌ای بین سال‌های مالی
+   (مالی و عملکردی — ماهانه/فصلی/نیم‌سالانه/سالانه/بازه دلخواه)
+   ============================================================ */
+
+export type CompareBasis = 'monthly' | 'quarterly' | 'half' | 'yearly' | 'custom';
+export const COMPARE_BASIS_LABEL: Record<CompareBasis, string> = {
+  monthly: 'ماهانه', quarterly: 'فصلی', half: 'نیم‌سالانه', yearly: 'سالانه', custom: 'بازه دلخواه',
+};
+
+export type ComparePeriod = { label: string; from: string; to: string };
+
+/** انتقال تاریخ شمسی به سالی دیگر با حفظ ماه/روز — روز به طول ماه مقصد بریده می‌شود (اسفند ۲۹/۳۰).
+ *  برای مقایسهٔ «بازه دلخواه» بین سال‌های مالی به‌صورت نسبی استفاده می‌شود. */
+export function shiftJalaliYear(dateStr: string, dy: number): string {
+  const p = parseJ(dateStr);
+  if (!p || !dy) return dateStr;
+  const jy = p.jy + dy;
+  const jd = Math.min(p.jd, monthLength(jy, p.jm));
+  return fmtJ(jy, p.jm, jd);
+}
+
+/** تفکیک دوره‌های مقایسه در بازهٔ شمسی [rangeStart, rangeEnd]:
+ *  monthly=۱۲ ماه / quarterly=۴ فصل / half=۲ نیم‌سال / yearly=کل بازه / custom=بازه واحد.
+ *  دوره‌ها روی تقویم کامل سال شمسیِ مبدأ ساخته و به بازهٔ داده بریده می‌شوند (clip) —
+ *  طول ماه‌ها (از جمله اسفند ۲۹/۳۰) از monthLength می‌آید. */
+export function comparePeriods(basis: CompareBasis, rangeStart: string, rangeEnd: string): ComparePeriod[] {
+  if (basis === 'custom') return [{ label: 'بازه دلخواه', from: rangeStart, to: rangeEnd }];
+  if (basis === 'yearly') return [{ label: 'کل دوره', from: rangeStart, to: rangeEnd }];
+  const p = parseJ(rangeStart);
+  if (!p) return [];
+  const jy = p.jy;
+  const clip = (f: string, t: string): ComparePeriod | null => {
+    const from = cmpDate(f, rangeStart) > 0 ? f : rangeStart;
+    const to = cmpDate(t, rangeEnd) < 0 ? t : rangeEnd;
+    return cmpDate(from, to) <= 0 ? { label: '', from, to } : null;
+  };
+  const out: ComparePeriod[] = [];
+  if (basis === 'monthly') {
+    for (let jm = 1; jm <= 12; jm++) {
+      const c = clip(fmtJ(jy, jm, 1), fmtJ(jy, jm, monthLength(jy, jm)));
+      if (c) out.push({ ...c, label: MONTHS[jm - 1] });
+    }
+    return out;
+  }
+  const groups: { label: string; months: number[] }[] = basis === 'quarterly'
+    ? [
+      { label: 'بهار (۱-۳)', months: [1, 2, 3] },
+      { label: 'تابستان (۴-۶)', months: [4, 5, 6] },
+      { label: 'پاییز (۷-۹)', months: [7, 8, 9] },
+      { label: 'زمستان (۱۰-۱۲)', months: [10, 11, 12] },
+    ]
+    : [
+      { label: 'نیم‌سال اول (۱-۶)', months: [1, 2, 3, 4, 5, 6] },
+      { label: 'نیم‌سال دوم (۷-۱۲)', months: [7, 8, 9, 10, 11, 12] },
+    ];
+  for (const g of groups) {
+    const from = fmtJ(jy, g.months[0], 1);
+    const to = fmtJ(jy, g.months[g.months.length - 1], monthLength(jy, g.months[g.months.length - 1]));
+    const c = clip(from, to);
+    if (c) out.push({ ...c, label: g.label });
+  }
+  return out;
+}
+
+export type CompareMetric =
+  | 'sales' | 'purchases' | 'salesReturn' | 'buyReturn'
+  | 'income' | 'expense' | 'netProfit'
+  | 'treasuryIn' | 'treasuryOut'
+  | 'sanadCount' | 'invoiceCount';
+
+export const COMPARE_METRIC_LABEL: Record<CompareMetric, string> = {
+  sales: 'فروش (خالص)', purchases: 'خرید (خالص)', salesReturn: 'برگشت از فروش', buyReturn: 'برگشت از خرید',
+  income: 'درآمدها', expense: 'هزینه‌ها', netProfit: 'سود (زیان) خالص',
+  treasuryIn: 'دریافت‌های خزانه', treasuryOut: 'پرداخت‌های خزانه',
+  sanadCount: 'تعداد اسناد', invoiceCount: 'تعداد فاکتورها',
+};
+
+/** آیا سند «ماشین‌کاری بستن سال» است؟ اسناد زنجیرهٔ پایان سال در سنجه‌های عملیاتی
+ *  (درآمد/هزینه/سود) وارد نمی‌شوند تا مانده‌های عملیاتی با بستن، صفر یا معکوس نشوند. */
+function isFyMachineSanad(s: Sanad): boolean {
+  return s.ref === FY_REF_PL || s.ref === FY_REF_CLOSING || s.ref === FY_REF_OPENING;
+}
+
+const inRange = (d: string, from: string, to: string) => cmpDate(d, from) >= 0 && cmpDate(d, to) <= 0;
+
+/** مقدار یک سنجهٔ مقایسه در بازهٔ [from,to] — خالص و مستقل از UI (تست‌پذیر) */
+export function comparisonMetricValue(
+  metric: CompareMetric,
+  data: { sanads: Sanad[]; invoices: Invoice[]; treasuries: TreasuryDoc[]; accounts: Account[] },
+  from: string,
+  to: string,
+): number {
+  const byId = new Map(data.accounts.map(a => [a.id, a]));
+  switch (metric) {
+    case 'sales':
+      return data.invoices.filter(i => i.kind === 'sell' && inRange(i.date, from, to))
+        .reduce((s, i) => s + invoiceTotals(i).net, 0);
+    case 'purchases':
+      return data.invoices.filter(i => i.kind === 'buy' && inRange(i.date, from, to))
+        .reduce((s, i) => s + invoiceTotals(i).net, 0);
+    case 'salesReturn':
+      return data.invoices.filter(i => i.kind === 'sellReturn' && inRange(i.date, from, to))
+        .reduce((s, i) => s + invoiceTotals(i).net, 0);
+    case 'buyReturn':
+      return data.invoices.filter(i => i.kind === 'buyReturn' && inRange(i.date, from, to))
+        .reduce((s, i) => s + invoiceTotals(i).net, 0);
+    case 'income':
+    case 'expense':
+    case 'netProfit': {
+      let inc = 0, exp = 0;
+      for (const s of data.sanads) {
+        if (s.status !== 'final' && s.status !== 'locked') continue;
+        if (isFyMachineSanad(s)) continue; /* اسناد بستن سال در سنجه‌های عملیاتی نیستند */
+        if (!inRange(s.date, from, to)) continue;
+        for (const r of s.rows) {
+          const a = byId.get(r.accountId);
+          if (!a) continue;
+          if (a.group === 'income') inc += r.bes - r.bed;
+          if (a.group === 'expense') exp += r.bed - r.bes;
+        }
+      }
+      if (metric === 'income') return inc;
+      if (metric === 'expense') return exp;
+      return inc - exp;
+    }
+    case 'treasuryIn':
+      return data.treasuries.filter(t => t.type === 'receive' && inRange(t.date, from, to))
+        .reduce((s, t) => s + t.amount, 0);
+    case 'treasuryOut':
+      return data.treasuries.filter(t => t.type === 'pay' && inRange(t.date, from, to))
+        .reduce((s, t) => s + t.amount, 0);
+    case 'sanadCount':
+      return data.sanads.filter(s => (s.status === 'final' || s.status === 'locked') && inRange(s.date, from, to) && !isFyMachineSanad(s)).length;
+    case 'invoiceCount':
+      return data.invoices.filter(i => inRange(i.date, from, to)).length;
+  }
+}
+
+export type CompareSeries = { fyId: string; title: string; start: string; end: string; values: number[]; total: number };
+
+/** ماتریس مقایسه: هر سنجه × هر سال مالی انتخابی × هر دوره.
+ *  «شامل تمام سال‌های مالی» — UI همهٔ سال‌ها را می‌فرستد؛ دوره‌ها از تقویم سالِ شروعِ هر سال مالی
+ *  جدا و به بازهٔ همان سال بریده می‌شوند؛ «بازه دلخواه» به‌صورت **نسبی** در هر سال اعمال می‌شود:
+ *  بازهٔ انتخابی متعلق به سالِ خودش است و برای هر سال مالی به همان ماه/روز در سالِ آن سال جابجا می‌شود
+ *  (مثلاً ۱۴۰۵/۰۳/۰۱–۰۸/۳۱ برای سال مالی ۱۴۰۴ یعنی ۱۴۰۴/۰۳/۰۱–۰۸/۳۱). */
+export function comparisonMatrix(args: {
+  data: { sanads: Sanad[]; invoices: Invoice[]; treasuries: TreasuryDoc[]; accounts: Account[] };
+  fys: FiscalYear[];
+  basis: CompareBasis;
+  metrics: CompareMetric[];
+  customRange?: { from: string; to: string };
+}): { periods: ComparePeriod[]; seriesByMetric: Partial<Record<CompareMetric, CompareSeries[]>> } {
+  const { data, fys, basis, metrics, customRange } = args;
+  /* مرتب‌سازی سال‌ها بر اساس تاریخ شروع — مقایسهٔ ترتیبی طبیعی */
+  const years = [...(fys || [])].sort((a, b) => cmpDate(a.start, b.start));
+  const refYear = basis === 'custom' && customRange ? parseJ(customRange.from)?.jy : undefined;
+  const rangeOf = (fy: FiscalYear) => {
+    if (basis === 'custom' && customRange) {
+      /* جابجایی نسبی بازه به سال مالی مربوطه */
+      const fyYear = parseJ(fy.start)?.jy;
+      const dy = fyYear && refYear ? fyYear - refYear : 0;
+      return { from: shiftJalaliYear(customRange.from, dy), to: shiftJalaliYear(customRange.to, dy) };
+    }
+    return { from: fy.start, to: fy.end };
+  };
+  /* دوره‌ها از اولین سال الگو گرفته می‌شوند (برچسب‌ها یکسان می‌مانند)؛ هر سال دوره‌های خودش را دارد */
+  const first = years[0];
+  const periods = first
+    ? comparePeriods(basis, rangeOf(first).from, rangeOf(first).to)
+    : [];
+  const seriesByMetric: Partial<Record<CompareMetric, CompareSeries[]>> = {};
+  for (const m of metrics) {
+    seriesByMetric[m] = years.map(fy => {
+      const r = rangeOf(fy);
+      const per = comparePeriods(basis, r.from, r.to);
+      const values = periods.map((_, idx) => (per[idx] ? comparisonMetricValue(m, data, per[idx].from, per[idx].to) : 0));
+      return { fyId: fy.id, title: fy.title, start: fy.start, end: fy.end, values, total: values.reduce((s, v) => s + v, 0) };
+    });
+  }
+  return { periods, seriesByMetric };
+}
+
 
 /* ============================================================
    موج ۱ — گاردهای مرکزی (DEC-01/02، T-R22-01، T-R35-003، T-R04-01 گارد)

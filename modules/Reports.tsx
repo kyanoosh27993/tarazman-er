@@ -8,7 +8,7 @@
 
 import React, { useMemo, useState } from 'react';
 import { useStore } from '@/lib/store';
-import { trialBalanceMulti, TB_FORMATS, type TBFormat, type MultiBalRow, cmpSanadBook, Sanad, SanadRow } from '@/lib/rules';
+import { trialBalanceMulti, TB_FORMATS, type TBFormat, type MultiBalRow, cmpSanadBook, Sanad, SanadRow, FiscalYear } from '@/lib/rules';
 import { downloadCsv } from '@/lib/export';
 import { saveTablePdf } from '@/lib/pdf';
 import { faNum } from '@/lib/format';
@@ -27,8 +27,13 @@ const TABS = [
 
 type Range = { fromDate: string; toDate: string; fromNo: string; toNo: string; onlyFinal: boolean };
 
-function passRange(s: Sanad, f: Range): boolean {
+/* مأموریت v8.2.0 — محدودیت سال مالی: هر گزارش فقط در بازهٔ سال مالی انتخابی است.
+   وقتی سال مالی تعریف شده و انتخاب شده باشد، هیچ سند خارج از بازهٔ آن سال وارد گزارش نمی‌شود
+   (کنترل در لایه فیلتر — تنظیم دستی تاریخ هم فقط می‌تواند زیرمجموعهٔ سال باشد).
+   بدون تعریف سال مالی، رفتار قدیمی حفظ می‌شود (سازگاری داده‌های فعلی). */
+function passRange(s: Sanad, f: Range, fy: FiscalYear | null): boolean {
   if (f.onlyFinal && s.status === 'draft') return false;
+  if (fy && (cmpDate(s.date, fy.start) < 0 || cmpDate(s.date, fy.end) > 0)) return false;
   if (f.fromDate && cmpDate(s.date, f.fromDate) < 0) return false;
   if (f.toDate && cmpDate(s.date, f.toDate) > 0) return false;
   const fromNo = parseInt(f.fromNo, 10), toNo = parseInt(f.toNo, 10);
@@ -38,10 +43,19 @@ function passRange(s: Sanad, f: Range): boolean {
 }
 
 /* نوار بازه مشترک هر گزارش (بند ۱۱ — همان تنظیمات روی همه گزارش‌های کتاب)
-   موج ۳ (DEC-16 — T-R16-3): بازه تاریخ با تقویم بازه‌ای + میان‌برها جایگزین ورود دستی متنی */
-function RangeBar({ f, setF }: { f: Range; setF: (fn: (v: Range) => Range) => void }) {
+   موج ۳ (DEC-16 — T-R16-3): بازه تاریخ با تقویم بازه‌ای + میان‌برها جایگزین ورود دستی متنی
+   مأموریت v8.2.0: انتخابگر سال مالی — پیش‌فرض سال مالی فعال؛ تغییر آن بازهٔ تاریخ را
+   به بازهٔ همان سال مالی قفل می‌کند و فیلتر، تاریخ‌های خارج از سال را رد می‌کند */
+function RangeBar({ f, setF, fys, fyScope, onFy }: {
+  f: Range; setF: (fn: (v: Range) => Range) => void;
+  fys: FiscalYear[]; fyScope: string; onFy: (id: string) => void;
+}) {
   return (
     <div className="toolbar" style={{ flexWrap: 'wrap', gap: 8, alignItems: 'flex-start' }}>
+      {fys.length > 0 && (
+        <Select value={fyScope} onChange={onFy}
+          options={fys.map(x => ({ value: x.id, label: `سال مالی: ${x.title} (${x.start} تا ${x.end})` }))} />
+      )}
       <DateRangeInput from={f.fromDate} to={f.toDate}
         onChange={r => setF(v => ({ ...v, fromDate: r.fromDate, toDate: r.toDate }))} />
       <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
@@ -67,9 +81,20 @@ export default function Reports({ params }: { params?: any }) {
   /* بند ۱۲ — ماه انتخابی روزنامه تجمیعی ('all' = خلاصه همه ماه‌ها) */
   const [monthlyMonth, setMonthlyMonth] = useState<string>('latest');
 
+  /* مأموریت v8.2.0 — سال مالی گزارش: پیش‌فرض سال مالی فعال؛ بدون سال تعریف‌شده کنترل بی‌اثر */
+  const fys: FiscalYear[] = data.fiscalYears || [];
+  const activeFyDefault = fys.find(x => x.id === data.activeFiscalYearId) || null;
+  const [fyScope, setFyScope] = useState<string>(activeFyDefault?.id || '');
+  const fy: FiscalYear | null = fys.find(x => x.id === fyScope) || null;
+  const onFy = (id: string) => {
+    setFyScope(id);
+    const f = fys.find(x => x.id === id);
+    if (f) setRng(v => ({ ...v, fromDate: f.start, toDate: f.end }));
+  };
+
   const accById = useMemo(() => new Map(data.accounts.map(a => [a.id, a])), [data.accounts]);
 
-  const rangedSanads = useMemo(() => data.sanads.filter(s => passRange(s, rng)), [data.sanads, rng]);
+  const rangedSanads = useMemo(() => data.sanads.filter(s => passRange(s, rng, fy)), [data.sanads, rng, fy]);
   const sortedSanads = useMemo(() => [...rangedSanads].sort(cmpSanadBook), [rangedSanads]); // کلید کتاب: (تاریخ ثبت، عطف) — بند ۶
 
   /* بند ۱۲ — روزنامه تجمیعی ماهانه: ردیف‌های همه اسناد هر ماه بر اساس حساب تجمیع می‌شوند
@@ -230,7 +255,7 @@ export default function Reports({ params }: { params?: any }) {
             </div>
           }
         >
-          <RangeBar f={rng} setF={setRng} />
+          <RangeBar f={rng} setF={setRng} fys={fys} fyScope={fyScope} onFy={onFy} />
           <DataList
             rows={tb}
             columns={tbCols}
@@ -261,7 +286,7 @@ export default function Reports({ params }: { params?: any }) {
 
       {tab === 'journal' && (
         <Panel icon="journal" title="دفتر روزنامه — مرتب بر اساس (تاریخ ثبت، عطف) — بند ۶">
-          <RangeBar f={rng} setF={setRng} />
+          <RangeBar f={rng} setF={setRng} fys={fys} fyScope={fyScope} onFy={onFy} />
           <DataList
             rows={journalRows}
             columns={journalCols}
@@ -288,7 +313,7 @@ export default function Reports({ params }: { params?: any }) {
             ]} />
           }
         >
-          <RangeBar f={rng} setF={setRng} />
+          <RangeBar f={rng} setF={setRng} fys={fys} fyScope={fyScope} onFy={onFy} />
           <DataList
             rows={monthlyRows}
             columns={monthlyMonth === 'all' ? monthlySumCols : monthlyAccCols}

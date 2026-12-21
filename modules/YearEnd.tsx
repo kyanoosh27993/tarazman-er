@@ -1,40 +1,60 @@
 'use client';
 
-/* بستن سال مالی و سند افتتاحیه — عملیات close.financialYear مدل مرجع (docs/15 §4):
-   ۱) گزارش سود و زیان دوره (درآمدها − هزینه‌ها از اسناد قطعی)
-   ۲) سند بستن حساب‌های موقت → سود و زیان انباشته (3102)
-   ۳) سند افتتاحیه سال مالی جدید از مانده حساب‌های ترازنامه
-   داده‌های سال قبل با «خروجی JSON» تنظیمات آرشیو می‌شود */
+/* بستن سال مالی — زنجیرهٔ سخت‌گیرانهٔ پایان سال (مأموریت v8.2.0 — پرامپت مالک):
+   گام ۱) ثبت سال مالی قبل و سال مالی جدید (هر سال در دیتابیس مجزا — SQLite)
+   گام ۲) بستن حساب‌های موقت → صدور سند سود و زیان سال قبل (3102)
+   گام ۳) بستن حساب‌های دائم → صدور سند اختتامیه سال قبل — فقط پس از گام ۲
+   گام ۴) سند افتتاحیه سال جدید — فقط بر اساس سند اختتامیه سال قبل — فقط پس از گام ۳
+   ترتیب گام‌ها با fiscalWorkflowState کنترل می‌شود؛ هیچ گامی قابل پرش نیست.
+   گزارش سود و زیان دوره از اسناد قطعی سال قبل نمایش داده می‌شود. */
 
 import React, { useMemo, useState } from 'react';
 import { useStore, accMap, addSanadAuto, currentPerms } from '@/lib/store';
-import { sanadRowsCloseYear, sanadRowsOpening, hasPerm, validateFiscalYearsForCreate, openFiscalYearOfDate, fiscalDocCounts, FiscalYear, uid } from '@/lib/rules';
+import {
+  sanadRowsCloseYear, sanadRowsClosingPermanent, sanadRowsOpeningFromClosing,
+  fiscalWorkflowState, validateFiscalYearsForCreate, openFiscalYearOfDate, fiscalDocCounts,
+  FY_REF_PL, FY_REF_CLOSING, FY_REF_OPENING, FiscalYear, uid, hasPerm,
+} from '@/lib/rules';
 import { faNum } from '@/lib/format';
-import { todayJ, monthLength, fmtJ } from '@/lib/jalali';
-import { MetalButton, Panel, Field, DateInput, TextInput, Badge } from '@/components/ui';
+import { todayJ, monthLength, fmtJ, cmpDate } from '@/lib/jalali';
+import { MetalButton, Panel, Field, DateInput, TextInput, Badge, Select } from '@/components/ui';
 import { downloadCsv } from '@/lib/export';
+
+/* برچسب گام‌های زنجیره — با وضعیت هر گام */
+type StepStatus = 'done' | 'ready' | 'blocked';
 
 export default function YearEnd() {
   const { data, setData, showToast, settings, audit } = useStore();
   const me = currentPerms({ settings, data });
   const t = todayJ();
 
-  const [closeDate, setCloseDate] = useState(fmtJ(t.jy, 12, monthLength(t.jy, 12)));
-  const [newDate, setNewDate] = useState(fmtJ(t.jy + 1, 1, 1));
-  /* ممیزی v7.5.0 فاز ۳ (GAP-01) — فرم مدیریت سال مالی */
-  const fys = data.fiscalYears || [];
+  /* ---------- GAP-01: سال‌های مالی ---------- */
+  const fys = useMemo(() =>
+    [...(data.fiscalYears || [])].sort((a, b) => cmpDate(a.start, b.start)), [data.fiscalYears]);
   const [fyTitle, setFyTitle] = useState(`سال مالی ${t.jy}`);
   const [fyStart, setFyStart] = useState(fmtJ(t.jy, 1, 1));
   const [fyEnd, setFyEnd] = useState(fmtJ(t.jy, 12, monthLength(t.jy, 12)));
-  const activeFy = fys.find(f => f.id === data.activeFiscalYearId) || null;
   const canFy = me.perms.includes('*.*') || me.perms.some(p => p.startsWith('create.company') || p.startsWith('update.company') || p.startsWith('define.company'));
 
-  /* سود و زیان از اسناد قطعی/قفل */
+  /* سال هدف زنجیره (سال مالی جدید) — پیش‌فرض: آخرین سال ثبت‌شده */
+  const [targetFyId, setTargetFyId] = useState('');
+  const targetFy = fys.find(f => f.id === targetFyId) || fys[fys.length - 1] || null;
+
+  /* وضعیت زنجیرهٔ پایان سال برای سال هدف */
+  const wf = useMemo(() => fiscalWorkflowState({ sanads: data.sanads, fys, newFy: targetFy }),
+    [data.sanads, fys, targetFy]);
+
+  const acc3102 = useMemo(() => data.accounts.find(a => a.code.startsWith('3102') && a.isLeaf)?.id || '', [data.accounts]);
+
+  /* سود و زیان سال قبل تا تاریخ بستن (از اسناد قطعی/قفل — بدون اسناد ماشین‌کاری بستن) */
   const pld = useMemo(() => {
     const byId = new Map(data.accounts.map(a => [a.id, a]));
     let inc = 0, exp = 0;
+    const end = wf.prevFy?.end;
     for (const s of data.sanads) {
       if (s.status !== 'final' && s.status !== 'locked') continue;
+      if (s.ref === FY_REF_PL || s.ref === FY_REF_CLOSING || s.ref === FY_REF_OPENING) continue;
+      if (wf.prevFy && !(cmpDate(s.date, wf.prevFy.start) >= 0 && cmpDate(s.date, end!) <= 0)) continue;
       for (const r of s.rows) {
         const a = byId.get(r.accountId);
         if (!a) continue;
@@ -43,44 +63,63 @@ export default function YearEnd() {
       }
     }
     return { inc: Math.max(0, inc), exp: Math.max(0, exp), profit: inc - exp };
-  }, [data]);
+  }, [data, wf.prevFy]);
 
-  const acc3102 = useMemo(() => data.accounts.find(a => a.code.startsWith('3102') && a.isLeaf)?.id || '', [data.accounts]);
-  const openingRows = useMemo(() => sanadRowsOpening(data.sanads, data.accounts), [data.sanads, data.accounts]);
+  /* پیش‌نمایش ردیف‌های اختتامیه و افتتاحیه (آینهٔ اختتامیه) */
+  const closingPreview = useMemo(() => (
+    wf.prevFy && acc3102 ? sanadRowsClosingPermanent(data.sanads, data.accounts, acc3102, wf.prevFy.end) : []
+  ), [data.sanads, data.accounts, acc3102, wf.prevFy]);
+  const openingPreview = useMemo(() => (
+    wf.closingVoucher ? sanadRowsOpeningFromClosing(wf.closingVoucher) : []
+  ), [wf.closingVoucher]);
 
-  const postClose = () => {
+  /* ---------- گام ۲: سند سود و زیان (بستن حساب‌های موقت) ---------- */
+  const postPL = () => {
+    if (!wf.canCloseTemp) { showToast(wf.canCloseTempReason || 'گام قابل انجام نیست', 'bad'); return; }
     if (!hasPerm(me.perms, 'define', 'sanad')) { showToast('پرمیشن قطعی کردن سند را ندارید', 'bad'); return; }
     if (!acc3102) { showToast('حساب سود و زیان انباشته (3102) در کدینگ یافت نشد', 'bad'); return; }
-    /* موج ۴ (رفع T-R26-03): بستن فقط تا تاریخ بستن انتخابی — درآمد/هزینه بعد از مرز به سال بعد می‌رود */
+    const closeDate = wf.prevFy!.end;
     const rows = sanadRowsCloseYear(data.sanads, data.accounts, acc3102, closeDate);
-    if (!rows.length) { showToast('حساب‌های موقتی گردشی ندارند — سند بستن لازم نیست', 'info'); return; }
-    /* موج ۱ (رفع بسیار مهم T-R26-02 — DEC-04): سند بستن «قفل‌شده» ثبت می‌شود (هم‌راستا با متن راهنما) —
-       sanadRowsOpening فقط از اسناد final/locked مانده می‌گیرد؛ اگر بستن پیش‌نویس بماند، افتتاحیه ناتوازن می‌شد */
-    const auto = addSanadAuto(data, rows, closeDate, 'بستن حساب‌های موقت سال مالی — انتقال به سود و زیان انباشته', 'بستن سال مالی',
+    if (!rows.length) { showToast('حساب‌های موقتی گردشی ندارند — سند سود و زیان لازم نیست؛ به گام اختتامیه بروید', 'info'); return; }
+    /* موج ۱ (رفع T-R26-02 — DEC-04): سند بستن «قفل‌شده» ثبت می‌شود — زنجیره فقط از اسناد قطعی/قفل می‌گذرد */
+    const auto = addSanadAuto(data, rows, closeDate, 'بستن حساب‌های موقت سال مالی — انتقال به سود و زیان انباشته (سند سود و زیان)', FY_REF_PL,
       { locked: true, createdBy: me.userId || undefined });
     setData({ sanads: auto.sanads, counters: { ...auto.counters, sanad: auto.counters.sanad } });
-    showToast(`سند بستن سال مالی شماره ${auto.sanad.no} ثبت شد${pld.profit >= 0 ? ` — سود دوره: ${faNum(pld.profit)}` : ` — زیان دوره: ${faNum(-pld.profit)}`}`, pld.profit >= 0 ? 'ok' : 'bad');
+    audit('create', 'سند سود و زیان', auto.sanad.id, `${FY_REF_PL} ${wf.prevFy!.title} — سند ${auto.sanad.no}`);
+    showToast(`سند سود و زیان شماره ${auto.sanad.no} ثبت شد${pld.profit >= 0 ? ` — سود دوره: ${faNum(pld.profit)}` : ` — زیان دوره: ${faNum(-pld.profit)}`}`, pld.profit >= 0 ? 'ok' : 'bad');
   };
 
-  const postOpening = () => {
+  /* ---------- گام ۳: سند اختتامیه (بستن حساب‌های دائم) ---------- */
+  const postClosing = () => {
+    if (!wf.canClosePermanent) { showToast(wf.canClosePermanentReason || 'گام قابل انجام نیست', 'bad'); return; }
     if (!hasPerm(me.perms, 'define', 'sanad')) { showToast('پرمیشن قطعی کردن سند را ندارید', 'bad'); return; }
-    /* موج ۱ (رفع T-R26-02 — DEC-04): اگر سند بستن پیش‌نویس باشد، مانده‌ها سود را ندارند و افتتاحیه
-       ناتوازن می‌ماند — ثبت افتتاحیه با پیش‌نویس بستن منع می‌شود + assert تراز در addSanadAuto */
-    const pendingClose = data.sanads.find(s => s.auto && s.ref === 'بستن سال مالی' && s.status === 'draft');
-    if (pendingClose) {
-      showToast('ابتدا سند بستن سال را قطعی/مرتب کنید — افتتاحیه فقط از اسناد قطعی/قفل محاسبه می‌شود', 'bad');
-      return;
-    }
-    const rows = sanadRowsOpening(data.sanads, data.accounts);
-    if (!rows.length) { showToast('مانده‌ای برای افتتاحیه وجود ندارد', 'info'); return; }
-    const auto = addSanadAuto(data, rows, newDate, `سند افتتاحیه سال مالی ${t.jy + 1} — مانده حساب‌های ترازنامه`, 'افتتاحیه سال جدید',
-      { locked: false, createdBy: me.userId || undefined });
+    if (!acc3102) { showToast('حساب سود و زیان انباشته (3102) در کدینگ یافت نشد', 'bad'); return; }
+    const closeDate = wf.prevFy!.end;
+    const rows = sanadRowsClosingPermanent(data.sanads, data.accounts, acc3102, closeDate);
+    if (!rows.length) { showToast('حساب دائمی با مانده یافت نشد — سند اختتامیه لازم نیست', 'info'); return; }
+    const auto = addSanadAuto(data, rows, closeDate, 'بستن حساب‌های دائم سال مالی — صفرشدن مانده‌های ترازنامه (سند اختتامیه)', FY_REF_CLOSING,
+      { locked: true, createdBy: me.userId || undefined });
     setData({ sanads: auto.sanads, counters: { ...auto.counters, sanad: auto.counters.sanad } });
-    showToast(`سند افتتاحیه شماره ${auto.sanad.no} ثبت شد — مانده‌های ترازنامه منتقل شد`);
+    audit('create', 'سند اختتامیه', auto.sanad.id, `${FY_REF_CLOSING} ${wf.prevFy!.title} — سند ${auto.sanad.no} — ${rows.length} ردیف`);
+    showToast(`سند اختتامیه شماره ${auto.sanad.no} ثبت شد — مانده‌های دائمی صفر شد (${faNum(rows.length)} ردیف)`);
+  };
+
+  /* ---------- گام ۴: سند افتتاحیه از اختتامیهٔ سال قبل ---------- */
+  const postOpening = () => {
+    if (!wf.canPostOpening) { showToast(wf.canPostOpeningReason || 'گام قابل انجام نیست', 'bad'); return; }
+    if (!hasPerm(me.perms, 'define', 'sanad')) { showToast('پرمیشن قطعی کردن سند را ندارید', 'bad'); return; }
+    const rows = sanadRowsOpeningFromClosing(wf.closingVoucher!);
+    if (!rows.length) { showToast('سند اختتامیه ردیفی ندارد — افتتاحیه قابل صدور نیست', 'bad'); return; }
+    const openDate = targetFy!.start;
+    const auto = addSanadAuto(data, rows, openDate, `سند افتتاحیه سال مالی ${targetFy!.title} — آینهٔ سند اختتامیه سال قبل`, FY_REF_OPENING,
+      { locked: true, createdBy: me.userId || undefined });
+    setData({ sanads: auto.sanads, counters: { ...auto.counters, sanad: auto.counters.sanad } });
+    audit('create', 'سند افتتاحیه', auto.sanad.id, `${FY_REF_OPENING} ${targetFy!.title} — بر اساس اختتامیه سند ${wf.closingVoucher!.no}`);
+    showToast(`سند افتتاحیه شماره ${auto.sanad.no} بر اساس اختتامیهٔ سند ${wf.closingVoucher!.no} ثبت شد — مانده‌ها به سال جدید منتقل شد`);
   };
 
   const exportPL = () => {
-    downloadCsv(`سود-و-زیان-${t.jy}`, ['مؤلفه', 'مبلغ (ریال)'], [
+    downloadCsv(`سود-و-زیان-${wf.prevFy?.title || 'سال'}`, ['مؤلفه', 'مبلغ (ریال)'], [
       ['جمع درآمدها', pld.inc], ['جمع هزینه‌ها', pld.exp], ['سود (زیان) خالص', pld.profit],
     ]);
     showToast('گزارش سود و زیان دانلود شد');
@@ -93,7 +132,7 @@ export default function YearEnd() {
     const chk = validateFiscalYearsForCreate(fys, fyStart, fyEnd);
     if (!chk.ok) { showToast(chk.error!, 'bad'); return; }
     const fy: FiscalYear = { id: uid(), title: fyTitle.trim(), start: fyStart, end: fyEnd, status: 'open' };
-    setData({ fiscalYears: [...fys, fy] } as any);
+    setData({ fiscalYears: [...(data.fiscalYears || []), fy] } as any);
     audit('create', 'سال مالی', fy.id, `ایجاد ${fy.title} (${fy.start} تا ${fy.end})`);
     showToast(`سال مالی «${fy.title}» ایجاد شد — برای کنترل اسناد، آن را «فعال» کنید`);
   };
@@ -107,10 +146,15 @@ export default function YearEnd() {
   const closeFy = (fy: FiscalYear) => {
     if (!canFy) { showToast('پرمیشن مدیریت سال مالی را ندارید', 'bad'); return; }
     if (fy.status !== 'open') return;
-    if (!window.confirm(`سال مالی «${fy.title}» بسته شود؟ سال بسته‌شده قابل ویرایش/حذف نیست و ثبت سند در آن مسدود می‌شود.`)) return;
-    const next = fys.map(f => (f.id === fy.id ? { ...f, status: 'closed' as const, closedAt: fmtJ(t.jy, t.jm, t.jd) } : f));
+    /* زنجیرهٔ پیشنهادی: پیش از بستن سال، سند سود و زیان و سند اختتامیه صادر شده باشند */
+    const chainDone = wf.prevFy?.id !== fy.id || (wf.plVoucher && wf.closingVoucher);
+    const msg = chainDone === true
+      ? `سال مالی «${fy.title}» بسته شود؟ سال بسته‌شده قابل ویرایش/حذف نیست و ثبت سند در آن مسدود می‌شود.`
+      : `«${fy.title}» هنوز سند سود و زیان و سند اختتامیه ندارد. توصیه: ابتدا زنجیرهٔ بستن را کامل کنید. با این حال سال بسته شود؟`;
+    if (!window.confirm(msg)) return;
+    const next = (data.fiscalYears || []).map(f => (f.id === fy.id ? { ...f, status: 'closed' as const, closedAt: fmtJ(t.jy, t.jm, t.jd) } : f));
     setData({ fiscalYears: next, activeFiscalYearId: data.activeFiscalYearId === fy.id ? '' : data.activeFiscalYearId } as any);
-    audit('status', 'سال مالی', fy.id, `بستن ${fy.title} — سال بسته غیرقابل تغییر است`);
+    audit('status', 'سال مالی', fy.id, `بستن ${fy.title} — سال بسته غیرقابل تغییر است${chainDone === true ? '' : ' — بدون زنجیرهٔ کامل'}`);
     showToast(`سال مالی «${fy.title}» بسته شد`);
   };
   const deleteFy = (fy: FiscalYear) => {
@@ -119,14 +163,23 @@ export default function YearEnd() {
     const c = fiscalDocCounts(data, fy);
     if (c.sanads || c.invoices || c.moves) { showToast('سال مالی دارای سند است — حذف فقط برای سال خالی مجاز است', 'bad'); return; }
     if (!window.confirm(`سال مالی خالی «${fy.title}» حذف شود؟`)) return;
-    setData({ fiscalYears: fys.filter(f => f.id !== fy.id), activeFiscalYearId: data.activeFiscalYearId === fy.id ? '' : data.activeFiscalYearId } as any);
+    setData({ fiscalYears: (data.fiscalYears || []).filter(f => f.id !== fy.id), activeFiscalYearId: data.activeFiscalYearId === fy.id ? '' : data.activeFiscalYearId } as any);
     audit('delete', 'سال مالی', fy.id, `حذف سال خالی ${fy.title}`);
     showToast('حذف شد');
   };
 
+  /* ---------- وضعیت نمایشی گام‌ها ---------- */
+  const step1: StepStatus = wf.prevFy ? 'done' : 'blocked';
+  const step2: StepStatus = wf.plVoucher ? 'done' : (wf.canCloseTemp ? 'ready' : 'blocked');
+  const step3: StepStatus = wf.closingVoucher ? 'done' : (wf.canClosePermanent ? 'ready' : 'blocked');
+  const step4: StepStatus = wf.openingVoucher ? 'done' : (wf.canPostOpening ? 'ready' : 'blocked');
+  const stepBadge = (st: StepStatus) => st === 'done' ? <Badge kind="ok">انجام شد</Badge>
+    : st === 'ready' ? <Badge kind="info">آماده اجرا</Badge>
+      : <Badge kind="warn">مسدود</Badge>;
+
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-      <Panel icon="calendar" title="سال‌های مالی (GAP-01 — کنترل دورهٔ ثبت اسناد)">
+      <Panel icon="calendar" title="سال‌های مالی (هر سال در دیتابیس به‌صورت مجزا ذخیره می‌شود)">
         <div className="form-row">
           <Field label="عنوان سال مالی"><TextInput value={fyTitle} onChange={e => setFyTitle(e.target.value)} /></Field>
           <Field label="تاریخ شروع (شمسی)"><DateInput value={fyStart} onChange={setFyStart} /></Field>
@@ -164,11 +217,79 @@ export default function YearEnd() {
         </table>
         <div className="hint-box">
           پس از ایجاد سال مالی: هیچ سندی خارج از سال‌های مالی «باز» ثبت نمی‌شود (گارد مرکزی ثبت سند — همهٔ مسیرها).
-          سال بسته‌شده غیرقابل ویرایش/حذف است؛ حذف فقط برای سال خالی باز مجاز است. چرخهٔ پیشنهادی بستن سال در پنل‌های پایین (بستن موقت‌ها → افتتاحیه).
+          سال بسته‌شده غیرقابل ویرایش/حذف است؛ حذف فقط برای سال خالی باز مجاز است. زنجیرهٔ بستن سال در پنل پایین است.
         </div>
       </Panel>
 
-      <Panel icon="scale" title="سود و زیان دوره مالی (از اسناد قطعی)">
+      <Panel icon="exchange" title="زنجیرهٔ بستن سال مالی — گام‌به‌گام (ترتیب اجباری)">
+        <div className="form-row">
+          <Field label="سال مالی جدید (هدف افتتاحیه)">
+            <Select
+              value={targetFy?.id || ''}
+              onChange={v => setTargetFyId(v)}
+              options={fys.map(f => ({ value: f.id, label: `${f.title} (${f.start} تا ${f.end})` }))}
+              placeholder="سال مالی را انتخاب کنید"
+            />
+          </Field>
+        </div>
+        {!targetFy && <div className="hint-box">ابتدا از پنل بالا حداقل یک سال مالی ثبت کنید تا زنجیرهٔ بستن فعال شود.</div>}
+        {targetFy && (
+          <>
+            <table className="table" style={{ marginTop: 10 }}>
+              <thead><tr><th style={{ width: 40 }}>#</th><th>گام</th><th>وضعیت</th><th>توضیح کنترل</th><th style={{ width: 230 }}>عملیات</th></tr></thead>
+              <tbody>
+                <tr>
+                  <td>۱</td>
+                  <td><b>ثبت سال مالی قبل و سال مالی جدید</b>{wf.prevFy && <> — سال قبل: «{wf.prevFy.title}»</>}</td>
+                  <td>{stepBadge(step1)}</td>
+                  <td className="muted">{step1 === 'done' ? `«${wf.prevFy!.title}» (${wf.prevFy!.start} تا ${wf.prevFy!.end}) ثبت شده است` : 'سال مالی قبلِ سال هدف ثبت نشده — زنجیره شروع نمی‌شود'}</td>
+                  <td><span className="muted">از پنل «سال‌های مالی» بالا</span></td>
+                </tr>
+                <tr>
+                  <td>۲</td>
+                  <td><b>بستن حساب‌های موقت — سند سود و زیان سال قبل</b></td>
+                  <td>{stepBadge(step2)}</td>
+                  <td className="muted">{wf.canCloseTemp ? `تاریخ سند: ${wf.prevFy!.end} — درآمد/هزینه در برابر 3102 بسته می‌شود` : (wf.canCloseTempReason || '')}</td>
+                  <td>
+                    {wf.plVoucher
+                      ? <span className="muted">سند #{faNum(wf.plVoucher.no)} — {faNum(wf.plVoucher.date)}</span>
+                      : <MetalButton size="sm" icon="lock" variant="gold" disabled={step2 !== 'ready'} onClick={postPL}>ثبت سند سود و زیان</MetalButton>}
+                  </td>
+                </tr>
+                <tr>
+                  <td>۳</td>
+                  <td><b>بستن حساب‌های دائم — سند اختتامیه سال قبل</b></td>
+                  <td>{stepBadge(step3)}</td>
+                  <td className="muted">{wf.canClosePermanent ? `تاریخ سند: ${wf.prevFy!.end} — ${faNum(closingPreview.length)} ردیف (مانده‌های ترازنامه صفر می‌شود)` : (wf.canClosePermanentReason || '')}</td>
+                  <td>
+                    {wf.closingVoucher
+                      ? <span className="muted">سند #{faNum(wf.closingVoucher.no)} — {faNum(wf.closingVoucher.date)}</span>
+                      : <MetalButton size="sm" icon="lock" variant="gold" disabled={step3 !== 'ready'} onClick={postClosing}>ثبت سند اختتامیه</MetalButton>}
+                  </td>
+                </tr>
+                <tr>
+                  <td>۴</td>
+                  <td><b>سند افتتاحیه سال جدید — بر اساس سند اختتامیه سال قبل</b></td>
+                  <td>{stepBadge(step4)}</td>
+                  <td className="muted">{wf.canPostOpening ? `تاریخ سند: ${targetFy.start} — ${faNum(openingPreview.length)} ردیف از آینهٔ اختتامیه` : (wf.canPostOpeningReason || '')}</td>
+                  <td>
+                    {wf.openingVoucher
+                      ? <span className="muted">سند #{faNum(wf.openingVoucher.no)} — {faNum(wf.openingVoucher.date)}</span>
+                      : <MetalButton size="sm" icon="docplus" variant="green" disabled={step4 !== 'ready'} onClick={postOpening}>ثبت سند افتتاحیه</MetalButton>}
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+            <div className="hint-box">
+              ترتیب اجباری: سند اختتامیه فقط پس از سند سود و زیان و سند افتتاحیه فقط پس از سند اختتامیهٔ سال قبل صادر می‌شود.
+              هر سه سند «قفل‌شده» ثبت می‌شوند و پس از اختتامیه، مانده‌های دارایی/بدهی/سرمایه از طریق افتتاحیه به سال جدید می‌آیند.
+              پیش از بستن سال، از داده‌ها با «خروجی JSON» تنظیمات پشتیبان بگیرید.
+            </div>
+          </>
+        )}
+      </Panel>
+
+      <Panel icon="scale" title={`سود و زیان سال قبل (${wf.prevFy?.title || 'سال مالی قبل'}) — از اسناد قطعی`}>
         <table className="table glass" style={{ borderRadius: 12, maxWidth: 520 }}>
           <tbody>
             <tr><td>جمع درآمدها</td><td className="num diff-ok">{faNum(pld.inc)}</td></tr>
@@ -184,41 +305,20 @@ export default function YearEnd() {
         </div>
       </Panel>
 
-      <Panel icon="lock" title="بستن سال مالی">
-        <div className="form-row">
-          <Field label="تاریخ بستن (پایانه سال مالی)"><DateInput value={closeDate} onChange={setCloseDate} /></Field>
-          <div style={{ display: 'flex', alignItems: 'flex-end' }}>
-            <MetalButton icon="lock" variant="gold" onClick={postClose}>ثبت سند بستن حساب‌های موقت</MetalButton>
-          </div>
-        </div>
-        <div className="hint-box">
-          سند بستن: همه حساب‌های درآمد (بدهکار) و هزینه (بستانکار) در برابر حساب «سود و زیان انباشته (3102)» بسته می‌شوند؛
-          سود → بستانکار 3102، زیان → بدهکار 3102. سند به‌صورت خودکار «قفل‌شده» ثبت می‌شود. قبل از بستن، از داده‌ها با «خروجی JSON» پشتیبان بگیرید.
-        </div>
-      </Panel>
-
-      <Panel icon="docplus" title="سند افتتاحیه سال مالی جدید">
-        <div className="form-row">
-          <Field label="تاریخ سال جدید (اول فروردین)"><DateInput value={newDate} onChange={setNewDate} /></Field>
-          <div style={{ display: 'flex', alignItems: 'flex-end' }}>
-            <MetalButton icon="docplus" onClick={postOpening}>ثبت سند افتتاحیه از مانده‌ها</MetalButton>
-          </div>
-        </div>
-        <table className="table" style={{ marginTop: 10 }}>
-          <thead><tr><th>حساب</th><th style={{ width: 150, textAlign: 'left' }}>مانده بدهکار</th><th style={{ width: 150, textAlign: 'left' }}>مانده بستانکار</th></tr></thead>
-          <tbody>
-            {openingRows.map((r, i) => {
-              const a = data.accounts.find(x => x.id === r.accountId);
-              return <tr key={i}><td>{a?.code} — {a?.title}</td><td className="num">{r.bed ? faNum(r.bed) : '—'}</td><td className="num">{r.bes ? faNum(r.bes) : '—'}</td></tr>;
-            })}
-            {!openingRows.length && <tr><td colSpan={3} className="muted">مانده‌ای برای انتقال وجود ندارد</td></tr>}
-          </tbody>
-        </table>
-        <div className="hint-box">
-          گردش کار پیشنهادی: ۱) بستن حساب‌های موقت ۲) خروجی JSON از داده‌های سال (آرشیو) ۳) ثبت سند افتتاحیه سال جدید ۴) پاک‌سازی اسناد سال قبل از تنظیمات در صورت نیاز.
-          سود/زیان پس از بستن، داخل «سود و زیان انباشته» به ترازنامه منتقل می‌شود و مانده‌های دارایی/بدهی/سرمایه به سال جدید می‌آیند.
-        </div>
-      </Panel>
+      {wf.closingVoucher && openingPreview.length > 0 && (
+        <Panel icon="docplus" title={`پیش‌نمایش سند افتتاحیه ${targetFy?.title || ''} — آینهٔ اختتامیه (سند #${faNum(wf.closingVoucher.no)})`}>
+          <table className="table" style={{ marginTop: 6 }}>
+            <thead><tr><th>حساب</th><th style={{ width: 160, textAlign: 'left' }}>بدهکار</th><th style={{ width: 160, textAlign: 'left' }}>بستانکار</th></tr></thead>
+            <tbody>
+              {openingPreview.map((r, i) => {
+                const a = data.accounts.find(x => x.id === r.accountId);
+                return <tr key={i}><td>{a?.code} — {a?.title}</td><td className="num">{r.bed ? faNum(r.bed) : '—'}</td><td className="num">{r.bes ? faNum(r.bes) : '—'}</td></tr>;
+              })}
+            </tbody>
+          </table>
+          <div className="hint-box">این پیش‌نمایش دقیقاً همان ردیف‌هایی است که با «ثبت سند افتتاحیه» در گام ۴ صادر می‌شود (برگرفته از سند اختتامیه سال قبل).</div>
+        </Panel>
+      )}
     </div>
   );
 }
