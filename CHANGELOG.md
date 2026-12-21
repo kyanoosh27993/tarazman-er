@@ -2,6 +2,33 @@
 
 <p dir="rtl">تمام تغییرات هر نسخه، مو به مو — به‌همراه فایل‌های ساخته‌شده/تغییریافته و نقطه ادامه کار.</p>
 
+## نسخه ۸.۱.۰ — ممیزی P0: ریشه‌کن‌کردن گم‌شدگی سکتورهای سال مالی در SQLite (DB-001/DB-002) (۱۴۰۵/۱۰/۰۱)
+
+### مشکل ریشه‌ای (ممیزی v8.1.0 — docs/audit/v8.1.0/)
+- **DB-001 (P0):** `fiscalYears` در `DATA_ENTITIES` نبود → مهاجرت vault→SQLite سال‌های مالی را نمی‌برد، apply تغییراتشان را نمی‌نوشت، read-all نمی‌خواند؛ Restore هم پس از Restart گم می‌شد.
+- **DB-002 (P0):** `activeFiscalYearId` هیچ مسیر ذخیره‌سازی نداشت → سال فعال پس از Restart به '' برمی‌گشت.
+- `DATA_KEY_ORDER` هر دو کلید را نداشت → بازسازی کامل `Data` سکتورها را emit نمی‌کرد.
+
+### اصلاح
+- `lib/dbSchema.ts`: `DATA_ENTITIES` += `fiscalYears` (جدول `t_fiscalYears` + ۵ ایندکس، پیش‌تصویر date=start/kind=status) · `DATA_OBJECTS` += `activeFiscalYearId` (kv در meta) · `DATA_KEY_ORDER` درج هر دو کلید در ترتیب دقیق `emptyData` · `SCHEMA_DB_VERSION` ۱→۲.
+- `electron/db.cjs`: آینه‌ها هم‌گام · `migrateFromVault` کلیدهای kv را از `APPLY_OBJ_KEYS` می‌گیرد · **مهاجرت نسخه‌دار `upgradeFiscalSectors` (v1→v2)**: بازیابی خودکار سکتورهای سال مالیِ جاافتادهٔ DBهای v8.0.0 از فایل دست‌نخوردهٔ `vault-store.txt.migrated-v7` — اتمیک (تراکنش واحد)، idempotent (گارد سکتور موجود + ON CONFLICT)، بدون پرتاب (شکست → تلاش دوباره در اجرای بعدی؛ نسخه فقط پس از موفقیت بالا می‌رود)، صدادار (`status.fiscalRecovery` + مهرهای `fiscalRecoveryAt/Counts`).
+- `electron/main.cjs`: لاگ init با نتیجهٔ بازیابی.
+
+### سنجه‌های پذیرش — همه سبز (شواهد: docs/audit/v8.1.0/TEST-EVIDENCE.md)
+- رفت‌وبرگشت کامل سکتورهای سال مالی با better-sqlite3 واقعی: مهاجرت/apply/read-all/دوام پس از Restart — مقدار دقیق + **بایت‌یکسان** + **Hash کانونی SHA-256** + سال فعال پایدار.
+- **فیکسچر واقعی v7.5.1** (جدید): ۳ سال مالی (۲ بسته/۱ باز) + اسناد هر سال + همه‌گونه گردش انبار + ارجاعات متقارن → مهاجرت فایلی: شمارش دقیق، بایت‌یکسان، `integrationAudit` روی **دادهٔ بازیابی‌شده از SQLite** = صفر block (بند ۳.۳ مأموریت).
+- **ارتقای شبیه‌سازی‌شدهٔ v8.0.0→v8.1.0**: ۳ سال مالی + سال فعال از vault تغییرنام‌یافته بازیابی شد — بایت‌یکسان و idempotent.
+- سازگاری رو به عقب: فیکسچر واقعی v7.4.0 (۸.۶MB) با کد جدید ۵/۵ سبز (سکتورهای خالی = گارد سند بی‌اثر، همان رفتار v7).
+- ۳۲۰/۳۲۰ تست سبز (۲۲ جدید) + ۶ اسکیپ (env-gated) + tsc=0.
+
+### فایل‌ها
+- جدید: `tests/db-fiscal-v810.test.ts`، `tests/db-migrate-v751-fixture.test.ts`، `tests/fixtures/migrations/v7.5.1/vault-store.txt`، `scripts/qa/build-v751-fixture.mjs`، `docs/audit/v8.1.0/` (BASELINE/BUG-REGISTER/TEST-EVIDENCE/01/02)، `docs/roadmap/COMMERCIAL-RELEASE-ROADMAP.md`
+- تغییر: `lib/dbSchema.ts`، `electron/db.cjs`، `electron/main.cjs`، `tests/db-migrate.test.ts`، `tests/db-real-fixture.test.ts`
+
+### ادامه کار
+فاز ۲ Roadmap تجاری: سناریوهای کامل سازگاری مهاجرت (شکست میان‌مهاجرت/Restart/بکاپ ناقص/داده قدیمی فاقد فیلد) → فاز ۳ Backup/Restore روی مسیر SQLite.
+
+
 ## نسخه ۸.۰.۰ — موج ۱۰: مهاجرت لایه ذخیره‌سازی به SQLite (ریشه‌کن‌کردن PERF-QA-01) (۱۴۰۵/۱۰/۰۱)
 
 ### تغییر معماری (طرح: docs/roadmap/wave-10-sqlite.md — گزارش: docs/reports/WAVE-10-REPORT.md)

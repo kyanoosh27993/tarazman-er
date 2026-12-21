@@ -1,0 +1,45 @@
+# ممیزی v8.1.0 — TEST-EVIDENCE (شواهد تست)
+
+قانون ثبت (بند ۱.۳ سند مالک): هر تست باید «Test ID / Test Name / Test Environment / Commit SHA / Result / Evidence / Date» داشته باشد. اعلام PASS بدون اجرا ممنوع؛ عدم امکان اجرا = «NOT VERIFIED».
+
+---
+
+## محیط اجرا
+
+- **محیط A (سندباکس لینوکس):** کلون مستقیم مخزن + `npm ci` (Node 22, better-sqlite3 13.x native OK) — اجرای واقعی `vitest` و `tsc`.
+- **محیط B (CI GitHub):** `ci.yml` روی ubuntu-latest + windows-latest (Node 22) — نتیجه به Commit SHA گره می‌خورد (لینک در انتهای همین فایل بعد از اجرا).
+- **NOT VERIFIED (این چرخه):** اجرای دستی GUI/الکترون روی Windows واقعی دسکتاپ — فاز ۱۰ Roadmap.
+
+## شواهد مبنا (قبل از تغییر) — Commit `5c64771` (v8.0.0)
+
+| Test ID | Test Name | Environment | Commit | Result | Evidence | Date |
+|---|---|---|---|---|---|---|
+| BASE-001 | `npx vitest run` کل مجموعه | A | 5c64771 | PASS ۲۹۸/۶اسکیپ | خروجی اجرا در سندباکس: `Test Files 13 passed | 1 skipped · Tests 298 passed | 6 skipped` | ۲۰۲۶-۱۲-۲۱ |
+| BASE-002 | فیکسچر واقعی v7.4.0 (۸.۶MB) `tests/db-real-fixture.test.ts` با `TARAZ_REAL_VAULT` | A | 5c64771 | PASS ۴/۴ (۵۷۹ms) | خروجی اجرا | ۲۰۲۶-۱۲-۲۱ |
+| BASE-003 | `npx tsc --noEmit` | A | 5c64771 | PASS (صفر خطا) | خروجی اجرا | ۲۰۲۶-۱۲-۲۱ |
+
+## شواهد فاز ۱ — اصلاح P0 سال مالی (شاخه `fix/v8.1.0-sqlite-fiscal-years`)
+
+| Test ID | Test Name | Environment | Commit | Result | Evidence | Date |
+|---|---|---|---|---|---|---|
+| FY-001 | قرارداد schema خالص: `fiscalYears` ∈ DATA_ENTITIES + جدول/ایندکس در DDL | A | شاخه fix | PASS | `tests/db-fiscal-v810.test.ts` — «قرارداد schema خالص» | ۲۰۲۶-۱۲-۲۱ |
+| FY-002 | `activeFiscalYearId` ∈ DATA_OBJECTS (kv) و **نه** Entity ردیفی | A | شاخه fix | PASS | همان فایل | ۲۰۲۶-۱۲-۲۱ |
+| FY-003 | قفل ترتیب: `DATA_KEY_ORDER == Object.keys(fillMissing({}))` (بایت‌یکسانی پشتیبان) | A | شاخه fix | PASS | همان فایل — این تست از این پس هر انحراف ترتیب کلید را قفل می‌کند | ۲۰۲۶-۱۲-۲۱ |
+| FY-004 | آینه db.cjs ↔ dbSchema (فهرست‌ها + `SCHEMA_DB_VERSION=2` + DDL) | A | شاخه fix | PASS | همان فایل + `tests/db-schema.test.ts` (۱۹/۱۹) | ۲۰۲۶-۱۲-۲۱ |
+| FY-005 | رفت‌وبرگشت کامل SQLite واقعی: مهاجرت vault با ۳ سال مالی → read-all → بایت‌یکسان | A | شاخه fix | PASS | `tests/db-fiscal-v810.test.ts` — «رفت‌وبرگشت سکتورهای سال مالی در SQLite واقعی» | ۲۰۲۶-۱۲-۲۱ |
+| FY-006 | apply ردیفی: افزودن سال + تغییر سال فعال → پایدار پس از close/reopen | A | شاخه fix | PASS | همان فایل | ۲۰۲۶-۱۲-۲۱ |
+| FY-007 | ارتقای شبیه‌سازی‌شده v8.0.0→v8.1.0: بازیابی ۳ سال مالی + سال فعال از `.migrated-v7` — بایت‌یکسان | A | شاخه fix | PASS | همان فایل — «ارتقای v8.0.0→v8.1.0» | ۲۰۲۶-۱۲-۲۱ |
+| FY-008 | idempotence ارتقا: init مجدد → بدون تکرار/بازنویسی + مهر `fiscalRecoveryAt/Counts` در meta | A | شاخه fix | PASS | همان فایل | ۲۰۲۶-۱۲-۲۱ |
+| FY-009 | نصب تازه بدون vault: no-op بدون خطا، schemaDbVersion=2 | A | شاخه fix | PASS | همان فایل | ۲۰۲۶-۱۲-۲۱ |
+| MIG-001 | مهاجرت فایل فیکسچر v7.5.1: شمارش همه موجودیت‌ها == JSON مبدأ (fiscalYears=۳) | A | شاخه fix | PASS | `tests/db-migrate-v751-fixture.test.ts` | ۲۰۲۶-۱۲-۲۱ |
+| MIG-002 | بازسازی read-all بایت‌یکسان کل شیء data + هر موجودیت جداگانه | A | شاخه fix | PASS | همان فایل | ۲۰۲۶-۱۲-۲۱ |
+| MIG-003 | سال‌های مالی: مقدار دقیق + **Hash کانونی SHA-256** (نرمال‌شده ترتیب‌مستقل) + باز/بسته/سال فعال | A | شاخه fix | PASS | همان فایل | ۲۰۲۶-۱۲-۲۱ |
+| MIG-004 | **Audit یکپارچگی روی داده بازیابی‌شده از SQLite** (بند ۳.۳ سند مالک): `integrationAudit(fillMissing(buildDataFromRows(readAll)))` = **صفر block** | A | شاخه fix | PASS | همان فایل — خروجی کنسول: `integration issues: 0 \| blocks: 0` | ۲۰۲۶-۱۲-۲۱ |
+| MIG-005 | مسیر نوشتن سال مالی از فیکسچر واقعی: افزودن ۱۴۰۶ → Restart → پایدار | A | شاخه fix | PASS | همان فایل | ۲۰۲۶-۱۲-۲۱ |
+| MIG-006 | ارتقای v8.0.0→v8.1.0 روی فیکسچر واقعی + idempotence | A | شاخه fix | PASS | همان فایل | ۲۰۲۶-۱۲-۲۱ |
+| REG-001 | کل مجموعه پس از تغییر: `npx vitest run` | A | شاخه fix | **PASS ۳۲۰/۶اسکیپ** (۲۲ تست جدید) | خروجی اجرا: `Test Files 15 passed | 1 skipped · Tests 320 passed | 6 skipped` | ۲۰۲۶-۱۲-۲۱ |
+| REG-002 | فیکسچر واقعی v7.4.0 با کد جدید (سازگاری رو به عقب): ۵/۵ PASS | A | شاخه fix | PASS (۶۴۳ms) | `TARAZ_REAL_VAULT=… npx vitest run tests/db-real-fixture.test.ts` | ۲۰۲۶-۱۲-۲۱ |
+| REG-003 | `npx tsc --noEmit` | A | شاخه fix | PASS (صفر خطا) | خروجی اجرا | ۲۰۲۶-۱۲-۲۱ |
+| CI-001 | GitHub Actions (`ci.yml`) روی PR فاز ۱ — ubuntu (tsc+vitest+build) + windows (vitest+S-01) | B | **SHA نهایی merge — پس از PR ثبت می‌شود** | در انتظار اجرای CI | لینک اجرای PR در گزارش فاز | ۲۰۲۶-۱۲-۲۱ |
+
+> نکته صادقانه: تست‌های GUI واقعی (Electron) و ویندوز دستی در این فاز اجرا نشده‌اند — آن‌ها NOT VERIFIED محسوب می‌شوند و در فازهای ۸/۱۰ تعیین تکلیف می‌شوند. مهاجرت و رفت‌وبرگشت SQLite با کتابخانه native واقعی (`better-sqlite3`) در فرایند Node واقعی اجرا شده‌اند — صوری نیستند.

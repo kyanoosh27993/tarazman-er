@@ -10,6 +10,7 @@ import { mkdtempSync, rmSync, copyFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DATA_ENTITIES, buildDataFromRows } from '../lib/dbSchema';
+import { fillMissing } from '../lib/store';
 import { integrationAudit } from '../lib/rules';
 const dbLayer = require('../electron/db.cjs');
 
@@ -59,12 +60,28 @@ run('مهاجرت واقعی v7.4.0 → SQLite', () => {
   it('بازسازی بایت‌یکسان — کل شیء data و تک‌تک موجودیت‌ها', () => {
     const res = dbLayer.readAll();
     const rebuilt = buildDataFromRows(res.entities, res.objs);
-    expect(JSON.stringify(rebuilt)).toBe(JSON.stringify(vaultData));
+    /* v8.1.0 — فیکسچر v7.4.0 فاقد سکتورهای سال مالی است؛ مقایسهٔ انصاف‌مند:
+       هر دو طرف با fillMissing (همان کاری که hydrate واقعی برنامه می‌کند) نرمال می‌شوند.
+       برای دادهٔ v7.5.0+ که سکتورها را دارد، مقایسهٔ خام بایت‌یکسان است (tests/db-migrate-v751-fixture.test.ts). */
+    const norm = (d: unknown) => fillMissing(d as never);
+    expect(JSON.stringify(norm(rebuilt))).toBe(JSON.stringify(norm(vaultData)));
     for (const e of DATA_ENTITIES) {
       const src = Array.isArray(vaultData[e]) ? (vaultData[e] as unknown[]) : [];
       const dst = (rebuilt as Record<string, unknown[]>)[e] || [];
       expect(JSON.stringify(dst)).toBe(JSON.stringify(src));
     }
+  });
+
+  it('سکتورهای سال مالی در فیکسچر قدیمی v7.4.0: خالی و بدون خطا — سازگاری رو به عقب (v8.1.0)', () => {
+    const res = dbLayer.readAll();
+    expect(res.counts.fiscalYears).toBe(0);
+    const rebuilt = buildDataFromRows(res.entities, res.objs) as Record<string, unknown>;
+    expect(rebuilt.fiscalYears).toEqual([]);
+    expect(rebuilt.activeFiscalYearId).toBeNull();
+    const hydrated = fillMissing(rebuilt as never) as unknown as Record<string, unknown>;
+    expect(hydrated.fiscalYears).toEqual([]);
+    expect(hydrated.activeFiscalYearId).toBe('');
+    /* سال مالی خالی = گارد سند بی‌اثر — سازگاری داده‌های قدیمی (openFiscalYearOfDate) */
   });
 
   it('بازرس یکپارچگی برنامه پس از مهاجرت: صفر خرابی (همان وضعیت v7.4.0)', () => {

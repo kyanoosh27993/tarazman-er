@@ -1,5 +1,10 @@
 /* ============================================================
    موج ۱۰ (v8.0.0) — طرح schema خالص SQLite + موتور diff ردیفی
+   v8.1.0 — ارتقای نسخه‌دار schema (v1→v2):
+     DB-001/DB-002 (ممیزی v8.1.0): «fiscalYears» موجودیت ردیفی و «activeFiscalYearId»
+     کلید kv سطح‌بالا در v8.0.0 غایب بودند و مسیر SQLite آن‌ها را نمی‌نوشت/نمی‌خواند —
+     این نسخه هر دو سکتور را در قرارداد ذخیره‌سازی پوشش می‌دهد (SCHEMA_DB_VERSION=2)
+     و db.cjs مهاجرت نسخه‌دار v1→v2 برای بازیابی سکتورهای جاافتاده از vault تغییرنام‌یافته دارد.
    ------------------------------------------------------------
    منشأ: docs/roadmap/wave-10-sqlite.md — ریشه‌کن‌کردن PERF-QA-01 برای همیشه:
    حامل JSON یکپارچه هر ذخیره = stringify کامل + IPC کامل + نوشتن کامل فایل
@@ -17,22 +22,30 @@
    امنیت: payload فقط JSON است؛ id فقط رشته؛ هیچ interp مسیر/SQL از ورودی کاربر نیست —
    نام جدول‌ها فقط از فهرست ثابت DATA_ENTITIES می‌آید. */
 
-/** نسخه schema دیتابیس — با هر تغییر DDL باید بالا برود و مسیر مهاجرت داشته باشد */
-export const SCHEMA_DB_VERSION = 1;
+/** نسخه schema دیتابیس — با هر تغییر DDL باید بالا برود و مسیر مهاجرت داشته باشد
+ *  v1 = موج ۱۰ (v8.0.0) — ۳۳ جدول موجودیت
+ *  v2 = v8.1.0 — افزودن t_fiscalYears + کلید kv «activeFiscalYearId» + مهاجرت بازیابی (db.cjs upgradeFiscalSectors) */
+export const SCHEMA_DB_VERSION = 2;
 
-/** فهرست ثابت و مرتب موجودیت‌های آرایه‌ای Data — ترتیب = ترتیب جدول‌ها در read-all */
+/** فهرست ثابت و مرتب موجودیت‌های آرایه‌ای Data — ترتیب = ترتیب جدول‌ها در read-all
+ *  v8.1.0 (DB-001): «fiscalYears» آرایه‌ای سطح‌بالا در Data است (lib/store.ts) و مانند هر
+ *  موجودیت آرایه‌ای دیگر باید جدول ردیفی اختصاصی داشته باشد — غایب‌بودنش در v8.0.0 یعنی
+ *  مهاجرت vault→SQLite این سکتور را می‌ریخت و diff هیچ‌وقت تغییر آن را نمی‌نوشت. */
 export const DATA_ENTITIES = [
   'accounts', 'sanads', 'treasuries', 'items', 'partners', 'invoices', 'checks', 'petty',
   'employees', 'payrolls', 'proformas', 'invCounts', 'moadian', 'reminders', 'smsLog',
   'floatGroups', 'floats', 'verifiers', 'roles', 'users', 'warehouses', 'wareMoves',
   'currencies', 'guarantees', 'checkbooks', 'productions', 'itemGroups', 'itemSubs',
-  'itemCats', 'auditLog', 'purchaseRequests', 'dayConfirms', 'attendance',
+  'itemCats', 'auditLog', 'purchaseRequests', 'dayConfirms', 'attendance', 'fiscalYears',
 ] as const;
 
 export type DataEntity = (typeof DATA_ENTITIES)[number];
 
-/** کلیدهای آبجکتی Data — به‌صورت kv در جدول meta ذخیره می‌شوند (کلید = 'obj:<key>') */
-export const DATA_OBJECTS = ['company', 'wooCfg', 'smsCfg', 'counters'] as const;
+/** کلیدهای آبجکتی/اسکالری Data — به‌صورت kv در جدول meta ذخیره می‌شوند (کلید = 'obj:<key>')
+ *  v8.1.0 (DB-002): «activeFiscalYearId» فیلد سطح‌بالا و رشته‌ای است (owner مستقیم: Data)
+ *  و مالک آن هیچ آبجکتی نیست — لذا به‌عنوان کلید kv مستقل ذخیره می‌شود؛ JSON.stringify رشته
+ *  رفت‌وبرگشت دقیق دارد و fillMissing مقدار غایب را '' پیش‌فرض می‌کند. */
+export const DATA_OBJECTS = ['company', 'wooCfg', 'smsCfg', 'counters', 'activeFiscalYearId'] as const;
 export type DataObject = (typeof DATA_OBJECTS)[number];
 
 /** پیش‌تصویر ایندکس‌شدهٔ یک رکورد — ستون‌های جستجوی داغ */
@@ -81,6 +94,8 @@ export const PROJECTIONS: Record<DataEntity, ((r: AnyRec) => Proj) | null> = {
   purchaseRequests: (r) => ({ date: s(r.date), kind: s(r.status), no: s(r.no), ref1: s(r.itemId), ref2: null }),
   dayConfirms: (r) => ({ date: s(r.date), kind: s(r.kind), no: null, ref1: null, ref2: null }),
   attendance: (r) => ({ date: null, kind: null, no: s(r.yearMonth), ref1: s(r.empId), ref2: null }),
+  /* v8.1.0 (DB-001) — سال مالی: پیش‌تصویر داغ = تاریخ شروع (date) و وضعیت باز/بسته (kind) */
+  fiscalYears: (r) => ({ date: s(r.start), kind: s(r.status), no: null, ref1: null, ref2: null }),
 };
 
 /** شناسه رکورد — همهٔ موجودیت‌های Data فیلد id رشته‌ای دارند (قرارداد uid)؛
@@ -205,7 +220,8 @@ export const DATA_KEY_ORDER: string[] = [
   'accounts', 'sanads', 'treasuries', 'items', 'partners', 'invoices', 'checks', 'petty',
   'employees', 'payrolls', 'proformas', 'invCounts', 'moadian', 'reminders', 'smsLog',
   'wooCfg', 'floatGroups', 'floats', 'verifiers', 'roles', 'users', 'company',
-  'warehouses', 'wareMoves', 'currencies', 'smsCfg', 'guarantees', 'checkbooks',
+  'warehouses', 'wareMoves', 'currencies', 'smsCfg', 'fiscalYears', 'activeFiscalYearId',
+  'guarantees', 'checkbooks',
   'productions', 'dayConfirms', 'itemGroups', 'itemSubs', 'auditLog',
   'purchaseRequests', 'itemCats', 'attendance', 'counters',
 ];
